@@ -1,7 +1,7 @@
 # MOS 6502 Emulator — Technical Specification
 
 **Document status:** Normative implementation specification  
-**Specification revision:** 2.3
+**Specification revision:** 2.4
 **Project codename:** `m6502`  
 **Language:** ISO C17  
 **Target:** Original NMOS MOS Technology 6502  
@@ -16,7 +16,7 @@ Define a portable, dependency-free C library for the original NMOS MOS 6502. The
 
 ## 2. Normative status
 
-This document defines processor behavior and API requirements. `PROMPTS.md` and `PLAN.md` guide implementation order only and do not override it.
+This document defines processor behavior and API requirements. `PLAN.md` guides implementation order only and does not override it.
 
 ## 3. Terminology and accuracy contract
 
@@ -262,7 +262,7 @@ The public bus structure shall contain:
 
 `read` and `write` are synchronous and are invoked by the CPU's micro-operation engine. A callback must not retain pointers to temporary CPU-local data or recursively execute the same CPU instance.
 
-`access_kind` should distinguish at least opcode fetch, operand fetch, data access, dummy access, stack access, vector access, and JAM/held access where applicable. This metadata is diagnostic; it must not alter hardware-visible behavior.
+`access_kind` should distinguish at least opcode fetch, operand fetch, data access, dummy access, stack access, vector access, and JAM access. An RDY-held read keeps the access kind of the read it repeats; the cycle information's held indicator marks it. This metadata is diagnostic; it must not alter hardware-visible behavior.
 
 The one-transaction-per-tick rule in §3.1 applies in every CPU state. Bus callbacks therefore expose memory-mapped side effects on the exact cycle; execution never uses debugger-only `peek`.
 
@@ -333,7 +333,7 @@ The API should expose a small `m6502_cycle_info_t` snapshot for the cycle just e
 - Access kind.
 - Whether the cycle is an opcode-fetch/SYNC cycle.
 - Whether the cycle was held by RDY (`ready=false`).
-- JAM and RDY-held cycles are identified by their access/result metadata; each still performs a read callback.
+- JAM cycles are identified by their access/result metadata and RDY-held cycles by the held indicator; each still performs a read callback.
 
 This structure is diagnostic; the host should not need to decode it to make the CPU run. `m6502_tick` may return an enum indicating normal progress, instruction completion, reset completion, or JAM, but it must always account for exactly one elapsed CPU cycle when called on a valid initialized CPU.
 
@@ -345,7 +345,7 @@ It must not have a separate instruction-level execution implementation. All memo
 
 ### 8.4 Run-for-cycle-budget API
 
-Provide `m6502_run` or `m6502_run_cycles` that advances at most the requested number of CPU cycles. Unlike the previous instruction-level API, it must never overshoot the budget. A budget of zero performs no cycles and reports zero cycles consumed. On success, its required output receives the number of cycles consumed, which equals the budget; JAM cycles remain clocked bus cycles and do not stop the run early. A caller can run exactly N cycles, then clock its peripherals or inspect the trace.
+Provide `m6502_run` or `m6502_run_cycles` that advances at most the requested number of CPU cycles. It must never overshoot the budget. A budget of zero performs no cycles and reports zero cycles consumed. On success, its required output receives the number of cycles consumed, which equals the budget; JAM cycles remain clocked bus cycles and do not stop the run early. A caller can run exactly N cycles, then clock its peripherals or inspect the trace.
 
 ### 8.5 Suggested public API
 
@@ -433,7 +433,7 @@ The engine must preserve intermediate values needed for provisional/wrong-page a
 
 The NMOS `JMP (addr)` page-wrap bug is mandatory: if the indirect pointer's low byte is `$FF`, the high destination byte is read from the beginning of the same page. For example, `JMP ($10FF)` reads the high byte from `$1000`, not `$1100`.
 
-The official and undocumented opcode table determines instruction length, legal addressing mode, unofficial status, and nominal cycle template. The micro-operation engine determines actual per-cycle behavior; do not implement a generic “resolve full address, then execute” pipeline that skips the physical bus sequence.
+The official and undocumented opcode table determines instruction length, legal addressing mode, unofficial status, and cycle range. The micro-operation engine determines actual per-cycle behavior; do not implement a generic “resolve full address, then execute” pipeline that skips the physical bus sequence.
 
 ## 10. Instruction semantics
 
@@ -560,10 +560,11 @@ Provide one authoritative 256-entry opcode table. Every entry shall include enou
 - Mnemonic/operation enum.
 - Addressing mode.
 - Instruction length.
-- Nominal/minimum/maximum cycle metadata as appropriate.
+- Minimum (nominal) and maximum cycle counts.
 - Documented versus undocumented classification.
-- Unstable/JAM/NOP classification where applicable.
-- Cycle-template or microcode dispatch identifier.
+- Unstable classification where applicable. JAM and unofficial NOP entries are identified by operation and documented status.
+
+Execution dispatch is derived from operation and addressing mode; the table carries no separate template identifier.
 
 The table must describe all 256 bytes. No table entry may be left undefined or treated as an unsupported opcode. The table is not itself the microcode: actual bus cycles are emitted by the state machine.
 
@@ -591,7 +592,6 @@ m6502/
 ├── README.md
 ├── SPECS.md
 ├── AGENTS.md
-├── PROMPTS.md
 ├── include/
 │   └── m6502.h              # single public API header
 ├── src/
@@ -720,7 +720,7 @@ The project is complete when:
 
 ## 20. Implementation order
 
-Follow the broad phases in `PROMPTS.md` and the review-sized steps in `PLAN.md`. They sequence work but do not change this specification's requirements; do not skip bus-trace validation to accelerate implementation.
+Follow the review-sized steps in `PLAN.md`. They sequence work but do not change this specification's requirements; do not skip bus-trace validation to accelerate implementation.
 
 ## 21. Reference material
 

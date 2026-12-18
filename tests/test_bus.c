@@ -2,14 +2,8 @@
 
 #include "test_bus.h"
 
-static void record_access(
-    m6502_test_bus_t* spy,
-    uint16_t addr,
-    uint8_t data,
-    m6502_bus_direction_t rw,
-    m6502_access_kind_t access
-)
-{
+static void record_access(m6502_test_bus_t* spy, uint16_t addr, uint8_t data,
+                          m6502_bus_direction_t rw, m6502_access_kind_t access) {
     m6502_test_bus_event_t* event;
 
     if (spy->cycles != UINT64_MAX) {
@@ -33,33 +27,26 @@ static void record_access(
     spy->trace_count += 1;
 }
 
-static uint8_t bus_read(void* context, uint16_t addr, m6502_access_kind_t access)
-{
+static uint8_t bus_read(void* context, uint16_t addr, m6502_access_kind_t access) {
     m6502_test_bus_t* spy = context;
     uint8_t data = spy->memory[addr];
     record_access(spy, addr, data, M6502_BUS_READ, access);
     return data;
 }
 
-static void bus_write(void* context, uint16_t addr, uint8_t data, m6502_access_kind_t access)
-{
+static void bus_write(void* context, uint16_t addr, uint8_t data, m6502_access_kind_t access) {
     m6502_test_bus_t* spy = context;
     record_access(spy, addr, data, M6502_BUS_WRITE, access);
     spy->memory[addr] = data;
 }
 
-static uint8_t bus_peek(void* context, uint16_t addr)
-{
+static uint8_t bus_peek(void* context, uint16_t addr) {
     const m6502_test_bus_t* spy = context;
     return spy->memory[addr];
 }
 
-bool m6502_test_bus_init(
-    m6502_test_bus_t* spy,
-    m6502_test_bus_event_t* trace,
-    size_t trace_capacity
-)
-{
+bool m6502_test_bus_init(m6502_test_bus_t* spy, m6502_test_bus_event_t* trace,
+                         size_t trace_capacity) {
     if (spy == NULL || (trace_capacity != 0 && trace == NULL)) {
         return false;
     }
@@ -73,8 +60,7 @@ bool m6502_test_bus_init(
     return true;
 }
 
-m6502_bus_t m6502_test_bus_callbacks(m6502_test_bus_t* spy)
-{
+m6502_bus_t m6502_test_bus_callbacks(m6502_test_bus_t* spy) {
     m6502_bus_t bus;
 
     bus.context = spy;

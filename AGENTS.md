@@ -3,7 +3,7 @@
 ## Authority and workflow
 
 - `SPECS.md` is normative for processor behavior, API, tests, and acceptance.
-- `PROMPTS.md` maps broad phases; `PLAN.md` contains review-sized steps.
+- `PLAN.md` contains review-sized steps.
 - If instructions conflict, follow `SPECS.md` and flag the conflict before changing behavior.
 - For emulator implementation, do one pending plan step per turn and stop for user review before continuing.
 - Before a step, state its goal, expected files, and test gate.

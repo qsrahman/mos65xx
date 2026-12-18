@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Review-sized steps and test gates for the phases in `PROMPTS.md`. Follow `SPECS.md` for behavior and `AGENTS.md` for workflow. Project completion requires the acceptance criteria in `SPECS.md`.
+Review-sized steps and test gates for each implementation phase. Follow `SPECS.md` for behavior and `AGENTS.md` for workflow. Project completion requires the acceptance criteria in `SPECS.md`.
 
 ## Steps
 
@@ -22,7 +22,7 @@ Review-sized steps and test gates for the phases in `PROMPTS.md`. Follow `SPECS.
 - [x] **1.3 — Bus-spy foundation:** Add a reusable test bus that records cycle number, access direction, address, data, access kind, and SYNC/opcode-fetch state.
   **Gate:** A focused test verifies trace recording and does not rely only on final memory state.
 - [x] **1.4 — Reset request and sequence:** Implement reset as a request followed by seven bus cycles when RDY is ready, including each required dummy/stack read and vector read. The API does not model time spent holding RES or pre-sequence startup; reset reads obey RDY and may therefore take more than seven elapsed ticks. The minimal opcode-fetch tick path is introduced here; instruction sequencing remains in step 2.2.
-  **Gate:** Assert the exact seven-cycle ready trace, final PC/SP/status, and one counter increment per tick. Test reset-read holding in step 7.5 with the rest of RDY behavior.
+  **Gate:** Assert the exact seven-cycle ready trace, final PC/SP/status, and one counter increment per tick. Local tests cover reset-read holding; step 7.5 covers the rest of RDY behavior.
 
 ### 2. Sequencer and opcode metadata
 
@@ -109,7 +109,7 @@ Review-sized steps and test gates for the phases in `PROMPTS.md`. Follow `SPECS.
 
 ### 9. Unstable instructions and JAM
 
-- [ ] **9.1 — Configurable immediate instability:** Add `unstable_magic`, the `$EE` default, and canonical XAA/LXA formulas.
+- [ ] **9.1 — Configurable immediate instability:** Apply the `unstable_magic` setting from step 1.2 in the canonical XAA/LXA formulas.
   **Gate:** Test `$EE`, `$00`, `$FF`, and an intermediate value for both immediate opcodes.
 - [ ] **9.2 — Silicon-sensitive LAS:** Implement `$BB` LAS using `A = X = SP = memory_value & old_SP`, setting N/Z and preserving other flags.
   **Gate:** Verify the exact bus trace, result and flag behavior; report that physical parts may differ.

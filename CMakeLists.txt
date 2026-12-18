@@ -4,11 +4,21 @@ project(mos65xx VERSION 0.1.0 LANGUAGES C)
 
 include(CTest)
 
+option(M6502_STRICT_WARNINGS "Treat warnings as errors and enable extra diagnostics" OFF)
+option(M6502_SANITIZE "Build with AddressSanitizer (plus UBSan on GCC/Clang)" OFF)
+
 set(M6502_WARNING_FLAGS)
 if(MSVC)
     list(APPEND M6502_WARNING_FLAGS /W4)
 else()
     list(APPEND M6502_WARNING_FLAGS -Wall -Wextra -Wpedantic)
+endif()
+if(M6502_STRICT_WARNINGS)
+    if(MSVC)
+        list(APPEND M6502_WARNING_FLAGS /WX)
+    else()
+        list(APPEND M6502_WARNING_FLAGS -Werror -Wconversion -Wshadow)
+    endif()
 endif()
 
 add_library(m6502 STATIC src/m6502.c)
@@ -20,6 +30,15 @@ set_target_properties(m6502 PROPERTIES
 target_compile_features(m6502 PUBLIC c_std_17)
 target_include_directories(m6502 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_options(m6502 PRIVATE ${M6502_WARNING_FLAGS})
+# PUBLIC so that anything linking the library is instrumented and links the runtime.
+if(M6502_SANITIZE)
+    if(MSVC)
+        target_compile_options(m6502 PUBLIC /fsanitize=address)
+    else()
+        target_compile_options(m6502 PUBLIC -fsanitize=address,undefined -fno-sanitize-recover=all)
+        target_link_options(m6502 PUBLIC -fsanitize=address,undefined)
+    endif()
+endif()
 
 if(BUILD_TESTING)
     add_executable(m6502_tests tests/test_main.c tests/test_bus.c)

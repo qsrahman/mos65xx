@@ -1,6 +1,6 @@
 # mos65xx
 
-A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current source is a build-and-test scaffold; CPU behavior will be added incrementally.
+A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, and an initial opcode-fetch tick. `m6502_step_instruction`, `m6502_run`, and `m6502_get_opcode_info` are declared but not yet implemented; instruction execution and opcode coverage are still in progress.
 
 ## Build and test
 
@@ -10,4 +10,12 @@ Requires CMake 3.21 or newer and a C17 compiler. The default build and tests req
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
+```
+
+For strict warnings (as errors) and sanitizers, use a separate build tree:
+
+```sh
+cmake -S . -B build-check -DCMAKE_BUILD_TYPE=Debug -DM6502_STRICT_WARNINGS=ON -DM6502_SANITIZE=ON
+cmake --build build-check --parallel
+ctest --test-dir build-check --output-on-failure
 ```

@@ -22,8 +22,7 @@ typedef enum {
     M6502_ACCESS_DUMMY,
     M6502_ACCESS_STACK,
     M6502_ACCESS_VECTOR,
-    M6502_ACCESS_JAM,
-    M6502_ACCESS_HELD
+    M6502_ACCESS_JAM
 } m6502_access_kind_t;
 
 typedef uint8_t (*m6502_bus_read_fn)(void* context, uint16_t address, m6502_access_kind_t kind);
@@ -67,7 +66,7 @@ typedef struct {
     m6502_bus_direction_t rw;
     m6502_access_kind_t access;
     bool sync;
-    bool held; /* RDY held this read cycle. */
+    bool held; /* RDY held this read cycle; access keeps the underlying read's kind. */
 } m6502_cycle_info_t;
 
 /* A successful tick advances exactly one CPU cycle. */
@@ -187,16 +186,13 @@ typedef enum {
     M6502_ADDRESSING_INDIRECT_INDEXED
 } m6502_addressing_mode_t;
 
-typedef uint8_t m6502_cycle_template_id_t;
-
+/* JAM is op == M6502_OP_KIL; an unofficial NOP is op == M6502_OP_NOP with undocumented set. */
 typedef struct {
     uint8_t opcode;
     m6502_operation_t op;
     m6502_addressing_mode_t mode;
-    uint8_t length, cycles, min_cycles, max_cycles;
-    bool undocumented, unstable, jam;
-    bool nop; /* An unofficial NOP has undocumented set. */
-    m6502_cycle_template_id_t template_id;
+    uint8_t length, min_cycles, max_cycles; /* min_cycles is the nominal count. */
+    bool undocumented, unstable;
 } m6502_opcode_info_t;
 
 /* Caller-owned state; members are private and initialized by m6502_init. */

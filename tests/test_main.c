@@ -1,51 +1,35 @@
-#include <stdio.h>
 #include <m6502.h>
+#include <stdio.h>
 
 #include "test_bus.h"
 
-#define CHECK(expression)                                                      \
-    do {                                                                       \
-        if (!(expression)) {                                                   \
-            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expression);  \
-            return false;                                                      \
-        }                                                                      \
+#define CHECK(expression)                                                    \
+    do {                                                                     \
+        if (!(expression)) {                                                 \
+            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expression); \
+            return false;                                                    \
+        }                                                                    \
     } while (0)
 
-_Static_assert(sizeof(m6502_t) > 0, "m6502_t must be caller-allocatable");
-_Static_assert(sizeof(m6502_bus_t) > 0, "m6502_bus_t must be defined");
-_Static_assert(sizeof(m6502_config_t) > 0, "m6502_config_t must be defined");
-_Static_assert(sizeof(m6502_registers_t) > 0, "m6502_registers_t must be defined");
-_Static_assert(sizeof(m6502_cycle_info_t) > 0, "m6502_cycle_info_t must be defined");
-_Static_assert(sizeof(m6502_step_result_t) > 0, "m6502_step_result_t must be defined");
-_Static_assert(sizeof(m6502_opcode_info_t) > 0, "m6502_opcode_info_t must be defined");
-
-static uint8_t test_read(void* context, uint16_t address, m6502_access_kind_t kind)
-{
+static uint8_t test_read(void* context, uint16_t address, m6502_access_kind_t kind) {
     (void)context;
     (void)address;
     (void)kind;
     return 0;
 }
 
-static void test_write(
-    void* context,
-    uint16_t address,
-    uint8_t value,
-    m6502_access_kind_t kind
-)
-{
+static void test_write(void* context, uint16_t address, uint8_t value, m6502_access_kind_t kind) {
     (void)context;
     (void)address;
     (void)value;
     (void)kind;
 }
 
-static bool test_initialization_and_getters(void)
-{
-    m6502_bus_t bus = {.read = test_read, .write = test_write};
+static bool test_initialization_and_getters(void) {
+    m6502_bus_t bus = { .read = test_read, .write = test_write };
     m6502_t first;
     m6502_t second;
-    m6502_config_t config = {.unstable_magic = 0};
+    m6502_config_t config = { .unstable_magic = 0 };
     m6502_registers_t registers;
     uint64_t cycles = UINT64_MAX;
     uint8_t status = 0;
@@ -93,15 +77,14 @@ static bool test_initialization_and_getters(void)
     return true;
 }
 
-static bool test_invalid_initialization_and_outputs(void)
-{
-    m6502_bus_t bus = {.read = test_read, .write = test_write};
+static bool test_invalid_initialization_and_outputs(void) {
+    m6502_bus_t bus = { .read = test_read, .write = test_write };
     m6502_bus_t missing_read = bus;
     m6502_bus_t missing_write = bus;
     m6502_t cpu;
-    m6502_t empty = {0};
-    m6502_registers_t registers = {.a = 1, .x = 2, .y = 3, .sp = 4, .pc = 5, .p = 6};
-    m6502_cycle_info_t cycle = {.cycle = 91, .addr = UINT16_C(0x1234)};
+    m6502_t empty = { 0 };
+    m6502_registers_t registers = { .a = 1, .x = 2, .y = 3, .sp = 4, .pc = 5, .p = 6 };
+    m6502_cycle_info_t cycle = { .cycle = 91, .addr = UINT16_C(0x1234) };
     m6502_tick_result_t tick_result = M6502_TICK_JAMMED;
     uint8_t status = UINT8_C(0xA5);
     uint64_t cycles = UINT64_C(0x12345678);
@@ -144,8 +127,7 @@ static bool test_invalid_initialization_and_outputs(void)
     return true;
 }
 
-static bool test_bus_spy_records_accesses(void)
-{
+static bool test_bus_spy_records_accesses(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[2];
     m6502_bus_t bus;
@@ -178,19 +160,16 @@ static bool test_bus_spy_records_accesses(void)
     return true;
 }
 
-static bool test_reset_sequence(void)
-{
-    const uint16_t reset_addrs[] = {
-        UINT16_C(0x3456), UINT16_C(0x3456), UINT16_C(0x0100), UINT16_C(0x01FF),
-        UINT16_C(0x01FE), UINT16_C(0xFFFC), UINT16_C(0xFFFD)
-    };
-    const uint8_t reset_data[] = {
-        UINT8_C(0xAA), UINT8_C(0xAA), 0, 0, 0, UINT8_C(0x34), UINT8_C(0x12)
-    };
-    const m6502_access_kind_t reset_access[] = {
-        M6502_ACCESS_DUMMY, M6502_ACCESS_DUMMY, M6502_ACCESS_STACK, M6502_ACCESS_STACK,
-        M6502_ACCESS_STACK, M6502_ACCESS_VECTOR, M6502_ACCESS_VECTOR
-    };
+static bool test_reset_sequence(void) {
+    const uint16_t reset_addrs[] = { UINT16_C(0x3456), UINT16_C(0x3456), UINT16_C(0x0100),
+                                     UINT16_C(0x01FF), UINT16_C(0x01FE), UINT16_C(0xFFFC),
+                                     UINT16_C(0xFFFD) };
+    const uint8_t reset_data[] = { UINT8_C(0xAA), UINT8_C(0xAA), 0, 0, 0,
+                                   UINT8_C(0x34), UINT8_C(0x12) };
+    const m6502_access_kind_t reset_access[] = { M6502_ACCESS_DUMMY, M6502_ACCESS_DUMMY,
+                                                 M6502_ACCESS_STACK, M6502_ACCESS_STACK,
+                                                 M6502_ACCESS_STACK, M6502_ACCESS_VECTOR,
+                                                 M6502_ACCESS_VECTOR };
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[8];
     m6502_bus_t bus;
@@ -248,10 +227,57 @@ static bool test_reset_sequence(void)
     return true;
 }
 
-int main(void)
-{
+static bool test_rdy_holds_reads(void) {
+    m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[24];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_cycle_info_t held;
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t result;
+    int step;
+    int i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 24));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[UINT16_C(0xFFFC)] = UINT8_C(0x34);
+    spy.memory[UINT16_C(0xFFFD)] = UINT8_C(0x12);
+    spy.memory[UINT16_C(0x1234)] = UINT8_C(0xA9);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    CHECK(m6502_reset(&cpu) == M6502_OK);
+
+    /* Hold each reset read for two ticks, then let it through. */
+    for (step = 0; step < 7; ++step) {
+        const m6502_registers_t before = cpu.regs;
+
+        CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
+        for (i = 0; i < 2; ++i) {
+            CHECK(m6502_tick(&cpu, &held, &result) == M6502_OK);
+            CHECK(held.held && result == M6502_TICK_PROGRESS);
+            CHECK(cpu.regs.sp == before.sp && cpu.regs.pc == before.pc);
+        }
+        CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
+        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+        CHECK(!cycle.held && cycle.addr == held.addr && cycle.access == held.access);
+        CHECK(result == (step == 6 ? M6502_TICK_RESET_COMPLETE : M6502_TICK_PROGRESS));
+    }
+    CHECK(cpu.regs.sp == UINT8_C(0xFD) && cpu.regs.pc == UINT16_C(0x1234));
+    CHECK(cpu.cycles == 21);
+
+    CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
+    CHECK(m6502_tick(&cpu, &held, &result) == M6502_OK);
+    CHECK(held.held && held.sync && held.addr == UINT16_C(0x1234));
+    CHECK(cpu.regs.pc == UINT16_C(0x1234) && cpu.opcode == 0);
+    CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    CHECK(cpu.regs.pc == UINT16_C(0x1235) && cpu.opcode == UINT8_C(0xA9));
+    CHECK(spy.trace_count == 23 && !spy.overflow);
+    return true;
+}
+
+int main(void) {
     if (!test_initialization_and_getters() || !test_invalid_initialization_and_outputs() ||
-        !test_bus_spy_records_accesses() || !test_reset_sequence()) {
+        !test_bus_spy_records_accesses() || !test_reset_sequence() || !test_rdy_holds_reads()) {
         return 1;
     }
     return 0;

@@ -28,11 +28,8 @@ typedef struct {
     bool overflow; /* Trace capacity or cycle count exhausted. */
 } m6502_test_bus_t;
 
-bool m6502_test_bus_init(
-    m6502_test_bus_t* spy,
-    m6502_test_bus_event_t* trace,
-    size_t trace_capacity
-);
+bool m6502_test_bus_init(m6502_test_bus_t* spy, m6502_test_bus_event_t* trace,
+                         size_t trace_capacity);
 m6502_bus_t m6502_test_bus_callbacks(m6502_test_bus_t* spy);
 
 #endif

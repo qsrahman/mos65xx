@@ -178,6 +178,14 @@ If indexing crosses a page boundary, the canonical profile uses `(value << 8) | 
 
 All instability caveats must be exposed in the public documentation. Do not market the result as bit-for-bit identical to every NMOS 6502 revision.
 
+Evidence-backed unstable-profile clarification:
+
+- `XAA`/`ANE` is bus/analog-dependent even in Visual6502-type switching models. The emulator therefore uses the specified magic formula rather than a physical-die simulation or a generic stable instruction model.
+- `LXA` is likewise instability-dependent. It must use the specified `(A | unstable_magic) & immediate` formula for both A and X.
+- `AHX`, `TAS`, `SHX`, and `SHY` must not be inferred from `STA`: use the specified base/effective address latches, `H + 1` mask, crossed-page corrupted address, and store value.
+- The default magic is `$EE`. Public tests must cover `$EE`, `$00`, `$FF`, and at least one caller-selected intermediate value.
+- External corpus disagreement for an unstable opcode is not an implementation error if the result follows this canonical profile; the difference must be recorded as a compatibility limitation.
+
 ## 5. Technical constraints
 
 | Concern | Requirement |
@@ -475,6 +483,14 @@ All legal addressing variants must be implemented according to the actual NMOS o
 - Unofficial `RRA` and `ISC` must use the same NMOS ADC/SBC implementation and decimal behavior.
 - `ARR` must have its own tested NMOS behavior, including the decimal-mode quirks.
 
+Evidence-backed decimal clarification:
+
+- Decimal `ADC` and `SBC` use NMOS accumulator/result correction and NMOS flag behavior. C and the accumulator for valid BCD results, plus V/N/Z behavior for binary and invalid-BCD cases, are validated exhaustively against the Bruce Clark/Klaus Dormann decimal corpus.
+- N and Z are not universally valid as decimal-result flags on the NMOS 6502. The implementation must preserve the NMOS values produced by the selected test corpus rather than re-deriving them as `P` flags from the BCD accumulator value.
+- Invalid-nibble BCD inputs are not rejected and are not treated with 65C02 rules. They are deterministic NMOS test vectors in this project and must be covered by the decimal test.
+- `RRA` and `ISC` reuse decimal `ADC`/`SBC`; they do not implement independent decimal arithmetic.
+- `ARR` keeps a separate NMOS implementation. It performs its AND/rotate operation first, then applies the NMOS decimal result correction and C/V/N/Z behavior defined by the reference vectors. Do not substitute a generic decimal `ADC` or 65C02 correction.
+
 ### 10.4 Shifts, rotates, and memory RMW
 
 - `ASL`, `LSR`, `ROL`, and `ROR` support documented accumulator and memory encodings.
@@ -515,6 +531,13 @@ Interrupt behavior is cycle sequenced, not an instruction-boundary shortcut.
 - If accepted, the CPU executes the hardware interrupt bus sequence over its documented cycles, pushes PC and status with B clear, sets I, and fetches the IRQ vector from `$FFFE/$FFFF`.
 - The exact delayed polling effects around CLI, SEI, PLP, RTI, and branches must be matched and tested.
 
+Canonical polling clarification:
+
+- CLI, SEI, and PLP poll before the instruction's I-register update takes effect; an IRQ pending while one of these instructions executes is considered at the next polling point.
+- RTI restores I before interrupt polling, so a pending IRQ is accepted immediately after RTI if the restored I flag is clear.
+- For a taken branch, the first interrupt poll occurs in the second branch cycle. A not-crossing taken branch performs no later poll in that instruction; a crossing branch performs the poll in its final cycle.
+- IRQ is rechecked only after the current instruction reaches its polling point. I remains set for the duration of interrupt entry.
+
 ### 11.2 NMI
 
 - NMI is edge-triggered and latched.
@@ -523,9 +546,22 @@ Interrupt behavior is cycle sequenced, not an instruction-boundary shortcut.
 - The edge must not be serviced repeatedly while the line remains asserted; a new qualifying edge is required.
 - NMI arriving during interrupt/BRK entry must follow the selected NMOS vector-hijack behavior where applicable and must be covered by tests.
 
+Canonical NMI clarification:
+
+- Sample NMI on the falling edge and latch the event until entry or reset. A continuously low line is one latched event; after servicing, a new high-to-low transition is required.
+- If NMI wins a pending IRQ/BRK entry by the vector-selection point, it may replace the IRQ/BRK vector read with `$FFFA/$FFFB` while preserving the original stack push sequence.
+- For an IRQ or software BRK sequence, the vector-selection/hijack point is before the low-byte vector read. An NMI detected after that point is too late for the current sequence.
+- A pending NMI that remains for the BRK sequence is serviced after the BRK handler's first instruction boundary rather than interrupting the BRK entry itself in the supported canonical profile.
+
 ### 11.3 BRK
 
 BRK is a software instruction with its own padding-byte fetch, stack writes, status image, and vector sequence. It is not interchangeable with hardware IRQ entry. Preserve the NMOS differences and cycle-by-cycle order.
+
+Canonical BRK clarification:
+
+- BRK pushes P with B set and U set, advances PC to the address after the padding byte, and loads `$FFFE/$FFFF` unless NMI hijacks the entry as described above.
+- Hardware IRQ and NMI push B clear and U set.
+- After BRK entry, the CPU polls IRQ normally; pending NMI behavior follows the NMI clarification above.
 
 ### 11.4 RESET
 
@@ -534,6 +570,17 @@ RESET is a seven-cycle sequence with per-cycle bus activity. It exits JAM, perfo
 ### 11.5 RDY and SO
 
 RDY and SO are part of the required public API. When RDY is deasserted, the CPU repeats the current read bus cycle and does not advance that micro-operation; each repeated read cycle remains visible to the bus callback and increments the CPU cycle counter. RDY does not stall write cycles. SO assertion sets V on the specified edge without consuming an additional CPU cycle. Their exact sampling and bus behavior must be covered by dedicated tests.
+
+### 11.6 Evidence-backed control-line clarification
+
+The following defaults resolve control-line edge cases for the canonical NMOS profile:
+
+- **JAM/KIL:** entering JAM performs no bus callback. Each subsequent jammed tick increments the cycle counter once and reports `M6502_ACCESS_JAM`/held-bus diagnostic state until reset.
+- **RESET:** reset is a hardware-priority sequence. RDY does not stall or alter the seven reset ticks, and reset performs the seven bus cycles described in §6.4 regardless of RDY.
+- **RDY:** RDY applies only to a read cycle. A deasserted RDY line repeats the current read callback and address at every tick until the read is released; the microstep is not advanced. Consecutive write cycles are not stalled. Held read cycles increment the cumulative cycle counter normally.
+- **SO:** a high-to-low (falling) edge on SO sets V immediately. A rising edge does not clear V. The edge is sampled at CPU cycle boundaries and consumes no extra cycle.
+
+These clarifications follow the NMOS reset/interrupt trace in Visual6502 evidence and the MOS/SO pin documentation. They do not claim revision-independent behavior for undocumented silicon instructions.
 
 ## 12. Opcode metadata
 
@@ -677,6 +724,15 @@ External assets may be configured through a CMake option or environment variable
 - Do not weaken a test to hide a mismatch.
 - Never claim transistor-level or universal-revision accuracy based only on instruction-level functional tests.
 
+Evidence-backed test policy clarification:
+
+- The default build and CTest run are fully offline and do not fetch or vendor external assets.
+- External suites are opt-in through CMake options or environment configuration. A run report must record repository/asset commit or release, command, pass/fail counts, and exclusions.
+- External assets are not copied into the repository unless their license is compatible and has been reviewed. License text or attribution required by the asset is included when vendoring is approved.
+- Stable NMOS functional or bus-trace mismatch is a release blocker: do not weaken, skip, or waive it without a cited compatibility limitation.
+- An unstable-opcode mismatch may be recorded only when it is explained by the configurable canonical profile. Tests must still prove the emulator's selected formula and bus behavior.
+- Local Debug and Release test suites are mandatory. External-suite availability is reported separately and cannot be represented as a passing local test.
+
 ### 16.5 Acceptance coverage
 
 Before release:
@@ -757,9 +813,15 @@ Do not skip bus-trace validation to make functional tests pass sooner.
 - Masswerk, *6502 Instruction Set*: https://www.masswerk.at/6502/6502_instruction_set.html
 - Masswerk, *6502 Illegal Opcodes Demystified*: https://www.masswerk.at/nowgobang/2021/6502-illegal-opcodes
 - NESdev Wiki, *CPU unofficial opcodes*: https://www.nesdev.org/wiki/CPU_unofficial_opcodes
+- Michael Steil, *Internals of BRK/IRQ/NMI/RESET on a MOS 6502*: https://www.pagetable.com/94
+- 6502.org, *Decimal Mode*: https://6502.org/tutorials/decimal_mode.html
+- 6502.org, *The Overflow (V) Flag Explained*: https://6502.org/tutorials/vflag.html
+- 6502.org, *Investigating Interrupts*: https://6502.org/tutorials/interrupts.html
+- Dirk Hoffmann, *Peddle — Interrupts*: https://dirkwhoffmann.github.io/Peddle/docs/guides/concepts/Interrupts
+- Tom Seddon, *6502 tests*: https://github.com/tom-seddon/6502-tests
+- Visual6502/NESdev, *6502 Opcode 8B (XAA/ANE)*: https://www.nesdev.org/wiki/Visual6502wiki/6502_Opcode_8B_(XAA,_ANE)
 - SingleStepTests, *65x02*: https://github.com/SingleStepTests/65x02
 - Klaus Dormann, *6502/65C02 functional tests*: https://github.com/Klaus2m5/6502_65C02_functional_tests
-- Tom Seddon, *6502 tests*: https://github.com/tom-seddon/6502-tests
 - Visual6502 project: http://www.visual6502.org/
 
 These are reference and validation resources. Where references disagree, record the selected NMOS compatibility behavior and the test evidence supporting it. Unstable undocumented behavior must never be presented as universal across all manufactured 6502 chips.

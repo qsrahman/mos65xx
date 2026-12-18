@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Build the emulator in small, understandable increments so each change can be reviewed before work proceeds. `SPECS.md` is normative; `PROMPTS.md` defines the required implementation order. This plan subdivides those phases into review-sized steps without changing their scope or acceptance criteria.
+Build the emulator in small, understandable increments so each change can be reviewed before work proceeds. `SPECS.md` is normative, `PROMPTS.md` defines the broad phase order, and this plan breaks those phases into review-sized steps without changing their scope or acceptance criteria.
 
 ## Working agreement
 
@@ -17,7 +17,7 @@ Build the emulator in small, understandable increments so each change can be rev
 
 ## Current status
 
-**Implementation has not started.** The repository currently contains project instructions/specification documents but no CMake project, public header, production source, or test harness. Every step below is pending. Existing worktree changes to `SPECS.md` are outside this plan and must be preserved.
+**Implementation has not started.** The repository currently contains project instructions/specification documents but no CMake project, public header, production source, or test harness. Every step below is pending. Documentation-only specification clarifications do not count as implementation steps.
 
 ## Steps
 
@@ -36,8 +36,8 @@ Build the emulator in small, understandable increments so each change can be rev
   **Gate:** Focused API tests cover valid and invalid initialization and prove instances are independent.
 - [ ] **1.3 — Bus-spy foundation:** Add a reusable test bus that records cycle number, access direction, address, data, access kind, and SYNC/opcode-fetch state.
   **Gate:** A focused test verifies trace recording and does not rely only on final memory state.
-- [ ] **1.4 — Reset request and sequence:** Implement reset as a request followed by seven separate tick cycles, including each required dummy/stack read and vector read.
-  **Gate:** Assert the exact seven-cycle trace, final PC/SP/status, and one counter increment per tick.
+- [ ] **1.4 — Reset request and sequence:** Implement reset as a request followed by seven bus cycles when RDY is ready, including each required dummy/stack read and vector read. The API does not model time spent holding RES or pre-sequence startup; reset reads obey RDY and may therefore take more than seven elapsed ticks.
+  **Gate:** Assert the exact seven-cycle ready trace, final PC/SP/status, and one counter increment per tick. Test reset-read holding in step 7.5 with the rest of RDY behavior.
 
 ### 2. Sequencer and opcode metadata
 
@@ -91,10 +91,8 @@ Build the emulator in small, understandable increments so each change can be rev
   **Gate:** Every encoding has semantic and bus-cycle coverage.
 - [ ] **6.2 — Binary ADC/SBC:** Implement binary arithmetic and comparison edge cases, preserving unrelated status bits.
   **Gate:** Focused tests cover carry, borrow, overflow, and N/Z.
-- [ ] **6.3 — NMOS decimal arithmetic:** Implement NMOS decimal ADC/SBC and decimal-dependent ARR groundwork only where applicable later; do not apply CMOS extra-cycle rules.
+- [ ] **6.3 — NMOS decimal arithmetic:** Implement NMOS decimal ADC/SBC; do not apply CMOS extra-cycle rules. ARR is implemented and tested with the undocumented instruction group in step 8.3, not as groundwork here.
   **Gate:** Local valid/invalid-BCD vectors pass; run Bruce Clark tests if available and report exact status.
-- [ ] **6.4 — Official opcode audit readiness:** Review all 151 documented encodings for metadata, length, state effects, cycles, and trace fixtures.
-  **Gate:** Every documented encoding has an explicit passing local test before undocumented semantics begin.
 
 ### 7. Control flow, stack, interrupts, and pins
 
@@ -107,9 +105,11 @@ Build the emulator in small, understandable increments so each change can be rev
 - [ ] **7.4 — IRQ/NMI sequencing:** Implement hardware entry, NMI edge latch/priority, IRQ level behavior, polling points, and documented vector selection/hijack behavior.
   **Gate:** Bus traces and boundary-cycle tests cover polling latency and vector reads.
 - [ ] **7.5 — RDY and SO:** Implement held read-cycle behavior and SO falling-edge V behavior.
-  **Gate:** RDY repeats reads but not writes; SO tests cover active edge and no extra cycle.
+  **Gate:** RDY repeats instruction and reset reads but not writes; SO tests cover active edge and no extra cycle.
 - [ ] **7.6 — Control-sequence regression:** Re-run reset, interrupt, stack, and control-flow traces together.
   **Gate:** All sequences pass with no boundary simplifications or regressions.
+- [ ] **7.7 — Official opcode audit:** Review all 151 documented encodings for metadata, length, state effects, cycles, and trace fixtures after control-flow behavior is available.
+  **Gate:** Every documented encoding has an explicit passing local test before undocumented semantics begin.
 
 ### 8. Stable undocumented instructions
 
@@ -117,8 +117,8 @@ Build the emulator in small, understandable increments so each change can be rev
   **Gate:** Every encoding is tested; bus trace includes both writes and semantic operation order.
 - [ ] **8.2 — Compare/increment RMW group:** Implement `DCP` and `ISC`/`ISB`.
   **Gate:** Every encoding has state/flag tests and exact RMW trace.
-- [ ] **8.3 — Combined register and immediate group:** Implement `LAX`, `SAX`, `ANC`, `ALR`, `ARR`, `AXS`, `LAS`, and `$EB` SBC alias.
-  **Gate:** Test every encoding and semantic alias; cover decimal-sensitive behavior as specified.
+- [ ] **8.3 — Combined register and immediate group:** Implement stable `LAX`, `SAX`, `ANC`, `ALR`, `ARR`, `AXS`, and `$EB` SBC alias. Defer silicon-sensitive LAS (`$BB`) to step 9.2.
+  **Gate:** Test every stable encoding and semantic alias; cover ARR's NMOS decimal behavior as specified.
 - [ ] **8.4 — Unofficial NOPs:** Implement each unofficial NOP encoding according to its addressing form and bus accesses.
   **Gate:** Every byte is covered; operand and dummy reads are verified rather than replaced by PC skips.
 
@@ -126,15 +126,17 @@ Build the emulator in small, understandable increments so each change can be rev
 
 - [ ] **9.1 — Configurable immediate instability:** Add `unstable_magic`, the `$EE` default, and canonical XAA/LXA formulas.
   **Gate:** Test `$EE`, `$00`, `$FF`, and an intermediate value for both immediate opcodes.
-- [ ] **9.2 — High-byte-masked stores:** Implement AHX/TAS/SHX/SHY data masking and page-cross address corruption using the specified latches.
+- [ ] **9.2 — Silicon-sensitive LAS:** Implement `$BB` LAS using `A = X = SP = memory_value & old_SP`, setting N/Z and preserving other flags.
+  **Gate:** Verify the exact bus trace, result and flag behavior; report that physical parts may differ.
+- [ ] **9.3 — High-byte-masked stores:** Implement AHX/TAS/SHX/SHY data masking and page-cross address corruption using the specified latches.
   **Gate:** Each encoding has crossing and non-crossing bus/data tests.
-- [ ] **9.3 — JAM state:** Implement all 12 JAM/KIL bytes, held/JAM cycle reporting, reset recovery, and IRQ/NMI immunity.
+- [ ] **9.4 — JAM state:** Implement all 12 JAM/KIL bytes; each locked tick reads `$FFFF` through the bus callback and reports JAM access metadata. Implement reset recovery and IRQ/NMI immunity.
   **Gate:** Test each opcode and every state-transition requirement.
 
 ### 10. Exhaustive compatibility validation
 
-- [ ] **10.1 — Optional SingleStepTests adapter:** Add an opt-in runner for the NMOS `6502` dataset; keep downloading/vendoring out of default builds.
-  **Gate:** Record upstream commit and dataset version; compare state and each bus operation and report exclusions.
+- [ ] **10.1 — Optional SingleStepTests adapter:** Add an opt-in runner for the NMOS `6502` dataset; keep downloading/vendoring out of default builds. Run all non-empty applicable vectors, and record empty/missing opcode files and other exclusions.
+  **Gate:** Record upstream commit and dataset version; compare state and each bus operation where vectors exist, and retain local regression tests for uncovered behavior.
 - [ ] **10.2 — External functional suites:** Run available Klaus Dormann, decimal, interrupt, and Tom Seddon tests without making external assets mandatory.
   **Gate:** Record exact commands, versions, pass/fail counts, and unavailable suites.
 - [ ] **10.3 — Full bus-trace audit:** Correct mismatches and add regressions for every discovered defect across all 256 encodings, control inputs, and bus templates.
@@ -146,7 +148,7 @@ Build the emulator in small, understandable increments so each change can be rev
 
 - [ ] **11.1 — Cycle trace utility:** Add a compact, caller-buffer-based formatter for cycle and CPU diagnostic state.
   **Gate:** Tests validate fields, bounds, and that formatting does not mutate execution.
-- [ ] **11.2 — Disassembler:** Add side-effect-safe disassembly for all opcode metadata using `peek`.
+- [ ] **11.2 — Disassembler:** Add side-effect-safe disassembly for all opcode metadata using optional `peek`; return an explicit error if it is absent, never fall back to `read`.
   **Gate:** Test each addressing form, unofficial/JAM/unstable labels, output bounds, and absence of execution reads.
 
 ### 12. Example and release readiness

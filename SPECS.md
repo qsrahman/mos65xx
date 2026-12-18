@@ -1,7 +1,7 @@
 # MOS 6502 Emulator — Technical Specification
 
 **Document status:** Normative implementation specification  
-**Specification revision:** 2.1  
+**Specification revision:** 2.2
 **Project codename:** `m6502`  
 **Language:** ISO C17  
 **Target:** Original NMOS MOS Technology 6502  
@@ -43,15 +43,15 @@ The implementation shall:
 
 For this project, **cycle-accurate** means *CPU bus-cycle accurate* for the selected NMOS 6502 profile:
 
-- One call to `m6502_tick` advances exactly one CPU clock cycle.
-- During each normal running cycle, the CPU performs exactly one externally visible bus read or bus write.
+- One call to `m6502_tick` on a valid initialized CPU advances exactly one CPU clock cycle and performs exactly one externally visible bus read or bus write.
+- Reset cycles, RDY-held read cycles, and the locked JAM bus state are bus cycles too; they do not silently become callback-free idle cycles.
 - The bus operation occurs at the correct address and in the correct order.
 - Dummy reads and writes are real bus operations and must reach the host bus callbacks. They are not optimized away.
 - A read-modify-write instruction exposes both writes: the old value is written back, followed by the modified value.
 - Indexed addressing, branches, stack operations, jumps, interrupts, reset, and undocumented opcodes expose all of their cycle-specific bus accesses.
 - The CPU's cumulative cycle counter increases by exactly one for each tick, including wait and JAM cycles.
 
-The host can therefore call `m6502_tick`, then advance machine peripherals by one CPU cycle. Memory-mapped device side effects occur on the corresponding bus cycle rather than being deferred until an entire instruction completes.
+The host can therefore call `m6502_tick`, then advance machine peripherals by one CPU cycle. Memory-mapped device side effects occur on the corresponding bus cycle rather than being deferred until an entire instruction completes. Invalid API calls return an error and do not advance the cycle counter or invoke the bus.
 
 ### 3.2 Explicit limits
 
@@ -92,7 +92,9 @@ The 105 undocumented opcode encodings fall into these behavioral categories:
 2. **Stable combined register instructions:** such as `LAX`, `SAX`, and `AXS`.
 3. **Unofficial NOP instructions:** consume their encoded operand bytes and perform the corresponding dummy/data bus reads and timing; they are not equivalent to skipping bytes.
 4. **JAM/KIL instructions:** lock the CPU until reset. IRQ and NMI do not release the processor from JAM.
-5. **Unstable instructions:** certain immediate and high-byte-masked store instructions whose outcomes vary with chip revision, internal data-bus state, or other physical conditions.
+5. **Unstable instructions:** XAA, immediate LXA, LAS, and high-byte-masked stores whose outcomes vary with chip revision, internal data-bus state, or other physical conditions.
+
+The 105 undocumented encodings comprise 85 stable encodings (including unofficial NOPs), 8 silicon-sensitive encodings (`$8B`, `$93`, `$9B`, `$9C`, `$9E`, `$9F`, `$AB`, `$BB`), and 12 JAM/KIL encodings. In this specification, memory-addressed `LAX` encodings are stable; `$AB` is the separately named, unstable immediate `LXA`.
 
 The exact 105 undocumented encodings shall be present in the opcode table. The following encoding inventory is normative for completeness:
 
@@ -135,13 +137,13 @@ Use these conventional names and semantic families:
 | `RRA` | `ROR` memory, then `ADC` the rotated value into A |
 | `DCP` | `DEC` memory, then compare A with the decremented value |
 | `ISC` | `INC` memory, then `SBC` the incremented value from A |
-| `LAX` | Load the operand into both A and X; set N/Z |
+| `LAX` (stable memory-addressed encodings) | Load the operand into both A and X; set N/Z |
 | `SAX` | Store `A & X`; do not modify flags |
 | `ANC` | `A &= immediate`; set N/Z and copy bit 7 to C |
 | `ALR` | `A &= immediate`, then logical shift right; update C/N/Z |
 | `ARR` | Implement the NMOS AND/rotate/adder behavior, including its V/C and decimal-mode quirks |
 | `AXS` | Compute `(A & X) - immediate` into X; set C/N/Z as specified by NMOS behavior |
-| `LAS` | Load `memory & SP` into A, X, and SP; set N/Z |
+| `LAS` (`$BB`, silicon-sensitive) | Under the selected deterministic profile, load `memory & old_SP` into A, X, and SP; set N/Z |
 | `USBC` | Same arithmetic operation as immediate `SBC`, using opcode `$EB` |
 | Unofficial `NOP` | Preserve registers/flags but execute all encoded operand/dummy bus cycles |
 | `KIL` | Enter JAM state; remain jammed until reset |
@@ -150,7 +152,7 @@ The implementation must validate unofficial instruction semantics and cycle trac
 
 ### 4.5 Unstable undocumented opcode policy
 
-The NMOS 6502 does not have one universal, revision-independent result for every unstable undocumented opcode. In particular, `XAA` (`$8B`) and `LXA` (`$AB`) depend on a so-called magic value, while `AHX`, `TAS`, `SHX`, and `SHY` have high-byte masking and page-crossing address-corruption behavior that is not portable across all dies.
+The NMOS 6502 does not have one universal, revision-independent result for every unstable undocumented opcode. In particular, `XAA` (`$8B`) and `LXA` (`$AB`) depend on a so-called magic value; `LAS` (`$BB`) is sensitive to internal bus behavior; and `AHX`, `TAS`, `SHX`, and `SHY` have high-byte masking and page-crossing address-corruption behavior that is not portable across all dies.
 
 To satisfy the requirement to execute all 256 opcode bytes without pretending that physical variation does not exist:
 
@@ -158,6 +160,7 @@ To satisfy the requirement to execute all 256 opcode bytes without pretending th
 - Define one deterministic **canonical NMOS compatibility profile**.
 - Make the immediate-opcode magic value configurable through `m6502_config_t.unstable_magic`.
 - Use `$EE` as the default magic value. This is an emulator convention, not a claim that every physical 6502 uses `$EE`.
+- Use `LAS = A = X = SP = memory_value & old_SP` as the deterministic `LAS` model. Set N/Z from the resulting value and leave other flags unchanged. `LAS` does not use `unstable_magic`; its silicon sensitivity and this profile choice must be disclosed.
 - Document the selected formulas and page-crossing behavior in `SPECS.md`.
 - Keep the profile configurable so a future hardware-specific profile can supply another magic value or behavior policy without changing the normal instruction engine.
 - Add tests for default and non-default magic values, page-crossing and non-crossing high-byte stores, and all unstable opcode encodings.
@@ -166,6 +169,8 @@ The canonical immediate formulas are:
 
 - `XAA`: `A = (A | unstable_magic) & X & immediate`.
 - `LXA`: `A = X = (A | unstable_magic) & immediate`.
+
+`XAA` sets N/Z from the resulting A and leaves X unchanged. `LXA` sets N/Z from its result and updates both A and X.
 
 For `AHX`, `TAS`, `SHX`, and `SHY`, use this canonical deterministic model. Let `H` be the high byte of the unindexed base address, `L` the low byte of the effective address, and `mask = (uint8_t)(H + 1)`. Compute the stored value as follows:
 
@@ -176,12 +181,15 @@ For `AHX`, `TAS`, `SHX`, and `SHY`, use this canonical deterministic model. Let 
 
 If indexing crosses a page boundary, the canonical profile uses `(value << 8) | L` as the write address (the high byte is corrupted by the value); otherwise use the normal effective address. The instruction's dummy read and final write still occur on their specified cycles. This is a deterministic emulator convention for the selected profile; reference the test corpus and document the known physical-chip variation. Do not infer the behavior from a generic `STA` implementation.
 
+These four store instructions do not change flags; `TAS` also assigns `SP = A & X` before computing its stored value. The deterministic `LAS` model above is included in the unstable-opcode test set even though its selected formula has no configurable magic value.
+
 All instability caveats must be exposed in the public documentation. Do not market the result as bit-for-bit identical to every NMOS 6502 revision.
 
 Evidence-backed unstable-profile clarification:
 
 - `XAA`/`ANE` is bus/analog-dependent even in Visual6502-type switching models. The emulator therefore uses the specified magic formula rather than a physical-die simulation or a generic stable instruction model.
 - `LXA` is likewise instability-dependent. It must use the specified `(A | unstable_magic) & immediate` formula for both A and X.
+- `LAS` (`$BB`) is silicon-sensitive in its stack-pointer/data-bus interaction. Falstad's Visual6502-derived analysis notes the stack-pointer feedback through the bus; this profile chooses `A = X = SP = memory_value & old_SP`. Test the formula and disclose that physical parts may differ.
 - `AHX`, `TAS`, `SHX`, and `SHY` must not be inferred from `STA`: use the specified base/effective address latches, `H + 1` mask, crossed-page corrupted address, and store value.
 - The default magic is `$EE`. Public tests must cover `$EE`, `$00`, `$FF`, and at least one caller-selected intermediate value.
 - External corpus disagreement for an unstable opcode is not an implementation error if the result follows this canonical profile; the difference must be recorded as a compatibility limitation.
@@ -259,17 +267,17 @@ Power-on values of several NMOS 6502 registers are not a portable hardware guara
 
 `m6502_init` shall:
 
-- Clear the caller-owned CPU state.
+- Initialize every caller-owned CPU field explicitly.
 - Attach and validate the supplied bus callbacks.
 - Set A, X, Y, SP, PC to zero.
 - Set P to U | I.
 - Clear pending interrupt latches, JAM state, and temporary micro-operation state.
 - Set the total cycle counter to zero.
-- Install the default unstable-opcode configuration unless the caller supplies another valid configuration.
+- Install the default unstable-opcode magic value unless the caller supplies a configuration with a different value. Every `uint8_t` magic value is valid.
 
-`m6502_reset` shall **request/start** the NMOS reset sequence; it shall not read the reset vector immediately. The seven reset cycles are executed by seven subsequent `m6502_tick` calls: two dummy reads at the current PC, three stack-page dummy reads at `$0100 | SP` with SP decremented after each read, then separate reads of `$FFFC` and `$FFFD`. The sequence must be verified against cycle traces. It sets I, preserves D, and does not clear A/X/Y. Starting from deterministic SP `$00`, the stack-page reads are `$0100`, `$01FF`, and `$01FE`, leaving SP `$FD`.
+`m6502_reset` shall schedule or restart the NMOS reset sequence; it shall not read the reset vector immediately. The API abstracts the external RES pin's assertion/release interval and starts the seven-cycle sequence on the next tick. With RDY ready, those seven ticks are: two dummy reads at the current PC, three stack-page dummy reads at `$0100 | SP` with SP decremented after each read, then separate reads of `$FFFC` and `$FFFD`. RDY may extend the elapsed tick count by holding a reset read cycle, as specified in §11.5. The first reset tick sets I and preserves D, A, X, Y, C, N, V, and Z; the software-visible U/B representation remains normalized as specified in §6.2. Starting from deterministic SP `$00`, the stack-page reads are `$0100`, `$01FF`, and `$01FE`, leaving SP `$FD`.
 
-A reset request exits JAM state, clears pending NMI state as appropriate for reset, and begins the seven-cycle reset sequence. Do not emulate reset as an instantaneous vector assignment.
+A reset request exits JAM state, clears the pending NMI latch, and begins or restarts the seven-cycle reset sequence. For this API profile, new NMI edges while the reset sequence is active are not queued; the host must present a new edge after reset completes. Do not emulate reset as an instantaneous vector assignment.
 
 ## 7. Memory bus and per-cycle integration
 
@@ -290,7 +298,7 @@ The public bus structure shall contain:
 
 `access_kind` should distinguish at least opcode fetch, operand fetch, data access, dummy access, stack access, vector access, and JAM/held access where applicable. This metadata is diagnostic; it must not alter hardware-visible behavior.
 
-Every normal CPU tick performs exactly one bus callback: one `read` or one `write`. A bus callback may therefore update memory-mapped device state on the exact CPU cycle in which the access occurs. The core never uses `peek` for instruction execution.
+Every tick on a valid initialized CPU performs exactly one bus callback: one `read` or one `write`, including reset, RDY-held, and JAM bus cycles. A bus callback may therefore update memory-mapped device state on the exact CPU cycle in which the access occurs. The core never uses `peek` for instruction execution.
 
 ### 7.3 Host device-clock ordering
 
@@ -342,7 +350,7 @@ For RMW instructions, the old-value write is visible to memory-mapped devices. T
 
 `m6502_tick` is the primitive execution operation. It advances exactly one CPU clock cycle and performs that cycle's bus operation.
 
-The implementation shall use a micro-operation/state-machine execution engine. A cycle may fetch an opcode, fetch an operand, perform a dummy read, read/write memory, access the stack, access a vector, or complete an internal phase. The engine must retain its microstate between calls.
+The implementation shall use a micro-operation/state-machine execution engine. Each cycle performs one bus read or write: opcode/operand fetch, dummy access, memory access, stack access, vector access, or a held/JAM read. Internal state transitions occur alongside that bus operation. The engine must retain its microstate between calls.
 
 The opcode is not decoded by reading all of its operands in the same call. The PC, register state, and bus are updated at the appropriate cycle boundaries.
 
@@ -356,20 +364,20 @@ The API should expose a small `m6502_cycle_info_t` snapshot for the cycle just e
 - Read/write direction.
 - Access kind.
 - Whether the cycle is an opcode-fetch/SYNC cycle.
-- Whether the cycle was held by RDY.
-- Whether a real memory callback occurred (JAM/held bus behavior is explicitly represented).
+- Whether the cycle was held by RDY (`ready=false`).
+- JAM and RDY-held cycles are identified by their access/result metadata; each still performs a read callback.
 
-This structure is diagnostic; the host should not need to decode it to make the CPU run. `m6502_tick` may return an enum indicating normal progress, instruction completion, reset completion, JAM, or an API error, but it must always account for exactly one elapsed CPU cycle when called on a valid initialized CPU.
+This structure is diagnostic; the host should not need to decode it to make the CPU run. `m6502_tick` may return an enum indicating normal progress, instruction completion, reset completion, or JAM, but it must always account for exactly one elapsed CPU cycle when called on a valid initialized CPU.
 
 ### 8.3 Instruction stepping convenience API
 
-Provide `m6502_step_instruction` as a convenience wrapper for tests and simple clients. It repeatedly calls the same `m6502_tick` primitive until one instruction (or one interrupt sequence) reaches its documented boundary.
+Provide `m6502_step_instruction` as a convenience wrapper for tests and simple clients. It repeatedly calls the same `m6502_tick` primitive until one instruction (or one interrupt sequence) reaches its documented boundary. Its result reports the ticks consumed and whether an instruction, interrupt sequence, or JAM boundary was reached. An instruction that enters JAM returns at its opcode-fetch tick; if the CPU is already jammed on entry, the wrapper returns JAM with zero ticks consumed. Use `m6502_tick` or `m6502_run` to advance subsequent `$FFFF` JAM reads. If RDY remains not-ready indefinitely, the wrapper may not return; use `m6502_run` with a finite budget when a bounded call is required.
 
-It must not have a separate instruction-level execution implementation. All memory callbacks and state transitions must still occur cycle by cycle. The convenience function returns the number of ticks consumed and an explicit outcome (instruction completed, interrupt completed, JAM, or error).
+It must not have a separate instruction-level execution implementation. All memory callbacks and state transitions must still occur cycle by cycle. `m6502_step_result_t` reports the number of ticks consumed and an explicit outcome (instruction completed, interrupt completed, or JAM).
 
 ### 8.4 Run-for-cycle-budget API
 
-Provide `m6502_run` or `m6502_run_cycles` that advances at most the requested number of CPU cycles. Unlike the previous instruction-level API, it must never overshoot the budget. A budget of zero performs no cycles. A caller can run exactly N cycles, then clock its peripherals or inspect the trace.
+Provide `m6502_run` or `m6502_run_cycles` that advances at most the requested number of CPU cycles. Unlike the previous instruction-level API, it must never overshoot the budget. A budget of zero performs no cycles and reports zero cycles consumed. On success, its required output receives the number of cycles consumed, which equals the budget; JAM cycles remain clocked bus cycles and do not stop the run early. A caller can run exactly N cycles, then clock its peripherals or inspect the trace.
 
 ### 8.5 Suggested public API
 
@@ -386,7 +394,7 @@ Expected public types:
 - `m6502_step_result_t`: convenience instruction-step result.
 - `m6502_opcode_info_t`: read-only metadata for all 256 opcode bytes.
 
-Expected operations:
+Expected operations. All operations that take a CPU pointer or write through an output pointer return an explicit `m6502_error_t`; outcome data is returned through required output parameters. The `config` and `cycle_out` parameters are optional, but all other output parameters shown below are required. Except for `m6502_init`, a non-null CPU pointer must refer to an instance successfully initialized by `m6502_init`. Null required pointers are rejected before execution; on error, output values are left unchanged and no CPU cycle is consumed. After argument validation, bus callbacks cannot report errors. The opcode metadata lookup accepts every `uint8_t` value and always returns a valid read-only entry.
 
 ```c
 m6502_error_t m6502_init(
@@ -395,41 +403,51 @@ m6502_error_t m6502_init(
     const m6502_config_t *config
 );
 
-void m6502_reset(m6502_t *cpu); /* starts a seven-cycle reset sequence */
-m6502_tick_result_t m6502_tick(
+m6502_error_t m6502_reset(m6502_t *cpu); /* schedules reset; no bus access yet */
+m6502_error_t m6502_tick(
     m6502_t *cpu,
-    m6502_cycle_info_t *cycle_out
+    m6502_cycle_info_t *cycle_out,
+    m6502_tick_result_t *result_out
 );
-m6502_step_result_t m6502_step_instruction(
+m6502_error_t m6502_step_instruction(
     m6502_t *cpu,
+    m6502_step_result_t *result_out
+);
+m6502_error_t m6502_run(
+    m6502_t *cpu,
+    uint64_t cycle_budget,
     uint64_t *cycles_out
 );
-uint64_t m6502_run(m6502_t *cpu, uint64_t cycle_budget);
 
-void m6502_set_irq_line(m6502_t *cpu, bool asserted);
-void m6502_set_nmi_line(m6502_t *cpu, bool asserted);
-void m6502_set_rdy_line(m6502_t *cpu, bool ready);
-void m6502_set_so_line(m6502_t *cpu, bool asserted);
+m6502_error_t m6502_set_irq_line(m6502_t *cpu, bool asserted);
+m6502_error_t m6502_set_nmi_line(m6502_t *cpu, bool asserted);
+m6502_error_t m6502_set_rdy_line(m6502_t *cpu, bool ready);
+m6502_error_t m6502_set_so_line(m6502_t *cpu, bool asserted);
 
-void m6502_get_registers(const m6502_t *cpu, m6502_registers_t *out);
-uint8_t m6502_get_status(const m6502_t *cpu);
-uint64_t m6502_get_cycle_count(const m6502_t *cpu);
-bool m6502_is_jammed(const m6502_t *cpu);
+m6502_error_t m6502_get_registers(
+    const m6502_t *cpu,
+    m6502_registers_t *out
+);
+m6502_error_t m6502_get_status(const m6502_t *cpu, uint8_t *out);
+m6502_error_t m6502_get_cycle_count(const m6502_t *cpu, uint64_t *out);
+m6502_error_t m6502_is_jammed(const m6502_t *cpu, bool *out);
 const m6502_opcode_info_t *m6502_get_opcode_info(uint8_t opcode);
 ```
 
 The exact public state layout is an API design decision for Phase 1. Prefer a caller-allocated state type with no heap allocation. Do not add mutable global CPU state.
+
+`m6502_init` accepts a null `config` to select documented defaults. It validates non-null `cpu` and `bus` pointers and the required read/write callbacks. Every `uint8_t` `unstable_magic` setting is valid. Initialization must initialize each field explicitly; do not assume an all-bits-zero representation is a null pointer or a valid representation for every field. `m6502_reset` schedules or restarts the reset sequence on the next tick and performs no synchronous bus access.
 
 ### 8.6 Control inputs
 
 - IRQ is level-sensitive and active when asserted. It is sampled at the NMOS-accurate instruction polling point, not merely at an arbitrary instruction boundary.
 - NMI is edge-triggered. The active transition is latched and serviced at the correct NMOS sampling point. NMI has priority over IRQ.
 - CLI, SEI, PLP, and RTI interrupt-polling behavior must match NMOS timing; do not use a simplified “check before every instruction” rule.
-- RDY stalls the processor on read cycles. The held read bus cycle is represented and repeated as required; write cycles are not stalled by RDY.
+- RDY stalls the processor on read cycles when `ready=false` (physical RDY is low). The held read bus cycle is represented and repeated as required; write cycles are not stalled by RDY.
 - SO falling-edge behavior sets V as specified by the NMOS 6502.
 - A reset request starts the reset microsequence. Reset is not equivalent to an IRQ and exits JAM.
 
-Control inputs are supplied by the host between ticks. For the boolean API, `asserted=true` means the external signal is active; the physical active-low IRQ/NMI/SO polarity is abstracted away. SO assertion is detected as the active transition corresponding to a falling edge on the physical SO pin. The precise sampling cycle and line-transition semantics must be covered by tests.
+Control inputs are supplied by the host between ticks. For IRQ, NMI, and SO, `asserted=true` means the external signal is active; the physical active-low polarity is abstracted away. For `m6502_set_rdy_line`, `ready=true` means reads proceed (physical RDY high), while `ready=false` holds read cycles (physical RDY low). NMI latches only on a false-to-true transition of the API value. SO assertion is detected as the active transition corresponding to a falling edge on the physical SO pin. The precise sampling cycle and line-transition semantics must be covered by tests.
 
 ## 9. Addressing modes and cycle sequencing
 
@@ -536,7 +554,7 @@ Canonical polling clarification:
 - CLI, SEI, and PLP poll before the instruction's I-register update takes effect; an IRQ pending while one of these instructions executes is considered at the next polling point.
 - RTI restores I before interrupt polling, so a pending IRQ is accepted immediately after RTI if the restored I flag is clear.
 - For a taken branch, the first interrupt poll occurs in the second branch cycle. A not-crossing taken branch performs no later poll in that instruction; a crossing branch performs the poll in its final cycle.
-- IRQ is rechecked only after the current instruction reaches its polling point. I remains set for the duration of interrupt entry.
+- IRQ is rechecked only after the current instruction reaches its polling point. During hardware IRQ entry, I is set during the low-byte vector fetch, after the status push; do not model it as set throughout the entry sequence.
 
 ### 11.2 NMI
 
@@ -548,10 +566,10 @@ Canonical polling clarification:
 
 Canonical NMI clarification:
 
-- Sample NMI on the falling edge and latch the event until entry or reset. A continuously low line is one latched event; after servicing, a new high-to-low transition is required.
-- If NMI wins a pending IRQ/BRK entry by the vector-selection point, it may replace the IRQ/BRK vector read with `$FFFA/$FFFB` while preserving the original stack push sequence.
-- For an IRQ or software BRK sequence, the vector-selection/hijack point is before the low-byte vector read. An NMI detected after that point is too late for the current sequence.
-- A pending NMI that remains for the BRK sequence is serviced after the BRK handler's first instruction boundary rather than interrupting the BRK entry itself in the supported canonical profile.
+- The abstract active transition supplied through `m6502_set_nmi_line` is false-to-true; it represents the physical active-low pin's falling edge. Latch it until entry or reset. A continuously active line is one latched event; after servicing, a new inactive-to-active transition is required.
+- If NMI wins a pending IRQ/BRK entry before vector-low selection, it replaces the IRQ/BRK vector with `$FFFA/$FFFB` while preserving the original stack push sequence.
+- The vector-low read is the hijack boundary. An NMI edge after vector-low selection is too late to change the current vector. If the line remains active after the high-vector read, the event is re-latched and serviced after the handler's first instruction; if it is no longer active, that late edge may be lost. Test both sides of the boundary.
+- Reset clears the pending NMI latch. Edges occurring during reset are ignored until the reset vector has completed; then subsequent qualifying edges are latched normally.
 
 ### 11.3 BRK
 
@@ -561,26 +579,27 @@ Canonical BRK clarification:
 
 - BRK pushes P with B set and U set, advances PC to the address after the padding byte, and loads `$FFFE/$FFFF` unless NMI hijacks the entry as described above.
 - Hardware IRQ and NMI push B clear and U set.
+- BRK sets I during the low-byte vector fetch, after the status push, as in the NMOS interrupt sequence.
 - After BRK entry, the CPU polls IRQ normally; pending NMI behavior follows the NMI clarification above.
 
 ### 11.4 RESET
 
-RESET is a seven-cycle sequence with per-cycle bus activity. It exits JAM, performs the appropriate stack-page dummy accesses/decrements, sets I, preserves D and A/X/Y, and reads the reset vector in two separate bus cycles.
+RESET is a seven-cycle sequence when reads are not held by RDY, with per-cycle bus activity. It exits JAM, performs the appropriate stack-page dummy accesses/decrements, sets I, preserves D, A/X/Y, C, N, V, and Z, and reads the reset vector in two separate bus cycles. The API does not model time spent holding the physical RES pin low or pre-sequence startup; see §6.4.
 
 ### 11.5 RDY and SO
 
-RDY and SO are part of the required public API. When RDY is deasserted, the CPU repeats the current read bus cycle and does not advance that micro-operation; each repeated read cycle remains visible to the bus callback and increments the CPU cycle counter. RDY does not stall write cycles. SO assertion sets V on the specified edge without consuming an additional CPU cycle. Their exact sampling and bus behavior must be covered by dedicated tests.
+RDY and SO are part of the required public API. When the API's `ready` value is false (physical RDY is low), the CPU repeats the current read bus cycle and does not advance that micro-operation; each repeated read cycle remains visible to the bus callback and increments the CPU cycle counter. RDY does not stall write cycles, and reset read micro-operations are not exempt. Thus, RDY can extend reset beyond seven elapsed ticks. SO assertion sets V on the specified edge without consuming an additional CPU cycle. Their exact sampling and bus behavior must be covered by dedicated tests.
 
 ### 11.6 Evidence-backed control-line clarification
 
 The following defaults resolve control-line edge cases for the canonical NMOS profile:
 
-- **JAM/KIL:** entering JAM performs no bus callback. Each subsequent jammed tick increments the cycle counter once and reports `M6502_ACCESS_JAM`/held-bus diagnostic state until reset.
-- **RESET:** reset is a hardware-priority sequence. RDY does not stall or alter the seven reset ticks, and reset performs the seven bus cycles described in §6.4 regardless of RDY.
-- **RDY:** RDY applies only to a read cycle. A deasserted RDY line repeats the current read callback and address at every tick until the read is released; the microstep is not advanced. Consecutive write cycles are not stalled. Held read cycles increment the cumulative cycle counter normally.
+- **JAM/KIL:** the opcode-fetch tick enters JAM. On every subsequent jammed tick, read `$FFFF` through the bus callback and report `M6502_ACCESS_JAM`; the CPU remains locked until reset. IRQ and NMI do not release JAM.
+- **RESET:** reset begins the seven-cycle sequence on the next tick. Its reads obey RDY like other reads, so RDY may extend the elapsed tick count. The API's first reset tick sets I; reset does not clear D or A/X/Y/C/N/V/Z.
+- **RDY:** RDY applies only to a read cycle. When API `ready=false` (physical RDY low), repeat the current read callback and address at every tick until ready is restored; the microstep is not advanced. Consecutive write cycles are not stalled. Held read cycles increment the cumulative cycle counter normally.
 - **SO:** a high-to-low (falling) edge on SO sets V immediately. A rising edge does not clear V. The edge is sampled at CPU cycle boundaries and consumes no extra cycle.
 
-These clarifications follow the NMOS reset/interrupt trace in Visual6502 evidence and the MOS/SO pin documentation. They do not claim revision-independent behavior for undocumented silicon instructions.
+The seven-cycle API reset sequence is based on the MOS MCS6500 Family Programming Manual; the Visual6502-derived trace includes surrounding startup/fetch cycles that this API deliberately excludes. RDY read-cycle holds follow the MOS MCS6500 Hardware Manual. JAM's repeated `$FFFF` reads follow the Visual6502-derived JAM analysis. Interrupt polling, vector hijacking, and I-flag timing follow the Peddle interrupt analysis, cross-checked against the Visual6502-derived trace and the `perfect6502` netlist simulator. I-flag timing is specified at CPU-cycle granularity; internal half-cycle phase is outside this API's accuracy contract. These sources do not establish universal behavior for every physical chip revision; the documented NMI-during-reset rule is an explicit API-profile choice.
 
 ## 12. Opcode metadata
 
@@ -606,6 +625,7 @@ A compact trace facility is required for development. Keep its implementation in
 - Record/format one cycle at a time, including cycle number, address, R/W, data, SYNC/access kind, PC, registers, and current opcode/microstep where available.
 - Support a bus-spy test implementation that records every callback in order.
 - The disassembler must use the same 256-entry opcode table as execution.
+- Disassembly requires the optional debugger-only `peek` callback. If `peek` is absent, return an explicit API error; never substitute `read`, which may have side effects.
 - Disassemble official and unofficial opcodes using consistent names. Mark unstable opcodes and JAM explicitly.
 - Do not disassemble a valid undocumented opcode as `.byte` merely because it is unofficial.
 - Use `peek` for side-effect-free disassembly; never call execution `read` without explicitly documented permission.
@@ -751,7 +771,7 @@ Before release:
 
 All 256 opcode values are implemented; an opcode-byte “unsupported” fault is not a valid normal runtime outcome.
 
-Return API errors for invalid CPU pointers, missing required bus callbacks, invalid configuration, or misuse that can be detected safely. Do not continue using a partially initialized CPU after initialization failure.
+Return API errors for null required pointers, missing required bus callbacks, or misuse that can be detected safely. The caller must pass a successfully initialized instance to CPU operations; do not continue using a partially initialized CPU after initialization failure.
 
 A JAM opcode is a processor state, not an API error. It must be observable through the tick result and `m6502_is_jammed`. Reset is the only normal recovery path.
 
@@ -780,7 +800,7 @@ The project is complete when:
 2. It targets the original NMOS MOS 6502 profile described here.
 3. All 256 opcode byte values have explicit, tested behavior.
 4. The 151 documented and 105 undocumented encodings are correctly classified.
-5. One `m6502_tick` performs exactly one CPU cycle and at most one normal bus transaction.
+5. One `m6502_tick` performs exactly one CPU cycle and one bus transaction, including reset, RDY-held, and JAM cycles.
 6. Ordered bus traces match the selected NMOS cycle reference, including dummy accesses and RMW double writes.
 7. Reset, IRQ, NMI, BRK, RTI, and JAM are cycle-sequenced and tested.
 8. Decimal mode and NMOS-specific quirks are tested.
@@ -791,7 +811,7 @@ The project is complete when:
 
 ## 20. Implementation order
 
-Implement the project in the following order, using `PROMPTS.md` as the phase-by-phase work plan:
+Implement the project in the following order. `PROMPTS.md` defines the broad phases and `PLAN.md` the review-sized steps; neither changes the normative requirements in this specification:
 
 0. Repository foundation and CMake scaffolding.
 1. Public API, CPU state, bus contract, cycle trace types, test bus, and reset sequencing.
@@ -822,6 +842,12 @@ Do not skip bus-trace validation to make functional tests pass sooner.
 - Dirk Hoffmann, *Peddle — Interrupts*: https://dirkwhoffmann.github.io/Peddle/docs/guides/concepts/Interrupts
 - Tom Seddon, *6502 tests*: https://github.com/tom-seddon/6502-tests
 - Visual6502/NESdev, *6502 Opcode 8B (XAA/ANE)*: https://www.nesdev.org/wiki/Visual6502wiki/6502_Opcode_8B_(XAA,_ANE)
+- MOS Technology, *MCS6500 Family Programming Manual* (1976): https://6502.org/documents/books/mcs6500_family_programming_manual.pdf
+- MOS Technology, *MCS6500 Hardware Manual* (1976): https://archive.org/download/6500-10A_MCS6500_Hardware_Manual_1976_Jan/6500-10A_MCS6500_Hardware_Manual_1976_Jan_text.pdf
+- Michael Steil, *Internals of BRK/IRQ/NMI/RESET on a MOS 6502* (Visual6502-derived trace): https://www.pagetable.com/94
+- Falstad, *6502: JAM* (Visual6502-derived timing analysis): https://www.falstad.com/6502/jam.html
+- Falstad, *6502: Undocumented Opcodes*: https://www.falstad.com/6502/undocumented.html
+- mist64, *perfect6502* (Visual6502 NMOS netlist simulator): https://github.com/mist64/perfect6502
 - SingleStepTests, *65x02*: https://github.com/SingleStepTests/65x02
 - Klaus Dormann, *6502/65C02 functional tests*: https://github.com/Klaus2m5/6502_65C02_functional_tests
 - Visual6502 project: http://www.visual6502.org/

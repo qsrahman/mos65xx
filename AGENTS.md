@@ -17,7 +17,7 @@ Do not regress to instruction-at-a-time execution with reported cycle totals. Do
 
 When a task prompt conflicts with `SPECS.md`, follow `SPECS.md` and call out the conflict before changing the implementation. When a source comment conflicts with the specification, the specification wins and the comment must be corrected.
 
-`PROMPTS.md` is the ordered implementation plan. Work only on the phase requested by the user. Do not silently start later phases or mark phases complete without validation.
+`PROMPTS.md` defines the broad implementation phase order; `PLAN.md` divides those phases into review-sized steps. Implement only one `PLAN.md` step per user turn unless the user explicitly authorizes otherwise, then stop for review before proceeding. Do not silently start later steps or mark phases/steps complete without validation.
 
 If the specification leaves a hardware detail unresolved, research reliable NMOS references and cycle-trace tests, document the evidence and chosen behavior, and ask only when the decision materially changes the compatibility target. Do not invent bus sequences.
 
@@ -48,12 +48,12 @@ A separate `src/debug.c` is acceptable only if the disassembler and trace utilit
 `m6502_tick` is the primitive operation. On each call for a valid initialized CPU:
 
 - Advance exactly one CPU clock cycle.
-- Perform that cycle's read or write callback, except for explicitly modeled held/JAM bus states.
+- Perform exactly one read or write callback, including reset, RDY-held, and JAM cycles.
 - Update only the CPU state transitions belonging to that cycle.
 - Increment the cumulative cycle counter by exactly one.
 - Return diagnostic cycle information and an explicit tick result.
 
-A normal running cycle must not perform two or more bus callbacks. If an instruction needs six bus operations, its work must span six calls to `m6502_tick`.
+A cycle must not perform two or more bus callbacks. If an instruction needs six bus operations, its work must span six calls to `m6502_tick`.
 
 ### 4.2 Micro-operation state machine
 
@@ -82,14 +82,14 @@ Unstable opcodes must use the canonical configurable profile in `SPECS.md`; docu
 
 ## 5. Working method
 
-For each requested phase:
+For each requested review-sized step:
 
 1. Read the relevant specification sections and existing implementation before editing.
 2. State a short implementation plan and list the affected files.
 3. Implement the smallest coherent slice that satisfies the phase.
 4. Add or update tests alongside the implementation.
 5. Build and run the relevant tests.
-6. Run the full local test suite before declaring the phase complete.
+6. Run focused tests for each review-sized step; run the full local suite at the phase gate before declaring that phase complete.
 7. Update documentation only when behavior/API actually changes.
 8. Report exact commands and observed results; do not invent passing test results.
 
@@ -151,7 +151,7 @@ Every new instruction implementation must include:
 - Page-crossing or wraparound tests where relevant.
 - A regression test for every bug found.
 
-For opcode-table work, test all 256 values and assert the 151/105 classification. For undocumented opcodes, add coverage for every encoding, not just one representative per mnemonic. For unstable opcodes, test all configured magic values and high-byte-store page-crossing cases.
+For opcode-table work, test all 256 values and assert the 151/105 classification. For undocumented opcodes, add coverage for every encoding, not just one representative per mnemonic. The silicon-sensitive set is `$8B`, `$93`, `$9B`, `$9C`, `$9E`, `$9F`, `$AB`, and `$BB`; memory-addressed `LAX` opcodes are stable. Test `LAS` under the deterministic profile in `SPECS.md`, all configured magic values for XAA/LXA, and high-byte-store page-crossing cases.
 
 Use independent test sources where licensing and availability allow:
 
@@ -196,7 +196,7 @@ A future fantasy console should consume this library through its public API and 
 ## 10. Documentation expectations
 
 - `SPECS.md` remains the normative behavior/API specification.
-- `PROMPTS.md` remains an accurate phased implementation guide.
+- `PROMPTS.md` remains the broad phase guide; `PLAN.md` remains the review-sized step plan.
 - `README.md` covers build, tests, API entry points, and example use.
 - Do not create `docs/architecture.md`, `docs/instruction-set.md`, or `docs/testing.md` by default; those would duplicate the specification. Add a focused document only when it contains non-duplicative information that is useful to maintainers.
 - State clearly that cycle accuracy means cycle-by-cycle bus behavior for the selected NMOS profile, not transistor-level simulation or universal die-revision identity.
@@ -205,13 +205,15 @@ When public behavior changes, update the API documentation and tests in the same
 
 ## 11. Completion report
 
-At the end of each phase, report:
+At the end of each review-sized step, report:
 
 - **Implemented:** behavior and API delivered.
 - **Files changed:** source, test, and documentation files.
 - **Validation:** exact configure/build/test commands and observed results.
 - **Bus-trace coverage:** which cycle sequences/opcode families were validated.
 - **Known limitations:** unresolved defects or deliberate compatibility approximations.
-- **Next phase:** the next prompt in `PROMPTS.md`; do not start it without authorization.
+- **Next step:** identify the next pending item in `PLAN.md`; do not start it without authorization.
+
+At phase gates, also report the full local suite results. Stop after every step for user review and approval before continuing.
 
 Never claim full cycle compatibility until the required per-cycle tests and 256-opcode acceptance criteria in `SPECS.md` have been validated.

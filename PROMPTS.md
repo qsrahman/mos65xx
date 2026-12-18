@@ -1,22 +1,22 @@
 # MOS 6502 Emulator — Claude Code Implementation Prompts
 
-This file contains the ordered prompts for building the emulator defined in `SPECS.md`. The prompts deliberately build the cycle engine before adding the full instruction set. Run one phase at a time and validate it before moving on.
+This file defines the broad phase order for building the emulator defined in `SPECS.md`. `PLAN.md` subdivides phases into review-sized steps. The prompts deliberately build the cycle engine before adding the full instruction set.
 
 ## How to use this file
 
 1. Put `SPECS.md`, `AGENTS.md`, and `PROMPTS.md` at the repository root.
 2. Start Claude Code in that repository.
-3. Ask it to execute **Phase 0** below.
-4. Review the implementation and test output before asking for the next phase.
-5. Keep the phase exit criteria as the gate for progress.
+3. Ask it to execute **one numbered step in `PLAN.md`** within the appropriate phase below.
+4. Review the implementation and test output before authorizing the next step.
+5. Use each step's gate before proceeding and the phase exit criteria as the broader validation gate.
 
-Do not ask Claude Code to implement all phases in one pass. Cycle-accurate CPU work needs small, verifiable increments.
+Do not ask Claude Code to implement all phases or multiple plan steps in one pass unless explicitly authorized. Cycle-accurate CPU work needs small, verifiable increments and a user review pause after every step.
 
 ## Shared instructions for every phase
 
 Append this instruction to every phase request:
 
-> Follow `AGENTS.md` and treat `SPECS.md` as normative. Work only on the requested phase. Preserve the C17/CMake/no-runtime-dependency constraints. The CPU must execute one clock cycle per `m6502_tick` using a persistent micro-operation state machine. Do not implement whole instructions atomically and do not fake cycle accuracy by delaying after the work is complete. Every normal cycle must expose its correct ordered bus read/write, including dummy accesses. Keep all 256 opcode bytes in scope. Keep the codebase compact: one public header, one main CPU source file, and one opcode-table source file are the default; do not split instruction families or subsystems into separate modules. Keep tests in a few cohesive files. Add tests, run the required build/test commands, report exact results, and stop when this phase's exit criteria are satisfied.
+> Follow `AGENTS.md` and treat `SPECS.md` as normative. Work on only the requested `PLAN.md` step in the requested phase, then stop for review. Preserve the C17/CMake/no-runtime-dependency constraints. The CPU must execute one clock cycle per `m6502_tick` using a persistent micro-operation state machine. Do not implement whole instructions atomically and do not fake cycle accuracy by delaying after the work is complete. Every tick must expose exactly one ordered bus read or write, including dummy, reset, RDY-held, and JAM cycles. Keep all 256 opcode bytes in scope. Keep the codebase compact: one public header, one main CPU source file, and one opcode-table source file are the default; do not split instruction families or subsystems into separate modules. Keep tests in a few cohesive files. Add tests, run focused step-level validation, report exact results, and stop for review; run the full suite at phase gates.
 
 ---
 
@@ -64,20 +64,20 @@ Requirements:
 - Implement required bus read/write callbacks and optional side-effect-free `peek`.
 - Define bus access kinds for opcode fetch, operand, data, dummy, stack, vector, and any special held/JAM cycle reporting.
 - Implement `m6502_init`, register/status getters, cycle counter getter, line setters, and JAM query.
-- Implement `m6502_reset` as a request that starts a seven-cycle reset sequencer; do not load the vector immediately.
+- Implement `m6502_reset` as a request that starts a seven-cycle reset sequence when RDY is ready; do not load the vector immediately. The API does not model time spent holding RES or pre-sequence startup.
 - Implement the reset sequence one bus operation per `m6502_tick`, including the correct dummy/stack-page reads and SP decrements, then read `$FFFC` and `$FFFD` on separate cycles.
 - Implement a minimal bus-spy test backend in the existing bus-test file; record cycle number, address, direction, value, access kind, and opcode-fetch/SYNC state.
 - Implement `m6502_tick` scaffolding so one call represents exactly one elapsed CPU cycle and increments the cycle counter once. Non-reset execution may remain a controlled placeholder until later phases.
 - Document exact initialization and reset behavior in `include/m6502.h`.
 
-The reset sequence must be tested by comparing the complete seven-cycle bus trace, not just final SP/PC values. Use the NMOS reference behavior specified in `SPECS.md`; research before deciding any unresolved dummy address.
+Test the complete seven-bus-cycle reset trace when RDY is ready, not just final SP/PC values. RDY-held reset reads are tested with the control-line behavior in Phase 7. Use the NMOS reference behavior specified in `SPECS.md`; research before deciding any unresolved dummy address.
 
 ## Exit criteria
 
 - Public API compiles as C17.
 - CPU instance owns no memory array and performs no dynamic allocation.
 - `m6502_reset` does not read the vector immediately.
-- Seven subsequent ticks perform the reset bus sequence and load the vector.
+- Seven subsequent ticks perform the reset bus sequence and load the vector when RDY is ready; RDY may extend the elapsed tick count.
 - Cycle counter increments once per tick.
 - Bus-spy tests verify reset trace and register results.
 
@@ -287,10 +287,10 @@ Requirements:
 - Implement level-sensitive IRQ and edge-latched NMI.
 - Implement NMOS interrupt polling timing, including CLI/SEI/PLP/RTI delay behavior and branch-specific polling points.
 - Implement NMI priority and supported vector-hijack behavior.
-- Verify reset over seven individual ticks and preserve D/A/X/Y as specified.
+- Verify reset over seven bus cycles when RDY is ready and preserve D/A/X/Y/C/N/V/Z as specified. Reset reads must obey RDY.
 - IRQ/NMI must not release JAM; reset must.
 
-Implement RDY and SO cycle-level input behavior. RDY must repeat read cycles while held inactive and must not stall writes; SO assertion must set V on the required edge. Add tests for both. Do not claim accurate support for a control input that is only checked at instruction boundaries.
+Implement RDY and SO cycle-level input behavior. RDY must repeat read cycles while not-ready, including reset reads, and must not stall writes; SO assertion must set V on the required edge. NMI's active API transition is false-to-true and represents the physical falling edge. Test vector hijack before vector-low selection and late-NMI behavior as specified. Do not claim accurate support for a control input that is only checked at instruction boundaries.
 
 Tests must assert every cycle of JSR, RTS, BRK, RTI, IRQ, NMI, and reset sequences, including stack images and vector reads. Include interrupt arrival on relevant boundary cycles.
 
@@ -341,9 +341,10 @@ Implement:
 - `DCP`, `ISC`/`ISB`.
 - `LAX`, `SAX`.
 - `ANC`, `ALR`, `ARR`, `AXS`/`SBX`.
-- `LAS`/`LAR`.
 - `USBC` (`$EB`).
 - All unofficial NOP encodings from `SPECS.md`.
+
+Memory-addressed `LAX` opcodes are stable. Do not implement LAS (`$BB`) in this phase; it is classified as silicon-sensitive and belongs to Phase 10.
 
 Requirements:
 
@@ -373,21 +374,25 @@ Implement:
 
 - `XAA`/`ANE` (`$8B`).
 - `LXA` (`$AB`).
+- `LAS`/`LAR` (`$BB`).
 - `AHX`/`SHA` (`$93`, `$9F`).
 - `TAS`/`SHS` (`$9B`).
 - `SHY`/`SAY` (`$9C`).
 - `SHX`/`SXA` (`$9E`).
 - All 12 `KIL`/`JAM` encodings.
 
+The silicon-sensitive undocumented encodings are exactly `$8B`, `$93`, `$9B`, `$9C`, `$9E`, `$9F`, `$AB`, and `$BB`. Memory-addressed `LAX` encodings remain in Phase 9 as stable operations.
+
 Requirements:
 
 - Add `unstable_magic` to the public configuration and use the default `$EE` when no value is supplied.
 - Implement and document the exact `XAA` and `LXA` formulas.
+- Implement LAS under the deterministic profile `A = X = SP = memory_value & old_SP`, set N/Z, preserve other flags, and do not use `unstable_magic`.
 - Implement the canonical high-byte mask and page-crossing address-corruption formulas for `AHX`, `TAS`, `SHY`, and `SHX` using base/effective address latches. Do not route these stores through generic `STA` logic.
 - Verify bus addresses, dummy reads, write data, and cycle counts for crossing and non-crossing cases.
 - Make the selected canonical behavior explicit in `SPECS.md` and explain that real NMOS revisions may vary.
-- Implement JAM as a locked CPU state requiring reset. IRQ/NMI do not resume normal execution. Continue counting clock cycles and expose the documented JAM bus signature in cycle results.
-- Test every JAM byte value, reset recovery, interrupt immunity, and all unstable opcodes with multiple `unstable_magic` settings.
+- Implement JAM as a locked CPU state requiring reset. On each jammed tick, read `$FFFF` through the bus callback and report JAM access metadata. IRQ/NMI do not resume normal execution.
+- Test every JAM byte value, reset recovery, interrupt immunity, LAS's selected profile, and XAA/LXA with multiple `unstable_magic` settings.
 
 ## Exit criteria
 
@@ -408,7 +413,7 @@ Perform a systematic cycle and bus-activity validation pass across all documente
 
 - Integrate the Tom Harte/SingleStepTests 65x02 format for the NMOS 6502 dataset where available.
 - Compare pre-state, post-state, cycle count, and every bus access in order.
-- Cover all 256 opcode values and all provided variants, including page-crossing cases.
+- Run all non-empty applicable NMOS `6502` opcode-vector files and provided variants, including page-crossing cases. Record empty/missing opcode files and exclusions; use local tests for behavior the external corpus does not cover.
 - Keep external corpus configuration optional and offline by default.
 
 ### Functional suites
@@ -458,7 +463,7 @@ Requirements:
 - Mark unstable opcodes and JAM/KIL clearly.
 - Correctly format all addressing modes and report byte length.
 - Use caller-supplied buffers; no dynamic allocation.
-- Use `peek` for side-effect-free disassembly; never perform a normal device read implicitly.
+- Use optional `peek` for side-effect-free disassembly; return an explicit error if it is absent and never perform a normal device read implicitly.
 - Provide a per-cycle trace formatter with cycle count, address, R/W, data, access kind, SYNC, PC, registers, opcode, and microstep where available.
 - Preserve CPU execution state; disassembly must not advance or mutate the CPU.
 - Test all addressing forms, special opcodes, output-buffer boundaries, and peek behavior.

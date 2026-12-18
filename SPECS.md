@@ -708,11 +708,13 @@ Compare the entire ordered trace, not only final memory/register state. Fail tes
 
 Use these resources as independent validation inputs. Do not vendor code or test data with incompatible licenses without review.
 
-- **Tom Harte / SingleStepTests 65x02:** https://github.com/SingleStepTests/65x02 — instruction-by-instruction state and bus activity test corpus. Use the NMOS 6502 dataset where available; record exact dataset/version and any exclusions.
+- **Tom Harte / SingleStepTests 65x02:** https://github.com/SingleStepTests/65x02 — language-agnostic instruction-by-instruction state and bus-activity corpus. Use its `6502` dataset for this target; do not substitute `nes6502` or a 65C02 dataset, whose processor behavior differs. Record the repository commit, dataset version, command, and any exclusions.
 - **Klaus Dormann 6502 functional tests:** https://github.com/Klaus2m5/6502_65C02_functional_tests — useful for documented instructions, interrupts, and decimal mode. This suite does not replace bus-cycle trace tests and does not cover every undocumented opcode.
 - **Bruce Clark decimal test:** included in/associated with the Klaus Dormann test repository; use it for NMOS decimal arithmetic validation and document its test configuration.
 - **Tom Seddon undocumented opcode tests:** https://github.com/tom-seddon/6502-tests — useful additional checks for stable unofficial behavior.
 - **Masswerk NMOS instruction/opcode references:** https://www.masswerk.at/6502/6502_instruction_set.html and https://www.masswerk.at/nowgobang/2021/6502-illegal-opcodes — opcode matrix and undocumented opcode reference; cross-check rather than treating a single web table as definitive silicon truth.
+
+SingleStepTests supplies generated cases rather than a silicon specification. Its project describes the generation implementation as one that follows available documentation, passes other published test sets, and has been used in an emulated machine. Treat it as a valuable broad regression corpus, but triangulate disputed or unstable behavior against primary technical references and other evidence; do not treat any one emulator-derived corpus as infallible.
 
 External assets may be configured through a CMake option or environment variable. Default local tests must run without downloading them. Report exactly which external tests were run and which were unavailable.
 
@@ -825,3 +827,16 @@ Do not skip bus-trace validation to make functional tests pass sooner.
 - Visual6502 project: http://www.visual6502.org/
 
 These are reference and validation resources. Where references disagree, record the selected NMOS compatibility behavior and the test evidence supporting it. Unstable undocumented behavior must never be presented as universal across all manufactured 6502 chips.
+
+### 21.1 Open-source implementation studies and code reuse
+
+The following projects are useful for studying design and implementation trade-offs. They are references, not normative specifications; their processor targets, APIs, architecture, and test coverage do not automatically match this project.
+
+| Project | Relevant contribution | Constraints and appropriate use |
+|---|---|---|
+| [floooh/chips](https://github.com/floooh/chips), especially [`m6502.h`](https://github.com/floooh/chips/blob/master/chips/m6502.h) | A C 6502/6510 core advanced in clock ticks; the project exposes chip pins through a bit-mask API and is distributed under the zlib license. | Study its cycle-stepped organization and embeddable-C trade-offs. Its pin-mask interface and 6510 support are not requirements here; retain this project's caller-owned callback bus and compact C17 layout. |
+| [redcode/6502](https://github.com/redcode/6502) | A portable ANSI C 6502 implementation under LGPL-3.0; its README identifies an external `Z` header dependency. | Useful for C portability and semantic cross-checks. Check its exact license obligations and dependency before considering any code reuse; do not treat it as a cycle-trace oracle unless the specific behavior is independently established. |
+| [mre/mos6502](https://github.com/mre/mos6502) | A Rust implementation with separate processor variants, BSD-3-Clause licensing, and reported validation with Klaus Dormann tests and `solid65`. | Useful for studying variant separation and layered functional/differential testing. It is not a C implementation or proof of cycle-by-cycle bus fidelity. |
+| [Visual6502](https://github.com/trebonian/visual6502) | A transistor-level JavaScript simulation and chip-layout research project. | Use as behavioral research for obscure hardware questions, not as a drop-in behavioral core. The repository warns that copyrights and licenses vary by file; inspect the exact asset before any reuse. |
+
+Use external implementations to compare behavior, identify edge cases, and inform independently written tests. Before copying or adapting any source, inspect the exact file's copyright and license, confirm compatibility with this repository's distribution terms, preserve required notices/attribution, and record the upstream URL, revision, files, and license in the change. If the file's terms or compatibility are unclear, do not copy it; use it only as a reference and implement the behavior independently. No implementation reference overrides the processor profile or bus contract in this specification.

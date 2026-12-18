@@ -19,16 +19,16 @@ Review-sized steps and test gates for the phases in `PROMPTS.md`. Follow `SPECS.
   **Gate:** A small C17 consumer compiles against the header; header is self-contained.
 - [x] **1.2 — Instance initialization and inspection:** Initialize CPU state and configured/default instability magic; validate required bus callbacks and implement register/status/cycle getters and line setters.
   **Gate:** Focused API tests cover valid and invalid initialization and prove instances are independent.
-- [ ] **1.3 — Bus-spy foundation:** Add a reusable test bus that records cycle number, access direction, address, data, access kind, and SYNC/opcode-fetch state.
+- [x] **1.3 — Bus-spy foundation:** Add a reusable test bus that records cycle number, access direction, address, data, access kind, and SYNC/opcode-fetch state.
   **Gate:** A focused test verifies trace recording and does not rely only on final memory state.
-- [ ] **1.4 — Reset request and sequence:** Implement reset as a request followed by seven bus cycles when RDY is ready, including each required dummy/stack read and vector read. The API does not model time spent holding RES or pre-sequence startup; reset reads obey RDY and may therefore take more than seven elapsed ticks.
+- [x] **1.4 — Reset request and sequence:** Implement reset as a request followed by seven bus cycles when RDY is ready, including each required dummy/stack read and vector read. The API does not model time spent holding RES or pre-sequence startup; reset reads obey RDY and may therefore take more than seven elapsed ticks. The minimal opcode-fetch tick path is introduced here; instruction sequencing remains in step 2.2.
   **Gate:** Assert the exact seven-cycle ready trace, final PC/SP/status, and one counter increment per tick. Test reset-read holding in step 7.5 with the rest of RDY behavior.
 
 ### 2. Sequencer and opcode metadata
 
 - [ ] **2.1 — Metadata types and table:** Add `src/opcodes.c` and populate the declarative 256-entry table from the specification's opcode inventory.
   **Gate:** Tests assert 256 entries, 151 documented/105 undocumented, all 12 JAM bytes, and exact opcode indexing.
-- [ ] **2.2 — Persistent execution state:** Add the minimum per-instance opcode, microstep, temporary latch, and execution-mode state in `src/m6502.c`; implement opcode fetch as one bus read on one tick.
+- [ ] **2.2 — Persistent execution state:** Extend the opcode-fetch tick path from step 1.4 with the per-instance microstate and instruction sequencing.
   **Gate:** Bus-spy test proves fetch address, SYNC, PC transition, and one callback for that tick.
 - [ ] **2.3 — Minimal instruction path:** Implement one simple implied instruction through the persistent sequencer to demonstrate instruction completion across ticks.
   **Gate:** Exact cycle count and complete bus trace pass; no instruction-at-a-time shortcut.

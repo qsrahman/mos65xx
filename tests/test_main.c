@@ -1,6 +1,8 @@
 #include <stdio.h>
 #include <m6502.h>
 
+#include "test_bus.h"
+
 #define CHECK(expression)                                                      \
     do {                                                                       \
         if (!(expression)) {                                                   \
@@ -99,6 +101,8 @@ static bool test_invalid_initialization_and_outputs(void)
     m6502_t cpu;
     m6502_t empty = {0};
     m6502_registers_t registers = {.a = 1, .x = 2, .y = 3, .sp = 4, .pc = 5, .p = 6};
+    m6502_cycle_info_t cycle = {.cycle = 91, .addr = UINT16_C(0x1234)};
+    m6502_tick_result_t tick_result = M6502_TICK_JAMMED;
     uint8_t status = UINT8_C(0xA5);
     uint64_t cycles = UINT64_C(0x12345678);
     bool jammed = true;
@@ -127,14 +131,128 @@ static bool test_invalid_initialization_and_outputs(void)
     CHECK(m6502_is_jammed(&empty, &jammed) == M6502_ERROR_NOT_INITIALIZED);
     CHECK(jammed);
     CHECK(m6502_set_irq_line(&empty, true) == M6502_ERROR_NOT_INITIALIZED);
+    CHECK(m6502_reset(&empty) == M6502_ERROR_NOT_INITIALIZED);
+    CHECK(m6502_tick(&empty, &cycle, &tick_result) == M6502_ERROR_NOT_INITIALIZED);
+    CHECK(cycle.cycle == 91 && cycle.addr == UINT16_C(0x1234));
+    CHECK(tick_result == M6502_TICK_JAMMED);
 
     CHECK(m6502_get_status(&cpu, NULL) == M6502_ERROR_NULL_ARGUMENT);
     CHECK(m6502_get_cycle_count(NULL, &cycles) == M6502_ERROR_NULL_ARGUMENT);
     CHECK(cycles == UINT64_C(0x12345678));
+    CHECK(m6502_tick(&cpu, &cycle, NULL) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(cycle.cycle == 91 && cycle.addr == UINT16_C(0x1234));
+    return true;
+}
+
+static bool test_bus_spy_records_accesses(void)
+{
+    m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[2];
+    m6502_bus_t bus;
+    uint8_t data;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 2));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[UINT16_C(0x8000)] = UINT8_C(0xA9);
+
+    data = bus.read(bus.context, UINT16_C(0x8000), M6502_ACCESS_OPCODE_FETCH);
+    CHECK(data == UINT8_C(0xA9));
+    CHECK(spy.trace_count == 1 && spy.cycles == 1 && !spy.overflow);
+    CHECK(trace[0].cycle == 1 && trace[0].addr == UINT16_C(0x8000));
+    CHECK(trace[0].data == UINT8_C(0xA9) && trace[0].rw == M6502_BUS_READ);
+    CHECK(trace[0].access == M6502_ACCESS_OPCODE_FETCH && trace[0].sync);
+
+    bus.write(bus.context, UINT16_C(0x0002), UINT8_C(0x5A), M6502_ACCESS_DATA);
+    CHECK(spy.trace_count == 2 && spy.cycles == 2 && !spy.overflow);
+    CHECK(trace[1].cycle == 2 && trace[1].addr == UINT16_C(0x0002));
+    CHECK(trace[1].data == UINT8_C(0x5A) && trace[1].rw == M6502_BUS_WRITE);
+    CHECK(trace[1].access == M6502_ACCESS_DATA && !trace[1].sync);
+    CHECK(spy.memory[UINT16_C(0x0002)] == UINT8_C(0x5A));
+
+    CHECK(bus.peek(bus.context, UINT16_C(0x0002)) == UINT8_C(0x5A));
+    CHECK(spy.trace_count == 2 && spy.cycles == 2);
+
+    data = bus.read(bus.context, UINT16_C(0x8000), M6502_ACCESS_DUMMY);
+    CHECK(data == UINT8_C(0xA9));
+    CHECK(spy.overflow && spy.trace_count == 2 && spy.cycles == 3);
+    return true;
+}
+
+static bool test_reset_sequence(void)
+{
+    const uint16_t reset_addrs[] = {
+        UINT16_C(0x3456), UINT16_C(0x3456), UINT16_C(0x0100), UINT16_C(0x01FF),
+        UINT16_C(0x01FE), UINT16_C(0xFFFC), UINT16_C(0xFFFD)
+    };
+    const uint8_t reset_data[] = {
+        UINT8_C(0xAA), UINT8_C(0xAA), 0, 0, 0, UINT8_C(0x34), UINT8_C(0x12)
+    };
+    const m6502_access_kind_t reset_access[] = {
+        M6502_ACCESS_DUMMY, M6502_ACCESS_DUMMY, M6502_ACCESS_STACK, M6502_ACCESS_STACK,
+        M6502_ACCESS_STACK, M6502_ACCESS_VECTOR, M6502_ACCESS_VECTOR
+    };
+    m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[8];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_cycle_info_t cycle;
+    m6502_registers_t registers;
+    m6502_tick_result_t result;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 8));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[UINT16_C(0x3456)] = UINT8_C(0xAA);
+    spy.memory[UINT16_C(0xFFFC)] = UINT8_C(0x34);
+    spy.memory[UINT16_C(0xFFFD)] = UINT8_C(0x12);
+    spy.memory[UINT16_C(0x1234)] = UINT8_C(0xA9);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+
+    cpu.regs.a = UINT8_C(0x11);
+    cpu.regs.x = UINT8_C(0x22);
+    cpu.regs.y = UINT8_C(0x33);
+    cpu.regs.pc = UINT16_C(0x3456);
+    cpu.regs.p = UINT8_C(0xEB);
+    cpu.jammed = true;
+    cpu.nmi_pending = true;
+    CHECK(m6502_reset(&cpu) == M6502_OK);
+    CHECK(cpu.reset_pending && !cpu.jammed && !cpu.nmi_pending);
+    CHECK(cpu.cycles == 0 && spy.cycles == 0 && spy.trace_count == 0);
+
+    for (i = 0; i < 7; ++i) {
+        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+        CHECK(cycle.cycle == i + 1);
+        CHECK(cycle.addr == reset_addrs[i] && cycle.data == reset_data[i]);
+        CHECK(cycle.rw == M6502_BUS_READ && cycle.access == reset_access[i]);
+        CHECK(!cycle.sync && !cycle.held);
+        CHECK(result == (i == 6 ? M6502_TICK_RESET_COMPLETE : M6502_TICK_PROGRESS));
+        CHECK(trace[i].cycle == cycle.cycle && trace[i].addr == cycle.addr);
+        CHECK(trace[i].data == cycle.data && trace[i].rw == cycle.rw);
+        CHECK(trace[i].access == cycle.access && trace[i].sync == cycle.sync);
+    }
+
+    CHECK(!cpu.reset_pending && cpu.cycles == 7 && spy.trace_count == 7 && !spy.overflow);
+    CHECK(m6502_get_registers(&cpu, &registers) == M6502_OK);
+    CHECK(registers.a == UINT8_C(0x11) && registers.x == UINT8_C(0x22));
+    CHECK(registers.y == UINT8_C(0x33) && registers.sp == UINT8_C(0xFD));
+    CHECK(registers.pc == UINT16_C(0x1234) && registers.p == UINT8_C(0xEF));
+
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+    CHECK(cycle.cycle == 8 && cycle.addr == UINT16_C(0x1234));
+    CHECK(cycle.data == UINT8_C(0xA9) && cycle.rw == M6502_BUS_READ);
+    CHECK(cycle.access == M6502_ACCESS_OPCODE_FETCH && cycle.sync && !cycle.held);
+    CHECK(result == M6502_TICK_PROGRESS && cpu.opcode == UINT8_C(0xA9));
+    CHECK(cpu.regs.pc == UINT16_C(0x1235));
+    CHECK(trace[7].cycle == 8 && trace[7].addr == UINT16_C(0x1234));
+    CHECK(trace[7].sync && trace[7].access == M6502_ACCESS_OPCODE_FETCH);
     return true;
 }
 
 int main(void)
 {
-    return test_initialization_and_getters() && test_invalid_initialization_and_outputs() ? 0 : 1;
+    if (!test_initialization_and_getters() || !test_invalid_initialization_and_outputs() ||
+        !test_bus_spy_records_accesses() || !test_reset_sequence()) {
+        return 1;
+    }
+    return 0;
 }

@@ -22,7 +22,7 @@ target_include_directories(m6502 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_options(m6502 PRIVATE ${M6502_WARNING_FLAGS})
 
 if(BUILD_TESTING)
-    add_executable(m6502_tests tests/test_main.c)
+    add_executable(m6502_tests tests/test_main.c tests/test_bus.c)
     set_target_properties(m6502_tests PROPERTIES
         C_STANDARD 17
         C_STANDARD_REQUIRED ON

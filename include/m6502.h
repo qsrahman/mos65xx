@@ -1,0 +1,236 @@
+#ifndef M6502_H
+#define M6502_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define M6502_DEFAULT_UNSTABLE_MAGIC UINT8_C(0xEE)
+
+/* API status. On error, output parameters remain unchanged and no tick is consumed. */
+typedef enum {
+    M6502_OK = 0,
+    M6502_ERROR_NULL_ARGUMENT,
+    M6502_ERROR_INVALID_BUS,
+    M6502_ERROR_NOT_INITIALIZED,
+    M6502_ERROR_INVALID_STATE
+} m6502_error_t;
+
+typedef enum {
+    M6502_ACCESS_OPCODE_FETCH,
+    M6502_ACCESS_OPERAND_FETCH,
+    M6502_ACCESS_DATA,
+    M6502_ACCESS_DUMMY,
+    M6502_ACCESS_STACK,
+    M6502_ACCESS_VECTOR,
+    M6502_ACCESS_JAM,
+    M6502_ACCESS_HELD
+} m6502_access_kind_t;
+
+typedef uint8_t (*m6502_bus_read_fn)(void* context, uint16_t address, m6502_access_kind_t kind);
+typedef void (*m6502_bus_write_fn)(void* context, uint16_t address, uint8_t value,
+                                   m6502_access_kind_t kind);
+typedef uint8_t (*m6502_bus_peek_fn)(void* context, uint16_t address);
+
+/*
+ * Callbacks are synchronous. read and write are required; peek is optional,
+ * debugger-only, and must not trigger device side effects.
+ */
+typedef struct {
+    void* context;
+    m6502_bus_read_fn read;
+    m6502_bus_write_fn write;
+    m6502_bus_peek_fn peek;
+} m6502_bus_t;
+
+/* A null config selects defaults; every unstable_magic byte value is valid. */
+typedef struct {
+    uint8_t unstable_magic;
+} m6502_config_t;
+
+/* Status snapshots keep U set and B clear. */
+typedef struct {
+    uint8_t a;
+    uint8_t x;
+    uint8_t y;
+    uint8_t sp;
+    uint16_t pc;
+    uint8_t p;
+} m6502_registers_t;
+
+typedef enum { M6502_BUS_READ, M6502_BUS_WRITE } m6502_bus_direction_t;
+
+/* One tick's bus transaction; data is the value read or written. */
+typedef struct {
+    uint64_t cycle;
+    uint16_t addr;
+    uint8_t data;
+    m6502_bus_direction_t rw;
+    m6502_access_kind_t access;
+    bool sync;
+    bool held; /* RDY held this read cycle. */
+} m6502_cycle_info_t;
+
+/* A successful tick advances exactly one CPU cycle. */
+typedef enum {
+    M6502_TICK_PROGRESS,
+    M6502_TICK_INSTRUCTION_COMPLETE,
+    M6502_TICK_RESET_COMPLETE,
+    M6502_TICK_JAMMED
+} m6502_tick_result_t;
+
+/* Outcome returned by the instruction-stepping convenience wrapper. */
+typedef enum {
+    M6502_STEP_INSTRUCTION_COMPLETE,
+    M6502_STEP_INTERRUPT_COMPLETE,
+    M6502_STEP_JAMMED
+} m6502_step_outcome_t;
+
+/* cycles is the number of ticks consumed by m6502_step_instruction. */
+typedef struct {
+    uint64_t cycles;
+    m6502_step_outcome_t outcome;
+} m6502_step_result_t;
+
+typedef enum {
+    M6502_OP_ADC,
+    M6502_OP_AND,
+    M6502_OP_ASL,
+    M6502_OP_BCC,
+    M6502_OP_BCS,
+    M6502_OP_BEQ,
+    M6502_OP_BIT,
+    M6502_OP_BMI,
+    M6502_OP_BNE,
+    M6502_OP_BPL,
+    M6502_OP_BRK,
+    M6502_OP_BVC,
+    M6502_OP_BVS,
+    M6502_OP_CLC,
+    M6502_OP_CLD,
+    M6502_OP_CLI,
+    M6502_OP_CLV,
+    M6502_OP_CMP,
+    M6502_OP_CPX,
+    M6502_OP_CPY,
+    M6502_OP_DEC,
+    M6502_OP_DEX,
+    M6502_OP_DEY,
+    M6502_OP_EOR,
+    M6502_OP_INC,
+    M6502_OP_INX,
+    M6502_OP_INY,
+    M6502_OP_JMP,
+    M6502_OP_JSR,
+    M6502_OP_LDA,
+    M6502_OP_LDX,
+    M6502_OP_LDY,
+    M6502_OP_LSR,
+    M6502_OP_NOP,
+    M6502_OP_ORA,
+    M6502_OP_PHA,
+    M6502_OP_PHP,
+    M6502_OP_PLA,
+    M6502_OP_PLP,
+    M6502_OP_ROL,
+    M6502_OP_ROR,
+    M6502_OP_RTI,
+    M6502_OP_RTS,
+    M6502_OP_SBC,
+    M6502_OP_SEC,
+    M6502_OP_SED,
+    M6502_OP_SEI,
+    M6502_OP_STA,
+    M6502_OP_STX,
+    M6502_OP_STY,
+    M6502_OP_TAX,
+    M6502_OP_TAY,
+    M6502_OP_TSX,
+    M6502_OP_TXA,
+    M6502_OP_TXS,
+    M6502_OP_TYA,
+    M6502_OP_SLO,
+    M6502_OP_RLA,
+    M6502_OP_SRE,
+    M6502_OP_RRA,
+    M6502_OP_SAX,
+    M6502_OP_LAX,
+    M6502_OP_DCP,
+    M6502_OP_ISC,
+    M6502_OP_ANC,
+    M6502_OP_ALR,
+    M6502_OP_ARR,
+    M6502_OP_XAA,
+    M6502_OP_AXS,
+    M6502_OP_LXA,
+    M6502_OP_USBC,
+    M6502_OP_LAS,
+    M6502_OP_AHX,
+    M6502_OP_TAS,
+    M6502_OP_SHX,
+    M6502_OP_SHY,
+    M6502_OP_KIL
+} m6502_operation_t;
+
+typedef enum {
+    M6502_ADDRESSING_IMPLIED,
+    M6502_ADDRESSING_ACCUMULATOR,
+    M6502_ADDRESSING_IMMEDIATE,
+    M6502_ADDRESSING_ZERO_PAGE,
+    M6502_ADDRESSING_ZERO_PAGE_X,
+    M6502_ADDRESSING_ZERO_PAGE_Y,
+    M6502_ADDRESSING_ABSOLUTE,
+    M6502_ADDRESSING_ABSOLUTE_X,
+    M6502_ADDRESSING_ABSOLUTE_Y,
+    M6502_ADDRESSING_RELATIVE,
+    M6502_ADDRESSING_INDIRECT,
+    M6502_ADDRESSING_INDEXED_INDIRECT,
+    M6502_ADDRESSING_INDIRECT_INDEXED
+} m6502_addressing_mode_t;
+
+typedef uint8_t m6502_cycle_template_id_t;
+
+typedef struct {
+    uint8_t opcode;
+    m6502_operation_t op;
+    m6502_addressing_mode_t mode;
+    uint8_t length, cycles, min_cycles, max_cycles;
+    bool undocumented, unstable, jam;
+    bool nop; /* An unofficial NOP has undocumented set. */
+    m6502_cycle_template_id_t template_id;
+} m6502_opcode_info_t;
+
+/* Caller-owned state; members are private and initialized by m6502_init. */
+typedef struct {
+    m6502_bus_t bus;
+    m6502_config_t config;
+    m6502_registers_t regs;
+    uint64_t cycles;
+    uint16_t addr, base;
+    uint8_t opcode, step, operand, data;
+    bool initialized, jammed, reset_pending;
+    bool irq, nmi, nmi_pending, rdy, so;
+} m6502_t;
+
+/* bus, cpu are required; config may be null to select defaults. */
+m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config);
+/* Schedule reset; this call performs no bus access. */
+m6502_error_t m6502_reset(m6502_t* cpu);
+/* cycle may be null; result is required. */
+m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle, m6502_tick_result_t* result);
+/* May wait indefinitely if RDY holds a read; use m6502_run for a cycle budget. */
+m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result);
+/* Runs exactly cycle_budget cycles on success; never overshoots the budget. */
+m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
+/* IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. */
+m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted);
+m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);
+m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready);
+m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted);
+m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
+m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out);
+m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out);
+m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out);
+/* Returns read-only metadata for every opcode byte. */
+const m6502_opcode_info_t* m6502_get_opcode_info(uint8_t opcode);
+
+#endif

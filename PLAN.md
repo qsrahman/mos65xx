@@ -8,16 +8,16 @@ Review-sized steps and test gates for the phases in `PROMPTS.md`. Follow `SPECS.
 
 ### 0. Repository foundation
 
-- [ ] **0.1 — Minimal CMake project:** Add the C17 static `m6502` target, a minimal test executable registered with CTest, and the initial compact directory layout. Do not add CPU behavior.
+- [x] **0.1 — Minimal CMake project:** Add the C17 static `m6502` target, a minimal test executable registered with CTest, and the initial compact directory layout. Do not add CPU behavior.
   **Gate:** Configure and build a clean Debug tree; CTest passes offline.
-- [ ] **0.2 — Project entry points:** Add a concise README with purpose, NMOS target, and build/test commands; ensure ignore rules cover generated build output.
+- [x] **0.2 — Project entry points:** Add a concise README with purpose, NMOS target, and build/test commands; ensure ignore rules cover generated build output.
   **Gate:** README commands match the actual CMake targets; default configure/build has no network dependency.
 
 ### 1. Public API and reset
 
-- [ ] **1.1 — Public type contract:** Define the single public header's API types and documented bus, configuration, register, cycle, tick, step, error, and opcode-metadata contracts. Keep implementation behavior minimal.
+- [x] **1.1 — Public type contract:** Define the single public header's API types and documented bus, configuration, register, cycle, tick, step, error, and opcode-metadata contracts. Keep implementation behavior minimal.
   **Gate:** A small C17 consumer compiles against the header; header is self-contained.
-- [ ] **1.2 — Instance initialization and inspection:** Initialize CPU state and configured/default instability magic; validate required bus callbacks and implement register/status/cycle getters and line setters.
+- [x] **1.2 — Instance initialization and inspection:** Initialize CPU state and configured/default instability magic; validate required bus callbacks and implement register/status/cycle getters and line setters.
   **Gate:** Focused API tests cover valid and invalid initialization and prove instances are independent.
 - [ ] **1.3 — Bus-spy foundation:** Add a reusable test bus that records cycle number, access direction, address, data, access kind, and SYNC/opcode-fetch state.
   **Gate:** A focused test verifies trace recording and does not rely only on final memory state.

@@ -2,22 +2,7 @@
 
 ## Purpose
 
-Build the emulator in small, understandable increments so each change can be reviewed before work proceeds. `SPECS.md` is normative, `PROMPTS.md` defines the broad phase order, and this plan breaks those phases into review-sized steps without changing their scope or acceptance criteria.
-
-## Working agreement
-
-- Implement **one numbered step at a time**. Do not combine later steps or pre-implement their infrastructure.
-- Before each step, summarize the goal, files expected to change, and its test gate.
-- After the step, show the diff, exact validation commands/results, any limitations, and the next step. **Stop for review and approval** before continuing.
-- Keep each step focused on one API surface, cycle template, or instruction family. Add tests with the behavior they protect.
-- Preserve the one-tick/one-cycle model and test ordered bus traces; final registers alone are not sufficient.
-- Use only the files and compact layout allowed by `SPECS.md`. Avoid speculative abstractions and unrelated documentation.
-- Do not fetch external assets during default builds. Record versions, commands, results, and exclusions for any optional external test run.
-- Do not mark a step complete until its stated gate passes. Do not claim overall cycle accuracy until the specification's full acceptance criteria pass.
-
-## Current status
-
-**Implementation has not started.** The repository currently contains project instructions/specification documents but no CMake project, public header, production source, or test harness. Every step below is pending. Documentation-only specification clarifications do not count as implementation steps.
+Review-sized steps and test gates for the phases in `PROMPTS.md`. Follow `SPECS.md` for behavior and `AGENTS.md` for workflow. Project completion requires the acceptance criteria in `SPECS.md`.
 
 ## Steps
 
@@ -32,7 +17,7 @@ Build the emulator in small, understandable increments so each change can be rev
 
 - [ ] **1.1 — Public type contract:** Define the single public header's API types and documented bus, configuration, register, cycle, tick, step, error, and opcode-metadata contracts. Keep implementation behavior minimal.
   **Gate:** A small C17 consumer compiles against the header; header is self-contained.
-- [ ] **1.2 — Instance initialization and inspection:** Implement CPU initialization, validation of required bus callbacks/configuration, register/status/cycle getters, and control-line setters.
+- [ ] **1.2 — Instance initialization and inspection:** Initialize CPU state and configured/default instability magic; validate required bus callbacks and implement register/status/cycle getters and line setters.
   **Gate:** Focused API tests cover valid and invalid initialization and prove instances are independent.
 - [ ] **1.3 — Bus-spy foundation:** Add a reusable test bus that records cycle number, access direction, address, data, access kind, and SYNC/opcode-fetch state.
   **Gate:** A focused test verifies trace recording and does not rely only on final memory state.

@@ -1,41 +1,22 @@
 # MOS 6502 Emulator — Technical Specification
 
 **Document status:** Normative implementation specification  
-**Specification revision:** 2.2
+**Specification revision:** 2.3
 **Project codename:** `m6502`  
 **Language:** ISO C17  
 **Target:** Original NMOS MOS Technology 6502  
 **Build system:** CMake  
 **Primary use:** Reusable CPU core for a future fantasy console
 
-> Revision 2.0 supersedes earlier instruction-at-a-time requirements. The core is cycle-accurate at the CPU bus-cycle level and implements all 256 opcode byte values, including undocumented NMOS opcodes.
-
 ---
 
 ## 1. Purpose
 
-Build a portable, independently testable emulator for the original NMOS MOS 6502. The result must be usable as a C library and must not depend on a particular host application, operating system, graphics framework, audio framework, or fantasy-console design.
+Define a portable, dependency-free C library for the original NMOS MOS 6502. The host owns memory and peripherals; the library provides cycle-by-cycle execution and the full opcode map. Accuracy and bus observability take priority over instruction throughput. Release requirements are listed in §19.
 
-The CPU core is responsible for processor state, instruction sequencing, one-cycle-at-a-time execution, ordered memory-bus transactions, undocumented opcode behavior, interrupt/reset sequencing, and cycle counting. A host machine supplies the memory map and peripherals such as RAM, ROM, video, audio, timers, and input devices. Keep the implementation deliberately compact: a small number of cohesive source files is preferred over a framework of narrowly scoped modules.
+## 2. Normative status
 
-Correctness and observability take priority over optimizing instruction throughput. The implementation must expose enough timing and bus behavior for a host to advance video, audio, timers, and other devices in lockstep with the CPU.
-
-## 2. Goals
-
-The implementation shall:
-
-1. Target the original NMOS MOS 6502 compatibility profile defined in this document.
-2. Implement all 256 opcode byte values: the 151 documented opcode encodings and all 105 undocumented/unofficial encodings.
-3. Execute one CPU clock cycle per `m6502_tick` call.
-4. Perform the correct bus transaction for each running CPU cycle, in the correct order, including opcode/operand fetches, data accesses, dummy reads, dummy writes, stack accesses, vector reads, and page-crossing cycles.
-5. Implement correct cycle-by-cycle behavior for documented and undocumented instructions, including conditional timing and bus activity.
-6. Implement the NMOS reset, IRQ, NMI, BRK, RTI, and JAM behavior.
-7. Preserve NMOS-specific behavior, including decimal-mode arithmetic, the indirect `JMP` page-boundary bug, and read-modify-write double writes.
-8. Provide a caller-owned CPU instance and caller-owned external bus; the CPU must not own or allocate the machine's address space.
-9. Provide deterministic, documented behavior for unstable undocumented opcodes through a configurable compatibility value and explicitly stated address-corruption rules.
-10. Include exhaustive unit tests, bus-trace tests, external single-step/functional test integration, a flat-memory example, and optional disassembly/trace utilities.
-11. Build as a dependency-free static C17 library using CMake.
-12. Remain independent of the fantasy console's graphics, audio, input, storage, and user-interface implementation.
+This document defines processor behavior and API requirements. `PROMPTS.md` and `PLAN.md` guide implementation order only and do not override it.
 
 ## 3. Terminology and accuracy contract
 
@@ -51,7 +32,7 @@ For this project, **cycle-accurate** means *CPU bus-cycle accurate* for the sele
 - Indexed addressing, branches, stack operations, jumps, interrupts, reset, and undocumented opcodes expose all of their cycle-specific bus accesses.
 - The CPU's cumulative cycle counter increases by exactly one for each tick, including wait and JAM cycles.
 
-The host can therefore call `m6502_tick`, then advance machine peripherals by one CPU cycle. Memory-mapped device side effects occur on the corresponding bus cycle rather than being deferred until an entire instruction completes. Invalid API calls return an error and do not advance the cycle counter or invoke the bus.
+The host can therefore call `m6502_tick`, then advance machine peripherals by one CPU cycle. Memory-mapped device side effects occur on the corresponding bus cycle rather than being deferred until an entire instruction completes.
 
 ### 3.2 Explicit limits
 
@@ -61,7 +42,7 @@ The core shall support the documented control inputs listed in §8. It does not 
 
 ### 3.3 No instruction-at-a-time shortcut
 
-An implementation is non-compliant if it performs all memory accesses and register changes in one `m6502_step` call and merely reports the instruction's total cycle count afterward. The micro-operation state machine must do the actual work one cycle at a time.
+An implementation is non-compliant if it performs all memory accesses and register changes inside `m6502_step_instruction` and merely reports the instruction's total cycle count afterward. The micro-operation state machine must do the actual work one cycle at a time.
 
 ---
 
@@ -143,7 +124,7 @@ Use these conventional names and semantic families:
 | `ALR` | `A &= immediate`, then logical shift right; update C/N/Z |
 | `ARR` | Implement the NMOS AND/rotate/adder behavior, including its V/C and decimal-mode quirks |
 | `AXS` | Compute `(A & X) - immediate` into X; set C/N/Z as specified by NMOS behavior |
-| `LAS` (`$BB`, silicon-sensitive) | Under the selected deterministic profile, load `memory & old_SP` into A, X, and SP; set N/Z |
+| `LAS` (`$BB`, silicon-sensitive) | Apply the canonical profile in §4.5; set N/Z |
 | `USBC` | Same arithmetic operation as immediate `SBC`, using opcode `$EB` |
 | Unofficial `NOP` | Preserve registers/flags but execute all encoded operand/dummy bus cycles |
 | `KIL` | Enter JAM state; remain jammed until reset |
@@ -161,9 +142,6 @@ To satisfy the requirement to execute all 256 opcode bytes without pretending th
 - Make the immediate-opcode magic value configurable through `m6502_config_t.unstable_magic`.
 - Use `$EE` as the default magic value. This is an emulator convention, not a claim that every physical 6502 uses `$EE`.
 - Use `LAS = A = X = SP = memory_value & old_SP` as the deterministic `LAS` model. Set N/Z from the resulting value and leave other flags unchanged. `LAS` does not use `unstable_magic`; its silicon sensitivity and this profile choice must be disclosed.
-- Document the selected formulas and page-crossing behavior in `SPECS.md`.
-- Keep the profile configurable so a future hardware-specific profile can supply another magic value or behavior policy without changing the normal instruction engine.
-- Add tests for default and non-default magic values, page-crossing and non-crossing high-byte stores, and all unstable opcode encodings.
 
 The canonical immediate formulas are:
 
@@ -181,18 +159,7 @@ For `AHX`, `TAS`, `SHX`, and `SHY`, use this canonical deterministic model. Let 
 
 If indexing crosses a page boundary, the canonical profile uses `(value << 8) | L` as the write address (the high byte is corrupted by the value); otherwise use the normal effective address. The instruction's dummy read and final write still occur on their specified cycles. This is a deterministic emulator convention for the selected profile; reference the test corpus and document the known physical-chip variation. Do not infer the behavior from a generic `STA` implementation.
 
-These four store instructions do not change flags; `TAS` also assigns `SP = A & X` before computing its stored value. The deterministic `LAS` model above is included in the unstable-opcode test set even though its selected formula has no configurable magic value.
-
-All instability caveats must be exposed in the public documentation. Do not market the result as bit-for-bit identical to every NMOS 6502 revision.
-
-Evidence-backed unstable-profile clarification:
-
-- `XAA`/`ANE` is bus/analog-dependent even in Visual6502-type switching models. The emulator therefore uses the specified magic formula rather than a physical-die simulation or a generic stable instruction model.
-- `LXA` is likewise instability-dependent. It must use the specified `(A | unstable_magic) & immediate` formula for both A and X.
-- `LAS` (`$BB`) is silicon-sensitive in its stack-pointer/data-bus interaction. Falstad's Visual6502-derived analysis notes the stack-pointer feedback through the bus; this profile chooses `A = X = SP = memory_value & old_SP`. Test the formula and disclose that physical parts may differ.
-- `AHX`, `TAS`, `SHX`, and `SHY` must not be inferred from `STA`: use the specified base/effective address latches, `H + 1` mask, crossed-page corrupted address, and store value.
-- The default magic is `$EE`. Public tests must cover `$EE`, `$00`, `$FF`, and at least one caller-selected intermediate value.
-- External corpus disagreement for an unstable opcode is not an implementation error if the result follows this canonical profile; the difference must be recorded as a compatibility limitation.
+The four high-byte stores preserve flags. Falstad's Visual6502-derived analysis describes the bus behavior behind XAA/LXA and LAS; the formulas above are deterministic profile choices, not claims about every physical die. Testing and reference policy are in §16.
 
 ## 5. Technical constraints
 
@@ -214,7 +181,7 @@ Use warnings for project targets. Treat warnings as errors in CI or an opt-in co
 
 ### 5.1 Code organization constraint
 
-Keep the codebase small and easy to navigate. The default implementation should use one public header, one main CPU implementation file, and one opcode-table file. The cycle sequencer, addressing logic, instruction semantics, bus handling, reset, and interrupt logic belong together in the main CPU implementation file, organized into clearly marked sections with `static` helper functions. The 256-entry opcode metadata table may live in its own source file because it is a large, declarative data table. Do not create separate source files for individual instruction families, addressing modes, registers, flags, interrupts, reset, or bus operations. Add another production source file only when a concrete size or maintenance problem justifies it.
+Use the compact layout in §14. Add a production source file only for a concrete maintenance or compilation need.
 
 ## 6. CPU architecture
 
@@ -273,7 +240,6 @@ Power-on values of several NMOS 6502 registers are not a portable hardware guara
 - Set P to U | I.
 - Clear pending interrupt latches, JAM state, and temporary micro-operation state.
 - Set the total cycle counter to zero.
-- Install the default unstable-opcode magic value unless the caller supplies a configuration with a different value. Every `uint8_t` magic value is valid.
 
 `m6502_reset` shall schedule or restart the NMOS reset sequence; it shall not read the reset vector immediately. The API abstracts the external RES pin's assertion/release interval and starts the seven-cycle sequence on the next tick. With RDY ready, those seven ticks are: two dummy reads at the current PC, three stack-page dummy reads at `$0100 | SP` with SP decremented after each read, then separate reads of `$FFFC` and `$FFFD`. RDY may extend the elapsed tick count by holding a reset read cycle, as specified in §11.5. The first reset tick sets I and preserves D, A, X, Y, C, N, V, and Z; the software-visible U/B representation remains normalized as specified in §6.2. Starting from deterministic SP `$00`, the stack-page reads are `$0100`, `$01FF`, and `$01FE`, leaving SP `$FD`.
 
@@ -298,7 +264,7 @@ The public bus structure shall contain:
 
 `access_kind` should distinguish at least opcode fetch, operand fetch, data access, dummy access, stack access, vector access, and JAM/held access where applicable. This metadata is diagnostic; it must not alter hardware-visible behavior.
 
-Every tick on a valid initialized CPU performs exactly one bus callback: one `read` or one `write`, including reset, RDY-held, and JAM bus cycles. A bus callback may therefore update memory-mapped device state on the exact CPU cycle in which the access occurs. The core never uses `peek` for instruction execution.
+The one-transaction-per-tick rule in §3.1 applies in every CPU state. Bus callbacks therefore expose memory-mapped side effects on the exact cycle; execution never uses debugger-only `peek`.
 
 ### 7.3 Host device-clock ordering
 
@@ -307,7 +273,13 @@ The recommended host loop is:
 ```c
 while (machine_running) {
     m6502_cycle_info_t cycle;
-    m6502_tick_result_t result = m6502_tick(&cpu, &cycle);
+    m6502_tick_result_t result;
+    m6502_error_t error = m6502_tick(&cpu, &cycle, &result);
+
+    if (error != M6502_OK) {
+        /* Report or handle the error. */
+        break;
+    }
 
     /* The CPU bus transaction has occurred inside m6502_tick. */
     machine_clock_peripherals(&machine, 1);
@@ -348,11 +320,7 @@ For RMW instructions, the old-value write is visible to memory-mapped devices. T
 
 ### 8.1 One-cycle clock API
 
-`m6502_tick` is the primitive execution operation. It advances exactly one CPU clock cycle and performs that cycle's bus operation.
-
-The implementation shall use a micro-operation/state-machine execution engine. Each cycle performs one bus read or write: opcode/operand fetch, dummy access, memory access, stack access, vector access, or a held/JAM read. Internal state transitions occur alongside that bus operation. The engine must retain its microstate between calls.
-
-The opcode is not decoded by reading all of its operands in the same call. The PC, register state, and bus are updated at the appropriate cycle boundaries.
+Retain micro-operation state between calls and update the PC and registers at the bus-cycle boundaries defined in §§3, 9, and 10. Do not fetch or execute a whole instruction inside one tick.
 
 ### 8.2 Cycle result and bus trace
 
@@ -392,6 +360,7 @@ Expected public types:
 - `m6502_cycle_info_t`: per-cycle bus trace information.
 - `m6502_tick_result_t`: per-tick status.
 - `m6502_step_result_t`: convenience instruction-step result.
+- `m6502_error_t`: public operation status; `M6502_OK` indicates success.
 - `m6502_opcode_info_t`: read-only metadata for all 256 opcode bytes.
 
 Expected operations. All operations that take a CPU pointer or write through an output pointer return an explicit `m6502_error_t`; outcome data is returned through required output parameters. The `config` and `cycle_out` parameters are optional, but all other output parameters shown below are required. Except for `m6502_init`, a non-null CPU pointer must refer to an instance successfully initialized by `m6502_init`. Null required pointers are rejected before execution; on error, output values are left unchanged and no CPU cycle is consumed. After argument validation, bus callbacks cannot report errors. The opcode metadata lookup accepts every `uint8_t` value and always returns a valid read-only entry.
@@ -436,18 +405,14 @@ const m6502_opcode_info_t *m6502_get_opcode_info(uint8_t opcode);
 
 The exact public state layout is an API design decision for Phase 1. Prefer a caller-allocated state type with no heap allocation. Do not add mutable global CPU state.
 
-`m6502_init` accepts a null `config` to select documented defaults. It validates non-null `cpu` and `bus` pointers and the required read/write callbacks. Every `uint8_t` `unstable_magic` setting is valid. Initialization must initialize each field explicitly; do not assume an all-bits-zero representation is a null pointer or a valid representation for every field. `m6502_reset` schedules or restarts the reset sequence on the next tick and performs no synchronous bus access.
+`m6502_init` accepts a null `config` to select defaults, including `unstable_magic = $EE`; every `uint8_t` magic value is valid. It validates required pointers and read/write callbacks. See §6.4 for initialized state and reset behavior. Initialize fields explicitly rather than assuming an all-bits-zero representation is valid for pointers or other fields.
 
 ### 8.6 Control inputs
 
-- IRQ is level-sensitive and active when asserted. It is sampled at the NMOS-accurate instruction polling point, not merely at an arbitrary instruction boundary.
-- NMI is edge-triggered. The active transition is latched and serviced at the correct NMOS sampling point. NMI has priority over IRQ.
-- CLI, SEI, PLP, and RTI interrupt-polling behavior must match NMOS timing; do not use a simplified “check before every instruction” rule.
-- RDY stalls the processor on read cycles when `ready=false` (physical RDY is low). The held read bus cycle is represented and repeated as required; write cycles are not stalled by RDY.
-- SO falling-edge behavior sets V as specified by the NMOS 6502.
-- A reset request starts the reset microsequence. Reset is not equivalent to an IRQ and exits JAM.
+- IRQ/NMI timing and priority are defined in §11.1–§11.3.
+- RDY/SO behavior is defined in §11.5; reset is defined in §§6.4 and 11.4.
 
-Control inputs are supplied by the host between ticks. For IRQ, NMI, and SO, `asserted=true` means the external signal is active; the physical active-low polarity is abstracted away. For `m6502_set_rdy_line`, `ready=true` means reads proceed (physical RDY high), while `ready=false` holds read cycles (physical RDY low). NMI latches only on a false-to-true transition of the API value. SO assertion is detected as the active transition corresponding to a falling edge on the physical SO pin. The precise sampling cycle and line-transition semantics must be covered by tests.
+The host supplies line changes between ticks. For IRQ, NMI, and SO, `asserted=true` means active. For RDY, `ready=true` means reads proceed; `ready=false` holds read cycles.
 
 ## 9. Addressing modes and cycle sequencing
 
@@ -536,7 +501,7 @@ Evidence-backed decimal clarification:
 
 Unofficial NOPs preserve architectural registers and flags but perform all opcode, operand, provisional-address, and dummy reads that their addressing form requires. They can therefore have memory-mapped read side effects.
 
-`KIL`/`JAM` causes the CPU to enter a locked state. The CPU does not fetch or execute additional opcodes and does not respond to IRQ/NMI until reset. The jammed state and its bus-visible idle signature must be explicit in cycle results and covered by tests; peripherals continue to receive one host clock per elapsed CPU cycle.
+`KIL`/`JAM` enters a locked state: on each subsequent tick, read `$FFFF`, report JAM access metadata, and ignore IRQ/NMI until reset. Peripherals still receive one host clock per CPU tick.
 
 ## 11. Interrupt and reset behavior
 
@@ -544,10 +509,7 @@ Interrupt behavior is cycle sequenced, not an instruction-boundary shortcut.
 
 ### 11.1 IRQ
 
-- IRQ is level-sensitive.
-- The CPU samples it at the NMOS polling point for the current instruction.
-- If accepted, the CPU executes the hardware interrupt bus sequence over its documented cycles, pushes PC and status with B clear, sets I, and fetches the IRQ vector from `$FFFE/$FFFF`.
-- The exact delayed polling effects around CLI, SEI, PLP, RTI, and branches must be matched and tested.
+IRQ is level-sensitive and sampled at the current instruction's NMOS polling point. Accepted IRQs push PC and status with B clear, then load `$FFFE/$FFFF`. Delayed polling behavior is specified below.
 
 Canonical polling clarification:
 
@@ -558,11 +520,7 @@ Canonical polling clarification:
 
 ### 11.2 NMI
 
-- NMI is edge-triggered and latched.
-- A pending NMI is serviced at the correct NMOS polling/entry point and takes priority over IRQ.
-- NMI loads `$FFFA/$FFFB`.
-- The edge must not be serviced repeatedly while the line remains asserted; a new qualifying edge is required.
-- NMI arriving during interrupt/BRK entry must follow the selected NMOS vector-hijack behavior where applicable and must be covered by tests.
+NMI is edge-triggered, latched, and higher priority than IRQ; it loads `$FFFA/$FFFB`. Sampling, repeat-edge, and vector-hijack rules follow.
 
 Canonical NMI clarification:
 
@@ -573,7 +531,7 @@ Canonical NMI clarification:
 
 ### 11.3 BRK
 
-BRK is a software instruction with its own padding-byte fetch, stack writes, status image, and vector sequence. It is not interchangeable with hardware IRQ entry. Preserve the NMOS differences and cycle-by-cycle order.
+BRK is software interrupt entry, distinct from hardware IRQ/NMI and their bus sequences.
 
 Canonical BRK clarification:
 
@@ -584,22 +542,15 @@ Canonical BRK clarification:
 
 ### 11.4 RESET
 
-RESET is a seven-cycle sequence when reads are not held by RDY, with per-cycle bus activity. It exits JAM, performs the appropriate stack-page dummy accesses/decrements, sets I, preserves D, A/X/Y, C, N, V, and Z, and reads the reset vector in two separate bus cycles. The API does not model time spent holding the physical RES pin low or pre-sequence startup; see §6.4.
+See §6.4 for reset timing, bus sequence, register effects, and API boundaries.
 
 ### 11.5 RDY and SO
 
-RDY and SO are part of the required public API. When the API's `ready` value is false (physical RDY is low), the CPU repeats the current read bus cycle and does not advance that micro-operation; each repeated read cycle remains visible to the bus callback and increments the CPU cycle counter. RDY does not stall write cycles, and reset read micro-operations are not exempt. Thus, RDY can extend reset beyond seven elapsed ticks. SO assertion sets V on the specified edge without consuming an additional CPU cycle. Their exact sampling and bus behavior must be covered by dedicated tests.
+When `ready=false` (physical RDY low), repeat the current read callback without advancing its micro-operation; count each held tick. Do not stall writes. Reset reads follow the same rule (§6.4). SO sets V on a falling edge; a rising edge does not clear it. Test both lines at cycle boundaries.
 
-### 11.6 Evidence-backed control-line clarification
+### 11.6 Reference basis
 
-The following defaults resolve control-line edge cases for the canonical NMOS profile:
-
-- **JAM/KIL:** the opcode-fetch tick enters JAM. On every subsequent jammed tick, read `$FFFF` through the bus callback and report `M6502_ACCESS_JAM`; the CPU remains locked until reset. IRQ and NMI do not release JAM.
-- **RESET:** reset begins the seven-cycle sequence on the next tick. Its reads obey RDY like other reads, so RDY may extend the elapsed tick count. The API's first reset tick sets I; reset does not clear D or A/X/Y/C/N/V/Z.
-- **RDY:** RDY applies only to a read cycle. When API `ready=false` (physical RDY low), repeat the current read callback and address at every tick until ready is restored; the microstep is not advanced. Consecutive write cycles are not stalled. Held read cycles increment the cumulative cycle counter normally.
-- **SO:** a high-to-low (falling) edge on SO sets V immediately. A rising edge does not clear V. The edge is sampled at CPU cycle boundaries and consumes no extra cycle.
-
-The seven-cycle API reset sequence is based on the MOS MCS6500 Family Programming Manual; the Visual6502-derived trace includes surrounding startup/fetch cycles that this API deliberately excludes. RDY read-cycle holds follow the MOS MCS6500 Hardware Manual. JAM's repeated `$FFFF` reads follow the Visual6502-derived JAM analysis. Interrupt polling, vector hijacking, and I-flag timing follow the Peddle interrupt analysis, cross-checked against the Visual6502-derived trace and the `perfect6502` netlist simulator. I-flag timing is specified at CPU-cycle granularity; internal half-cycle phase is outside this API's accuracy contract. These sources do not establish universal behavior for every physical chip revision; the documented NMI-during-reset rule is an explicit API-profile choice.
+The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual. JAM behavior follows Falstad's Visual6502-derived analysis. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
 
 ## 12. Opcode metadata
 
@@ -628,7 +579,6 @@ A compact trace facility is required for development. Keep its implementation in
 - Disassembly requires the optional debugger-only `peek` callback. If `peek` is absent, return an explicit API error; never substitute `read`, which may have side effects.
 - Disassemble official and unofficial opcodes using consistent names. Mark unstable opcodes and JAM explicitly.
 - Do not disassemble a valid undocumented opcode as `.byte` merely because it is unofficial.
-- Use `peek` for side-effect-free disassembly; never call execution `read` without explicitly documented permission.
 - Caller-provided output buffers only; no dynamic allocation.
 
 ## 14. Project layout
@@ -697,7 +647,7 @@ Cycle/bus correctness is a first-class acceptance requirement. Instruction resul
 Test at minimum:
 
 - Register and status initialization.
-- Reset sequence over seven individual ticks, including all bus addresses/directions and final SP/PC/P.
+- Reset's seven-cycle trace when RDY is ready, plus held-read behavior under RDY.
 - Every documented and undocumented opcode encoding.
 - All addressing modes and wraparound edges.
 - Exact per-cycle bus traces for representative instructions in each addressing and instruction family.
@@ -706,7 +656,6 @@ Test at minimum:
 - Branch taken/not-taken and page-crossing traces.
 - Interrupt polling latency, IRQ/NMI priority, NMI edge latch, BRK/vector hijack behavior, and status stack images.
 - Decimal ADC/SBC and ARR behavior, including invalid BCD operands.
-- Every unofficial opcode family and all 12 JAM encodings.
 - Unstable opcodes under multiple `unstable_magic` values and high-byte-store crossing cases.
 - RDY stalls and SO edge behavior.
 - Exact cycle budget behavior for `m6502_run`.
@@ -740,57 +689,17 @@ External assets may be configured through a CMake option or environment variable
 
 ### 16.4 Test oracle policy
 
-- Prefer test suites that include bus activity when validating cycle accuracy.
-- Compare final register/memory state and the complete bus trace.
-- Where external suites disagree on unstable opcodes, document the selected canonical profile and the reason for choosing it.
-- Do not weaken a test to hide a mismatch.
-- Never claim transistor-level or universal-revision accuracy based only on instruction-level functional tests.
+Compare final state and the complete bus trace. Treat generated emulator corpora as regression inputs, not silicon specifications. A stable NMOS mismatch blocks release; an unstable-opcode difference is acceptable only when it follows the selected profile and its limits are documented. Do not weaken tests to hide mismatches.
 
-Evidence-backed test policy clarification:
-
-- The default build and CTest run are fully offline and do not fetch or vendor external assets.
-- External suites are opt-in through CMake options or environment configuration. A run report must record repository/asset commit or release, command, pass/fail counts, and exclusions.
-- External assets are not copied into the repository unless their license is compatible and has been reviewed. License text or attribution required by the asset is included when vendoring is approved.
-- Stable NMOS functional or bus-trace mismatch is a release blocker: do not weaken, skip, or waive it without a cited compatibility limitation.
-- An unstable-opcode mismatch may be recorded only when it is explained by the configurable canonical profile. Tests must still prove the emulator's selected formula and bus behavior.
-- Local Debug and Release test suites are mandatory. External-suite availability is reported separately and cannot be represented as a passing local test.
-
-### 16.5 Acceptance coverage
-
-Before release:
-
-- Every one of the 256 opcodes must have at least one execution test.
-- Every opcode must have cycle and bus-access expectations, either directly or through generated table-driven fixtures.
-- All official and unofficial addressing/cycle variants must be covered.
-- All 12 JAM encodings must be tested.
-- All unstable opcode families must be tested under the documented canonical profile.
-- All local tests must pass in Debug and Release builds.
-- The status of external tests and known deviations must be recorded.
+Keep default tests offline. External suites are optional; record versions, commands, results, and exclusions. Do not vendor external code or data without reviewing its license and required attribution.
 
 ## 17. Error handling
 
-All 256 opcode values are implemented; an opcode-byte “unsupported” fault is not a valid normal runtime outcome.
+Follow the API error contract in §8.5. Opcode bytes are never unsupported errors; JAM is a CPU state and reset is its normal recovery path. Do not continue after initialization failure or silently recover from corrupted microstate.
 
-Return API errors for null required pointers, missing required bus callbacks, or misuse that can be detected safely. The caller must pass a successfully initialized instance to CPU operations; do not continue using a partially initialized CPU after initialization failure.
+## 18. Code quality
 
-A JAM opcode is a processor state, not an API error. It must be observable through the tick result and `m6502_is_jammed`. Reset is the only normal recovery path.
-
-Do not silently recover from corrupted internal microstate. Debug builds should assert internal invariants; release builds should return a documented fatal CPU-state error if recovery is possible without undefined behavior.
-
-## 18. Code quality requirements
-
-- Use clear, explicit C17.
-- Keep CPU state instance-local; no mutable global state.
-- Avoid dynamic allocation in the CPU core.
-- Use fixed-width unsigned types for registers, addresses, cycle counters, and intermediate arithmetic where appropriate.
-- Handle wraparound explicitly.
-- Avoid signed overflow, signed right-shift assumptions, strict-aliasing violations, and packed-struct assumptions.
-- Keep bus side effects visible and ordered.
-- Do not hide multiple bus cycles inside an addressing or instruction helper.
-- Keep opcode metadata authoritative and table-driven, while keeping the micro-operation sequencer explicit and auditable.
-- Prefer a few cohesive source files and file-local helper functions. Do not split code merely to make files shorter or to mirror every conceptual subsystem.
-- Add a regression test for every discovered correctness defect.
-- Comment hardware quirks and timing-sensitive logic, not obvious C syntax.
+Follow the portability and arithmetic rules in §5 and the layout in §14. Keep state instance-local, use file-local helpers, and add focused regression tests for defects. Comments should explain hardware quirks, not obvious code.
 
 ## 19. Acceptance criteria
 
@@ -811,36 +720,15 @@ The project is complete when:
 
 ## 20. Implementation order
 
-Implement the project in the following order. `PROMPTS.md` defines the broad phases and `PLAN.md` the review-sized steps; neither changes the normative requirements in this specification:
-
-0. Repository foundation and CMake scaffolding.
-1. Public API, CPU state, bus contract, cycle trace types, test bus, and reset sequencing.
-2. Micro-operation engine and complete 256-entry opcode metadata table.
-3. Read addressing cycles and documented load/logical/compare instructions.
-4. Indexed reads, branch timing, and exact dummy bus cycles.
-5. Stores, shifts, memory RMW, and double-write bus sequences.
-6. Arithmetic, decimal mode, implied/transfer instructions, and remaining documented operation semantics.
-7. Stack/control-flow, BRK/RTI, IRQ/NMI, reset verification, and control input timing.
-8. Completion and exhaustive audit of all 151 documented encodings.
-9. Stable undocumented opcodes and unofficial NOP variants.
-10. Unstable undocumented opcodes, configurable magic value, address corruption, and JAM.
-11. External test harnesses, complete bus-trace validation, and compatibility hardening.
-12. Disassembler and cycle trace utilities.
-13. Flat-memory example, documentation, release hardening.
-
-Do not skip bus-trace validation to make functional tests pass sooner.
+Follow the broad phases in `PROMPTS.md` and the review-sized steps in `PLAN.md`. They sequence work but do not change this specification's requirements; do not skip bus-trace validation to accelerate implementation.
 
 ## 21. Reference material
 
-- Masswerk, *6502 Instruction Set*: https://www.masswerk.at/6502/6502_instruction_set.html
-- Masswerk, *6502 Illegal Opcodes Demystified*: https://www.masswerk.at/nowgobang/2021/6502-illegal-opcodes
 - NESdev Wiki, *CPU unofficial opcodes*: https://www.nesdev.org/wiki/CPU_unofficial_opcodes
-- Michael Steil, *Internals of BRK/IRQ/NMI/RESET on a MOS 6502*: https://www.pagetable.com/94
 - 6502.org, *Decimal Mode*: https://6502.org/tutorials/decimal_mode.html
 - 6502.org, *The Overflow (V) Flag Explained*: https://6502.org/tutorials/vflag.html
 - 6502.org, *Investigating Interrupts*: https://6502.org/tutorials/interrupts.html
 - Dirk Hoffmann, *Peddle — Interrupts*: https://dirkwhoffmann.github.io/Peddle/docs/guides/concepts/Interrupts
-- Tom Seddon, *6502 tests*: https://github.com/tom-seddon/6502-tests
 - Visual6502/NESdev, *6502 Opcode 8B (XAA/ANE)*: https://www.nesdev.org/wiki/Visual6502wiki/6502_Opcode_8B_(XAA,_ANE)
 - MOS Technology, *MCS6500 Family Programming Manual* (1976): https://6502.org/documents/books/mcs6500_family_programming_manual.pdf
 - MOS Technology, *MCS6500 Hardware Manual* (1976): https://archive.org/download/6500-10A_MCS6500_Hardware_Manual_1976_Jan/6500-10A_MCS6500_Hardware_Manual_1976_Jan_text.pdf
@@ -848,11 +736,9 @@ Do not skip bus-trace validation to make functional tests pass sooner.
 - Falstad, *6502: JAM* (Visual6502-derived timing analysis): https://www.falstad.com/6502/jam.html
 - Falstad, *6502: Undocumented Opcodes*: https://www.falstad.com/6502/undocumented.html
 - mist64, *perfect6502* (Visual6502 NMOS netlist simulator): https://github.com/mist64/perfect6502
-- SingleStepTests, *65x02*: https://github.com/SingleStepTests/65x02
-- Klaus Dormann, *6502/65C02 functional tests*: https://github.com/Klaus2m5/6502_65C02_functional_tests
 - Visual6502 project: http://www.visual6502.org/
 
-These are reference and validation resources. Where references disagree, record the selected NMOS compatibility behavior and the test evidence supporting it. Unstable undocumented behavior must never be presented as universal across all manufactured 6502 chips.
+Where references disagree, record the selected behavior and supporting test evidence.
 
 ### 21.1 Open-source implementation studies and code reuse
 
@@ -865,4 +751,4 @@ The following projects are useful for studying design and implementation trade-o
 | [mre/mos6502](https://github.com/mre/mos6502) | A Rust implementation with separate processor variants, BSD-3-Clause licensing, and reported validation with Klaus Dormann tests and `solid65`. | Useful for studying variant separation and layered functional/differential testing. It is not a C implementation or proof of cycle-by-cycle bus fidelity. |
 | [Visual6502](https://github.com/trebonian/visual6502) | A transistor-level JavaScript simulation and chip-layout research project. | Use as behavioral research for obscure hardware questions, not as a drop-in behavioral core. The repository warns that copyrights and licenses vary by file; inspect the exact asset before any reuse. |
 
-Use external implementations to compare behavior, identify edge cases, and inform independently written tests. Before copying or adapting any source, inspect the exact file's copyright and license, confirm compatibility with this repository's distribution terms, preserve required notices/attribution, and record the upstream URL, revision, files, and license in the change. If the file's terms or compatibility are unclear, do not copy it; use it only as a reference and implement the behavior independently. No implementation reference overrides the processor profile or bus contract in this specification.
+Before adapting code, check the exact file's license and attribution requirements and record its source revision. If terms are unclear or incompatible, use it only as a reference. No implementation reference overrides this specification.

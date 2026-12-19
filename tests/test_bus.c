@@ -40,6 +40,7 @@ static void bus_write(void* context, uint16_t addr, uint8_t data, m6502_access_k
     spy->memory[addr] = data;
 }
 
+/* Not recorded: peek is a debugger access, not a bus cycle. */
 static uint8_t bus_peek(void* context, uint16_t addr) {
     const m6502_test_bus_t* spy = context;
     return spy->memory[addr];

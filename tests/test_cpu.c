@@ -47,7 +47,10 @@ static const char* const matrix[16] = {
     "SED2 SBCay4* !NOP2 !ISCay7 !NOPax4* SBCax4* INCax7 !ISCax7",
 };
 
-/* In m6502_operation_t order. */
+/*
+ * In m6502_operation_t order, four characters each, so an offset divided by 4 is the enum value.
+ * "USB" stands for USBC.
+ */
 static const char mnemonics[] =
     "ADC AND ASL BCC BCS BEQ BIT BMI BNE BPL BRK BVC BVS CLC CLD CLI CLV CMP CPX CPY DEC DEX "
     "DEY EOR INC INX INY JMP JSR LDA LDX LDY LSR NOP ORA PHA PHP PLA PLP ROL ROR RTI RTS SBC "

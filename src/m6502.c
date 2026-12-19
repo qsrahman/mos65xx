@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <m6502.h>
 
+/* The initialized check is best-effort: it cannot vouch for a struct holding stack garbage. */
 static m6502_error_t validate_cpu(const m6502_t* cpu) {
     if (cpu == NULL) {
         return M6502_ERROR_NULL_ARGUMENT;
@@ -11,10 +12,12 @@ static m6502_error_t validate_cpu(const m6502_t* cpu) {
     return M6502_OK;
 }
 
+/* U (bit 5) always reads as 1. B (bit 4) is no register bit; it exists only in pushed copies. */
 static uint8_t normalized_status(uint8_t status) {
     return (uint8_t)((status | UINT8_C(0x20)) & (uint8_t)~UINT8_C(0x10));
 }
 
+/* A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. */
 static uint8_t read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access, bool held,
                           m6502_cycle_info_t* cycle_out) {
     uint8_t data = cpu->bus.read(cpu->bus.context, addr, access);
@@ -34,6 +37,10 @@ static uint8_t read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t acces
     return data;
 }
 
+/*
+ * NMOS RESET is the interrupt entry sequence with writes suppressed, which is why it reads the
+ * stack and still moves SP down by three.
+ */
 static m6502_error_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                 m6502_tick_result_t* result_out) {
     m6502_access_kind_t access;
@@ -57,11 +64,13 @@ static m6502_error_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         access = M6502_ACCESS_VECTOR;
     }
 
+    /* I is set by the first reset tick, even one that RDY holds (SPECS 6.4). */
     if (step == 0) {
         cpu->regs.p = normalized_status((uint8_t)(cpu->regs.p | UINT8_C(0x04)));
     }
 
     data = read_cycle(cpu, addr, access, held, cycle_out);
+    /* Leave step and registers alone so the next tick repeats this read. */
     if (held) {
         *result_out = M6502_TICK_PROGRESS;
         return M6502_OK;
@@ -70,6 +79,7 @@ static m6502_error_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     if (step >= 2 && step < 5) {
         cpu->regs.sp = (uint8_t)(cpu->regs.sp - UINT8_C(1));
     } else if (step == 5) {
+        /* PC changes only once both vector bytes have arrived. */
         cpu->addr = data;
     } else if (step == 6) {
         cpu->regs.pc = (uint16_t)(((uint16_t)data << 8) | cpu->addr);
@@ -110,6 +120,7 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
         return error;
     }
 
+    /* Registers keep their values and the input lines stay as the host is driving them. */
     cpu->jammed = false;
     cpu->reset_pending = true;
     cpu->nmi_pending = false;
@@ -139,6 +150,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         return tick_reset(cpu, cycle_out, result_out);
     }
 
+    /* Fetch only until plan step 2.2: the opcode is latched but not yet executed. */
     held = !cpu->rdy;
     opcode = read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, held, cycle_out);
     if (!held) {
@@ -164,6 +176,7 @@ m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted) {
         return error;
     }
 
+    /* NMI is edge-triggered. Edges during reset are dropped, not queued (SPECS 11.2). */
     if (asserted && !cpu->nmi && !cpu->reset_pending) {
         cpu->nmi_pending = true;
     }
@@ -185,6 +198,7 @@ m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
     if (error != M6502_OK) {
         return error;
     }
+    /* Only the level is stored; setting V on the SO edge is plan step 7.5. */
     cpu->so = asserted;
     return M6502_OK;
 }

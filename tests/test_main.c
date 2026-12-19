@@ -273,6 +273,7 @@ static bool test_rdy_holds_reads(void) {
     CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
     CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
     CHECK(cpu.regs.pc == UINT16_C(0x1235) && cpu.opcode == UINT8_C(0xA9));
+    /* 21 reset ticks, then the held fetch and its repeat. */
     CHECK(spy.trace_count == 23 && !spy.overflow);
     return true;
 }

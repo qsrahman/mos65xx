@@ -201,6 +201,7 @@ typedef struct {
     m6502_config_t config;
     m6502_registers_t regs;
     uint64_t cycles;
+    /* addr, base, operand and data carry values from one tick to the next. */
     uint16_t addr, base;
     uint8_t opcode, step, operand, data;
     bool initialized, jammed, reset_pending;

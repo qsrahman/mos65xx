@@ -6,6 +6,7 @@ include(CTest)
 
 option(M6502_STRICT_WARNINGS "Treat warnings as errors and enable extra diagnostics" OFF)
 option(M6502_SANITIZE "Build with AddressSanitizer (plus UBSan on GCC/Clang)" OFF)
+set(M6502_SINGLESTEP_DIR "" CACHE PATH "SingleStepTests 65x02 6502/v1 directory; empty skips it")
 
 set(M6502_WARNING_FLAGS)
 if(MSVC)
@@ -50,4 +51,20 @@ if(BUILD_TESTING)
     target_compile_options(m6502_tests PRIVATE ${M6502_WARNING_FLAGS})
     target_link_libraries(m6502_tests PRIVATE m6502)
     add_test(NAME m6502_tests COMMAND m6502_tests)
+
+    # Always built, so it cannot rot; registered as a test only when the external data is given.
+    add_executable(m6502_singlestep tests/test_singlestep.c)
+    set_target_properties(m6502_singlestep PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_compile_options(m6502_singlestep PRIVATE ${M6502_WARNING_FLAGS})
+    target_compile_definitions(m6502_singlestep PRIVATE $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>)
+    target_link_libraries(m6502_singlestep PRIVATE m6502)
+    if(M6502_SINGLESTEP_DIR)
+        # Add each opcode here as it is implemented.
+        add_test(NAME m6502_singlestep
+            COMMAND m6502_singlestep "${M6502_SINGLESTEP_DIR}" ea)
+    endif()
 endif()

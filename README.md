@@ -19,3 +19,11 @@ cmake -S . -B build-check -DCMAKE_BUILD_TYPE=Debug -DM6502_STRICT_WARNINGS=ON -D
 cmake --build build-check --parallel
 ctest --test-dir build-check --output-on-failure
 ```
+
+The optional [SingleStepTests 65x02](https://github.com/SingleStepTests/65x02) runner checks registers, memory and every bus cycle of the implemented opcodes. The data (MIT, dataset `6502/v1`, commit `2f6980a2d95757486c7bee24355c360e40e2a224`) is not included; point CMake at a local copy of that directory:
+
+```sh
+cmake -S . -B build -DM6502_SINGLESTEP_DIR=/path/to/65x02/6502/v1
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```

@@ -34,8 +34,9 @@ Review-sized steps and test gates for each implementation phase. Follow `SPECS.m
   **Gate:** Exact cycle count and complete bus trace pass; no instruction-at-a-time shortcut.
 - [x] **2.4 — Step/run wrappers:** Implement instruction stepping as repeated ticks and cycle-budget running without overshoot.
   **Gate:** Tests cover zero budget, exact budget, and wrapper results while confirming all bus activity still comes from `m6502_tick`.
-- [ ] **2.5 — Optional SingleStepTests runner:** Add an opt-in runner for the NMOS `6502` dataset that loads each case's initial state, ticks once per listed bus cycle, and compares final state and every access (address, data, direction). Keep the data outside the repository; default builds neither require nor download it.
+- [x] **2.5 — Optional SingleStepTests runner:** Add an opt-in runner for the NMOS `6502` dataset that loads each case's initial state, ticks once per listed bus cycle, and compares final state and every access (address, data, direction). Keep the data outside the repository; default builds neither require nor download it.
   **Gate:** Every case for the step 2.3 opcode passes; default configure/build/CTest still works offline without the data. Record the upstream commit and dataset version.
+  **Result:** `$EA` passed all 10,000 cases; dataset `6502/v1` at commit `2f6980a2d95757486c7bee24355c360e40e2a224`.
 
 ### 3. Documented read instructions
 

@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads and logic operations, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -17,6 +17,7 @@ m6502_tick
   ├─ reset pending?   → tick_reset           (7 cycles)
   ├─ step == 0?       → tick_fetch           (cycle 1 of every instruction)
   └─ otherwise, by opcode:
+        $09 $29 $49
         $A0 $A2 $A9   → tick_immediate       (cycle 2)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
@@ -207,7 +208,7 @@ value $80  1110 1101   ($ED)
 
 ### `execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table, stores the value in A, X or Y and calls `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. Either way `set_nz` then sees what was stored. It does no bus access, so later addressing modes can use it unchanged.
 
 ### `tick_immediate`
 
@@ -332,6 +333,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_step_stops_at_boundaries` | `m6502_step_instruction` stops in the right places |
 | `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
 | `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
+| `test_immediate_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` |
 | `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
 | `main` | Runs every test; exit status 1 on the first failure |
 

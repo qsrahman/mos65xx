@@ -48,7 +48,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Test state/flags and exact two-cycle trace, including PC behavior.
   - [x] **3.1.1** LDA immediate: the operand fetch cycle, the read completing the instruction, and N/Z flags (`$A9`).
   - [x] **3.1.2** LDX and LDY immediate (`$A2 $A0`).
-  - [ ] **3.1.3** AND, ORA and EOR immediate (`$29 $09 $49`).
+  - [x] **3.1.3** AND, ORA and EOR immediate (`$29 $09 $49`).
   - [ ] **3.1.4** CMP, CPX and CPY immediate, with the shared compare flags (`$C9 $E0 $C0`).
 - [ ] **3.2 — Zero-page and absolute reads:** Add the non-indexed memory read templates, then apply them to all documented loads, logical operations, `BIT`, and comparisons using those modes.
   **Gate:** Each applicable opcode encoding is tested; trace and flag results match the specification.

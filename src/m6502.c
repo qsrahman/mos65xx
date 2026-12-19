@@ -181,6 +181,18 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
         case M6502_OP_LDY:
             cpu->regs.y = value;
             break;
+        case M6502_OP_AND:
+            value &= cpu->regs.a;
+            cpu->regs.a = value;
+            break;
+        case M6502_OP_ORA:
+            value |= cpu->regs.a;
+            cpu->regs.a = value;
+            break;
+        case M6502_OP_EOR:
+            value ^= cpu->regs.a;
+            cpu->regs.a = value;
+            break;
         default:
             return;
     }
@@ -225,6 +237,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
      * an access or silently fetching again.
      */
     switch (cpu->opcode) {
+        case 0x09:
+        case 0x29:
+        case 0x49:
         case 0xA0:
         case 0xA2:
         case 0xA9:

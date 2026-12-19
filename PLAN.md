@@ -92,6 +92,10 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Assert every bus cycle, stack ordering, and return address.
 - [ ] **7.3 — BRK and RTI:** Implement software interrupt entry and return distinctly from hardware interrupts.
   **Gate:** Verify stack contents, status image, vectors, and full cycle traces.
+- [ ] **7.3a — Optional netlist comparison:** Add an opt-in harness that runs the same program and input-line changes on [perfect6502](https://github.com/mist64/perfect6502) and on this core, and compares every bus cycle. It can change IRQ, NMI, RDY, SO and RESET at chosen cycles. Keep perfect6502 outside the repository: its netlist data is CC BY-NC-SA 3.0 (non-commercial), so none of it is vendored or linked into the library; default builds neither require nor download it.
+  **Gate:** Reset and documented-instruction traces match, or each difference is explained and recorded; default configure/build/CTest still works offline without it. Record the upstream commit.
+
+  Steps 7.4, 7.5 and 10.3 also compare their interrupt, RDY and SO cases with this harness when it is available, and record unavailability otherwise. One netlist does not settle unstable-opcode behavior, which varies between chips.
 - [ ] **7.4 — IRQ/NMI sequencing:** Implement hardware entry, NMI edge latch/priority, IRQ level behavior, polling points, and documented vector selection/hijack behavior.
   **Gate:** Bus traces and boundary-cycle tests cover polling latency and vector reads.
 - [ ] **7.5 — RDY and SO:** Implement held read-cycle behavior and SO falling-edge V behavior.

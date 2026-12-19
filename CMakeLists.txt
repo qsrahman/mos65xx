@@ -21,7 +21,7 @@ if(M6502_STRICT_WARNINGS)
     endif()
 endif()
 
-add_library(m6502 STATIC src/m6502.c)
+add_library(m6502 STATIC src/m6502.c src/opcodes.c)
 set_target_properties(m6502 PROPERTIES
     C_STANDARD 17
     C_STANDARD_REQUIRED ON
@@ -41,7 +41,7 @@ if(M6502_SANITIZE)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(m6502_tests tests/test_main.c tests/test_bus.c)
+    add_executable(m6502_tests tests/test_main.c tests/test_cpu.c tests/test_bus.c)
     set_target_properties(m6502_tests PROPERTIES
         C_STANDARD 17
         C_STANDARD_REQUIRED ON

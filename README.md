@@ -1,6 +1,6 @@
 # mos65xx
 
-A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, and an initial opcode-fetch tick. `m6502_step_instruction`, `m6502_run`, and `m6502_get_opcode_info` are declared but not yet implemented; instruction execution and opcode coverage are still in progress.
+A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, opcode metadata for all 256 bytes, and an initial opcode-fetch tick. `m6502_step_instruction` and `m6502_run` are declared but not yet implemented; instruction execution and opcode coverage are still in progress.
 
 ## Build and test
 

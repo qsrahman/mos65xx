@@ -26,7 +26,7 @@ Review-sized steps and test gates for each implementation phase. Follow `SPECS.m
 
 ### 2. Sequencer and opcode metadata
 
-- [ ] **2.1 — Metadata types and table:** Add `src/opcodes.c` and populate the declarative 256-entry table from the specification's opcode inventory.
+- [x] **2.1 — Metadata types and table:** Add `src/opcodes.c` and populate the declarative 256-entry table from the specification's opcode inventory.
   **Gate:** Tests assert 256 entries, 151 documented/105 undocumented, all 12 JAM bytes, and exact opcode indexing.
 - [ ] **2.2 — Persistent execution state:** Extend the opcode-fetch tick path from step 1.4 with the per-instance microstate and instruction sequencing.
   **Gate:** Bus-spy test proves fetch address, SYNC, PC transition, and one callback for that tick.

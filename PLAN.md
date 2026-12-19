@@ -30,7 +30,7 @@ Review-sized steps and test gates for each implementation phase. Follow `SPECS.m
   **Gate:** Tests assert 256 entries, 151 documented/105 undocumented, all 12 JAM bytes, and exact opcode indexing.
 - [x] **2.2 — Persistent execution state:** Extend the opcode-fetch tick path from step 1.4 with the per-instance microstate and instruction sequencing.
   **Gate:** Bus-spy test proves fetch address, SYNC, PC transition, and one callback for that tick.
-- [ ] **2.3 — Minimal instruction path:** Implement one simple implied instruction through the persistent sequencer to demonstrate instruction completion across ticks.
+- [x] **2.3 — Minimal instruction path:** Implement one simple implied instruction through the persistent sequencer to demonstrate instruction completion across ticks.
   **Gate:** Exact cycle count and complete bus trace pass; no instruction-at-a-time shortcut.
 - [ ] **2.4 — Step/run wrappers:** Implement instruction stepping as repeated ticks and cycle-budget running without overshoot.
   **Gate:** Tests cover zero budget, exact budget, and wrapper results while confirming all bus activity still comes from `m6502_tick`.

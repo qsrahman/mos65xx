@@ -109,6 +109,24 @@ static m6502_error_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+/*
+ * NOP has nothing to execute, but the NMOS part still reads the byte after the opcode and discards
+ * it, leaving PC there so that the same byte is fetched next.
+ */
+static m6502_error_t tick_nop(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                              m6502_tick_result_t* result_out) {
+    bool held = !cpu->rdy;
+
+    (void)read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, held, cycle_out);
+    if (held) {
+        *result_out = M6502_TICK_PROGRESS;
+        return M6502_OK;
+    }
+    cpu->step = 0;
+    *result_out = M6502_TICK_INSTRUCTION_COMPLETE;
+    return M6502_OK;
+}
+
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config) {
     if (cpu == NULL || bus == NULL) {
         return M6502_ERROR_NULL_ARGUMENT;
@@ -163,14 +181,20 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         return tick_reset(cpu, cycle_out, result_out);
     }
 
-    if (cpu->step != 0) {
-        /*
-         * No opcode has cycles after its fetch until plan step 2.3. Fail without touching the bus
-         * rather than invent an access or silently fetch again.
-         */
-        return M6502_ERROR_INVALID_STATE;
+    if (cpu->step == 0) {
+        return tick_fetch(cpu, cycle_out, result_out);
     }
-    return tick_fetch(cpu, cycle_out, result_out);
+
+    /*
+     * An opcode that is not implemented yet fails without touching the bus, rather than inventing
+     * an access or silently fetching again.
+     */
+    switch (cpu->opcode) {
+        case 0xEA:
+            return tick_nop(cpu, cycle_out, result_out);
+        default:
+            return M6502_ERROR_INVALID_STATE;
+    }
 }
 
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted) {

@@ -17,6 +17,17 @@ static uint8_t normalized_status(uint8_t status) {
     return (uint8_t)((status | UINT8_C(0x20)) & (uint8_t)~UINT8_C(0x10));
 }
 
+/* Loads and most other results set Z and N from the value and leave every other flag alone. */
+static void set_nz(m6502_t* cpu, uint8_t value) {
+    uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0x82));
+
+    if (value == 0) {
+        p |= UINT8_C(0x02);
+    }
+    /* N is bit 7 of P, the same bit as the value's sign. */
+    cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0x80)));
+}
+
 /* A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. */
 static uint8_t read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access, bool held,
                           m6502_cycle_info_t* cycle_out) {
@@ -127,6 +138,24 @@ static m6502_error_t tick_nop(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+/* The operand is the byte after the opcode, so this one read also completes the instruction. */
+static m6502_error_t tick_lda_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                                        m6502_tick_result_t* result_out) {
+    bool held = !cpu->rdy;
+    uint8_t value = read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, held, cycle_out);
+
+    if (held) {
+        *result_out = M6502_TICK_PROGRESS;
+        return M6502_OK;
+    }
+    cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
+    cpu->regs.a = value;
+    set_nz(cpu, value);
+    cpu->step = 0;
+    *result_out = M6502_TICK_INSTRUCTION_COMPLETE;
+    return M6502_OK;
+}
+
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config) {
     if (cpu == NULL || bus == NULL) {
         return M6502_ERROR_NULL_ARGUMENT;
@@ -190,6 +219,8 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
      * an access or silently fetching again.
      */
     switch (cpu->opcode) {
+        case 0xA9:
+            return tick_lda_immediate(cpu, cycle_out, result_out);
         case 0xEA:
             return tick_nop(cpu, cycle_out, result_out);
         default:

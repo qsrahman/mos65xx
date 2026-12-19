@@ -46,7 +46,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 - [ ] **3.1 — Immediate reads:** Implement immediate operand fetch and the first load operation as a verified read template.
   **Gate:** Test state/flags and exact two-cycle trace, including PC behavior.
-  - [ ] **3.1.1** LDA immediate: the operand fetch cycle, the read completing the instruction, and N/Z flags (`$A9`).
+  - [x] **3.1.1** LDA immediate: the operand fetch cycle, the read completing the instruction, and N/Z flags (`$A9`).
   - [ ] **3.1.2** LDX and LDY immediate (`$A2 $A0`).
   - [ ] **3.1.3** AND, ORA and EOR immediate (`$29 $09 $49`).
   - [ ] **3.1.4** CMP, CPX and CPY immediate, with the shared compare flags (`$C9 $E0 $C0`).

@@ -34,8 +34,12 @@ Review-sized steps and test gates for each implementation phase. Follow `SPECS.m
   **Gate:** Exact cycle count and complete bus trace pass; no instruction-at-a-time shortcut.
 - [ ] **2.4 — Step/run wrappers:** Implement instruction stepping as repeated ticks and cycle-budget running without overshoot.
   **Gate:** Tests cover zero budget, exact budget, and wrapper results while confirming all bus activity still comes from `m6502_tick`.
+- [ ] **2.5 — Optional SingleStepTests runner:** Add an opt-in runner for the NMOS `6502` dataset that loads each case's initial state, ticks once per listed bus cycle, and compares final state and every access (address, data, direction). Keep the data outside the repository; default builds neither require nor download it.
+  **Gate:** Every case for the step 2.3 opcode passes; default configure/build/CTest still works offline without the data. Record the upstream commit and dataset version.
 
 ### 3. Documented read instructions
+
+From here on, every step that implements opcodes also runs the step 2.5 runner on those opcodes, when the data is available. Its gate includes no unexplained mismatch; record the opcodes run, or that the data was unavailable.
 
 - [ ] **3.1 — Immediate reads:** Implement immediate operand fetch and the first load operation as a verified read template.
   **Gate:** Test state/flags and exact two-cycle trace, including PC behavior.
@@ -120,8 +124,8 @@ Review-sized steps and test gates for each implementation phase. Follow `SPECS.m
 
 ### 10. Exhaustive compatibility validation
 
-- [ ] **10.1 — Optional SingleStepTests adapter:** Add an opt-in runner for the NMOS `6502` dataset; keep downloading/vendoring out of default builds. Run all non-empty applicable vectors, and record empty/missing opcode files and other exclusions.
-  **Gate:** Record upstream commit and dataset version; compare state and each bus operation where vectors exist, and retain local regression tests for uncovered behavior.
+- [ ] **10.1 — Full SingleStepTests run:** Run the step 2.5 runner over all non-empty applicable vectors for all 256 opcodes, and record empty/missing opcode files and other exclusions.
+  **Gate:** Record upstream commit, dataset version, command, and results; retain local regression tests for uncovered behavior.
 - [ ] **10.2 — External functional suites:** Run available Klaus Dormann, decimal, interrupt, and Tom Seddon tests without making external assets mandatory.
   **Gate:** Record exact commands, versions, pass/fail counts, and unavailable suites.
 - [ ] **10.3 — Full bus-trace audit:** Correct mismatches and add regressions for every discovered defect across all 256 encodings, control inputs, and bus templates.

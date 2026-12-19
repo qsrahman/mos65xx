@@ -274,6 +274,12 @@ static const m6502_opcode_info_t opcodes[256] = {
 };
 // clang-format on
 
+/*
+ * Returns read-only metadata for the given opcode byte.
+ * @param opcode The opcode byte for which to retrieve metadata.
+ * @return A pointer to the read-only metadata for the given opcode.
+ * @note The returned pointer is valid for the lifetime of the program and should not be modified.
+ */
 const m6502_opcode_info_t* m6502_get_opcode_info(uint8_t opcode) {
     return &opcodes[opcode];
 }

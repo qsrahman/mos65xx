@@ -43,7 +43,7 @@ typedef struct {
 
 /* A null config selects defaults; every unstable_magic byte value is valid. */
 typedef struct {
-    uint8_t unstable_magic;
+    uint8_t unstable_magic;  // The magic byte used for detecting unstable behavior.
 } m6502_config_t;
 
 /* Status snapshots keep U set and B clear. */
@@ -60,13 +60,13 @@ typedef enum { M6502_BUS_READ, M6502_BUS_WRITE } m6502_bus_direction_t;
 
 /* One tick's bus transaction; data is the value read or written. */
 typedef struct {
-    uint64_t cycle;
-    uint16_t addr;
-    uint8_t data;
-    m6502_bus_direction_t rw;
-    m6502_access_kind_t access;
-    bool sync;
-    bool held; /* RDY held this read cycle; access keeps the underlying read's kind. */
+    uint64_t cycle;              // The current CPU cycle number.
+    uint16_t addr;               // The memory address accessed this cycle.
+    uint8_t data;                // The value read from or written to the bus.
+    m6502_bus_direction_t rw;    // The direction of the bus access.
+    m6502_access_kind_t access;  // The kind of access performed.
+    bool sync;                   // True if this cycle is synchronized with the CPU clock.
+    bool held;  // RDY held this read cycle; access keeps the underlying read's kind.
 } m6502_cycle_info_t;
 
 /* A successful tick advances exactly one CPU cycle. */
@@ -90,6 +90,7 @@ typedef struct {
     m6502_step_outcome_t outcome;
 } m6502_step_result_t;
 
+/* All documented 6502 operations, including unofficial ones. */
 typedef enum {
     M6502_OP_ADC,
     M6502_OP_AND,
@@ -170,6 +171,7 @@ typedef enum {
     M6502_OP_KIL
 } m6502_operation_t;
 
+/* All 6502 addressing modes, including unofficial ones. */
 typedef enum {
     M6502_ADDRESSING_IMPLIED,
     M6502_ADDRESSING_ACCUMULATOR,
@@ -188,11 +190,14 @@ typedef enum {
 
 /* JAM is op == M6502_OP_KIL; an unofficial NOP is op == M6502_OP_NOP with undocumented set. */
 typedef struct {
-    uint8_t opcode;
-    m6502_operation_t op;
-    m6502_addressing_mode_t mode;
-    uint8_t length, min_cycles, max_cycles; /* min_cycles is the nominal count. */
-    bool undocumented, unstable;
+    uint8_t opcode;                // Opcode byte for the instruction.
+    m6502_operation_t op;          // Operation performed by the instruction.
+    m6502_addressing_mode_t mode;  // Addressing mode used by the instruction.
+    uint8_t length;                // Instruction length in bytes.
+    uint8_t min_cycles;            // Minimum cycle count; max_cycles is the upper bound.
+    uint8_t max_cycles;            // Maximum cycle count; min_cycles is the nominal count.
+    bool undocumented;             // True if the opcode is unofficial.
+    bool unstable;                 // True if the opcode exhibits unstable behavior.
 } m6502_opcode_info_t;
 
 /* Caller-owned state; members are private and initialized by m6502_init. */
@@ -200,28 +205,45 @@ typedef struct {
     m6502_bus_t bus;
     m6502_config_t config;
     m6502_registers_t regs;
-    uint64_t cycles;
-    /* addr, base, operand and data carry values from one tick to the next. */
-    uint16_t addr, base;
-    uint8_t opcode, step, operand, data;
-    bool initialized, jammed, reset_pending;
-    bool irq, nmi, nmi_pending, rdy, so;
+    uint64_t cycles;  // Total number of cycles executed.
+    /* addr, base, operand and data carry values from one tick to the next.
+     * These values are used internally to track the state of the current instruction across ticks.
+     */
+    uint16_t addr;       // Address for the current instruction.
+    uint16_t base;       // Base value for the current instruction.
+    uint8_t opcode;      // Opcode for the current instruction.
+    uint8_t step;        // Step counter for the current instruction.
+    uint8_t operand;     // Operand for the current instruction.
+    uint8_t data;        // Data for the current instruction.
+    bool initialized;    // True if the CPU has been initialized.
+    bool jammed;         // True if the CPU is jammed.
+    bool reset_pending;  // True if a reset is pending.
+    bool irq;            // True if an IRQ is asserted.
+    bool nmi;            // True if an NMI is asserted.
+    bool nmi_pending;    // True if an NMI is pending.
+    bool rdy;            // True if the CPU is ready.
+    bool so;             // True if the SO line is asserted.
 } m6502_t;
 
 /* bus, cpu are required; config may be null to select defaults. */
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config);
+
 /* Schedule reset; this call performs no bus access. */
 m6502_error_t m6502_reset(m6502_t* cpu);
+
 /* cycle may be null; result is required. */
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle, m6502_tick_result_t* result);
+
 /*
  * Ticks to the next instruction boundary. A pending reset ends the step when its sequence
  * completes, reported as M6502_STEP_INTERRUPT_COMPLETE.
  * May wait indefinitely if RDY holds a read; use m6502_run for a cycle budget.
  */
 m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result);
+
 /* Runs exactly cycle_budget cycles on success; never overshoots the budget. */
 m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
+
 /* IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. */
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted);
 m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);
@@ -231,6 +253,7 @@ m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
 m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out);
 m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out);
 m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out);
+
 /* Returns read-only metadata for every opcode byte. */
 const m6502_opcode_info_t* m6502_get_opcode_info(uint8_t opcode);
 

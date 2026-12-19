@@ -1,6 +1,26 @@
 #include <stddef.h>
 #include <m6502.h>
 
+m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config) {
+    if (cpu == NULL || bus == NULL) {
+        return M6502_ERROR_NULL_ARGUMENT;
+    }
+    if (bus->read == NULL || bus->write == NULL) {
+        return M6502_ERROR_INVALID_BUS;
+    }
+
+    /* The literal is built before assignment, so bus and config may point into *cpu. */
+    *cpu = (m6502_t){
+        .bus = *bus,
+        .config.unstable_magic =
+            config == NULL ? M6502_DEFAULT_UNSTABLE_MAGIC : config->unstable_magic,
+        .regs.p = UINT8_C(0x24),
+        .rdy = true,
+        .initialized = true,
+    };
+    return M6502_OK;
+}
+
 /* The initialized check is best-effort: it cannot vouch for a struct holding stack garbage. */
 static m6502_error_t validate_cpu(const m6502_t* cpu) {
     if (cpu == NULL) {
@@ -12,20 +32,30 @@ static m6502_error_t validate_cpu(const m6502_t* cpu) {
     return M6502_OK;
 }
 
+m6502_error_t m6502_reset(m6502_t* cpu) {
+    m6502_error_t error = validate_cpu(cpu);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+
+    // Registers keep their values and the input lines stay as the host is driving them.
+    cpu->jammed = false;
+    cpu->reset_pending = true;
+    cpu->nmi_pending = false;
+    cpu->addr = 0;
+    cpu->base = 0;
+    cpu->opcode = 0;
+    cpu->step = 0;
+    cpu->operand = 0;
+    cpu->data = 0;
+
+    return M6502_OK;
+}
+
 /* U (bit 5) always reads as 1. B (bit 4) is no register bit; it exists only in pushed copies. */
 static uint8_t normalized_status(uint8_t status) {
     return (uint8_t)((status | UINT8_C(0x20)) & (uint8_t)~UINT8_C(0x10));
-}
-
-/* Loads and most other results set Z and N from the value and leave every other flag alone. */
-static void set_nz(m6502_t* cpu, uint8_t value) {
-    uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0x82));
-
-    if (value == 0) {
-        p |= UINT8_C(0x02);
-    }
-    /* N is bit 7 of P, the same bit as the value's sign. */
-    cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0x80)));
 }
 
 /* A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. */
@@ -138,6 +168,17 @@ static m6502_error_t tick_nop(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+/* Loads and most other results set Z and N from the value and leave every other flag alone. */
+static void set_nz(m6502_t* cpu, uint8_t value) {
+    uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0x82));
+
+    if (value == 0) {
+        p |= UINT8_C(0x02);
+    }
+    /* N is bit 7 of P, the same bit as the value's sign. */
+    cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0x80)));
+}
+
 /* The operand is the byte after the opcode, so this one read also completes the instruction. */
 static m6502_error_t tick_lda_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                         m6502_tick_result_t* result_out) {
@@ -153,45 +194,6 @@ static m6502_error_t tick_lda_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_
     set_nz(cpu, value);
     cpu->step = 0;
     *result_out = M6502_TICK_INSTRUCTION_COMPLETE;
-    return M6502_OK;
-}
-
-m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config) {
-    if (cpu == NULL || bus == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
-    if (bus->read == NULL || bus->write == NULL) {
-        return M6502_ERROR_INVALID_BUS;
-    }
-
-    /* The literal is built before assignment, so bus and config may point into *cpu. */
-    *cpu = (m6502_t){
-        .bus = *bus,
-        .config.unstable_magic =
-            config == NULL ? M6502_DEFAULT_UNSTABLE_MAGIC : config->unstable_magic,
-        .regs.p = UINT8_C(0x24),
-        .rdy = true,
-        .initialized = true,
-    };
-    return M6502_OK;
-}
-
-m6502_error_t m6502_reset(m6502_t* cpu) {
-    m6502_error_t error = validate_cpu(cpu);
-    if (error != M6502_OK) {
-        return error;
-    }
-
-    /* Registers keep their values and the input lines stay as the host is driving them. */
-    cpu->jammed = false;
-    cpu->reset_pending = true;
-    cpu->nmi_pending = false;
-    cpu->addr = 0;
-    cpu->base = 0;
-    cpu->opcode = 0;
-    cpu->step = 0;
-    cpu->operand = 0;
-    cpu->data = 0;
     return M6502_OK;
 }
 

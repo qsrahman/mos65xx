@@ -696,52 +696,75 @@ static bool test_rdy_holds_the_operand_fetch(void) {
     return true;
 }
 
-static bool test_zeropage_lda(void) {
-    /* The ends of page zero and a middle address; N and Z start opposite to the result. */
+/* Runs one zero-page or absolute read of addr at $8000; want names every register but PC. */
+static bool check_memory_read(uint8_t opcode, uint16_t addr, uint8_t value, m6502_registers_t start,
+                              m6502_registers_t want) {
+    const size_t length = m6502_get_opcode_info(opcode)->length;
+    const uint8_t bytes[] = { opcode, (uint8_t)addr, (uint8_t)(addr >> 8) };
+    m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[4];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_tick_result_t result;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 4));
+    bus = m6502_test_bus_callbacks(&spy);
+    for (i = 0; i < length; ++i) {
+        spy.memory[0x8000 + i] = bytes[i];
+    }
+    spy.memory[addr] = value;
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs = start;
+
+    /* Nothing but PC changes until the data arrives. */
+    for (i = 0; i < length; ++i) {
+        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK && result == M6502_TICK_PROGRESS);
+        CHECK(cpu.regs.a == start.a && cpu.regs.x == start.x && cpu.regs.y == start.y);
+        CHECK(cpu.regs.p == start.p);
+    }
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
+
+    CHECK(spy.trace_count == length + 1 && !spy.overflow && cpu.cycles == length + 1);
+    for (i = 0; i < length; ++i) {
+        CHECK(trace[i].addr == 0x8000 + i && trace[i].data == bytes[i]);
+        CHECK(trace[i].access == (i == 0 ? M6502_ACCESS_OPCODE_FETCH : M6502_ACCESS_OPERAND_FETCH));
+        CHECK(trace[i].sync == (i == 0) && trace[i].rw == M6502_BUS_READ);
+    }
+    CHECK(trace[length].addr == addr && trace[length].data == value);
+    CHECK(trace[length].access == M6502_ACCESS_DATA && !trace[length].sync);
+    CHECK(trace[length].rw == M6502_BUS_READ);
+
+    CHECK(cpu.regs.a == want.a && cpu.regs.x == want.x && cpu.regs.y == want.y);
+    CHECK(cpu.regs.sp == want.sp && cpu.regs.p == want.p);
+    CHECK(cpu.regs.pc == 0x8000 + length);
+    return true;
+}
+
+static bool test_memory_lda(void) {
+    /* N and Z start opposite to the result. The absolute bytes differ, to catch a swap. */
     const struct {
-        uint8_t addr, value, p_before, p_after;
+        uint8_t opcode;
+        uint16_t addr;
+        uint8_t value, p_before, p_after;
     } cases[] = {
-        { UINT8_C(0x00), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x6F) },
-        { UINT8_C(0x80), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xED) },
-        { UINT8_C(0xFF), UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
+        { UINT8_C(0xA5), UINT16_C(0x0000), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x6F) },
+        { UINT8_C(0xA5), UINT16_C(0x0080), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xED) },
+        { UINT8_C(0xA5), UINT16_C(0x00FF), UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
+        { UINT8_C(0xAD), UINT16_C(0x0012), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x6F) },
+        { UINT8_C(0xAD), UINT16_C(0x1234), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xED) },
+        { UINT8_C(0xAD), UINT16_C(0xFFFF), UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
     };
     size_t i;
 
     for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
         const m6502_registers_t start = immediate_start(cases[i].p_before);
-        m6502_test_bus_t spy;
-        m6502_test_bus_event_t trace[3];
-        m6502_bus_t bus;
-        m6502_t cpu;
-        m6502_tick_result_t result;
+        m6502_registers_t want = start;
 
-        CHECK(m6502_test_bus_init(&spy, trace, 3));
-        bus = m6502_test_bus_callbacks(&spy);
-        spy.memory[UINT16_C(0x8000)] = UINT8_C(0xA5);
-        spy.memory[UINT16_C(0x8001)] = cases[i].addr;
-        spy.memory[cases[i].addr] = cases[i].value;
-        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
-        cpu.regs = start;
-
-        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK && result == M6502_TICK_PROGRESS);
-        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK && result == M6502_TICK_PROGRESS);
-        CHECK(cpu.regs.a == start.a && cpu.regs.p == start.p);
-        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
-        CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
-
-        CHECK(spy.trace_count == 3 && !spy.overflow && cpu.cycles == 3);
-        CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == UINT8_C(0xA5));
-        CHECK(trace[0].access == M6502_ACCESS_OPCODE_FETCH && trace[0].sync);
-        CHECK(trace[1].addr == UINT16_C(0x8001) && trace[1].data == cases[i].addr);
-        CHECK(trace[1].access == M6502_ACCESS_OPERAND_FETCH && !trace[1].sync);
-        CHECK(trace[2].addr == cases[i].addr && trace[2].data == cases[i].value);
-        CHECK(trace[2].access == M6502_ACCESS_DATA && !trace[2].sync);
-        CHECK(trace[0].rw == M6502_BUS_READ && trace[1].rw == M6502_BUS_READ &&
-              trace[2].rw == M6502_BUS_READ);
-
-        CHECK(cpu.regs.a == cases[i].value && cpu.regs.p == cases[i].p_after);
-        CHECK(cpu.regs.x == start.x && cpu.regs.y == start.y && cpu.regs.sp == start.sp);
-        CHECK(cpu.regs.pc == UINT16_C(0x8002));
+        want.a = cases[i].value;
+        want.p = cases[i].p_after;
+        CHECK(check_memory_read(cases[i].opcode, cases[i].addr, cases[i].value, start, want));
     }
     return true;
 }
@@ -786,6 +809,44 @@ static bool test_rdy_holds_the_zeropage_reads(void) {
     return true;
 }
 
+static bool test_rdy_holds_the_absolute_reads(void) {
+    const uint16_t addresses[] = { UINT16_C(0x8001), UINT16_C(0x8002), UINT16_C(0x1234) };
+    m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[7];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t result;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 7));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[UINT16_C(0x8000)] = UINT8_C(0xAD);
+    spy.memory[UINT16_C(0x8001)] = UINT8_C(0x34);
+    spy.memory[UINT16_C(0x8002)] = UINT8_C(0x12);
+    spy.memory[UINT16_C(0x1234)] = UINT8_C(0x80);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs.pc = UINT16_C(0x8000);
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+
+    /* Cycles 2 to 4, each held once and then repeated. */
+    for (i = 0; i < 3; ++i) {
+        const uint16_t pc = cpu.regs.pc;
+
+        CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
+        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+        CHECK(cycle.held && cycle.addr == addresses[i] && result == M6502_TICK_PROGRESS);
+        CHECK(cpu.regs.pc == pc && cpu.regs.a == 0 && cpu.regs.p == UINT8_C(0x24));
+        CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
+        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+        CHECK(!cycle.held && cycle.addr == addresses[i]);
+    }
+    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
+    CHECK(cpu.regs.a == UINT8_C(0x80) && cpu.regs.pc == UINT16_C(0x8003));
+    CHECK(spy.trace_count == 7 && !spy.overflow);
+    return true;
+}
+
 int main(void) {
     if (!test_initialization_and_getters() || !test_invalid_initialization_and_outputs() ||
         !test_bus_spy_records_accesses() || !test_reset_sequence() || !test_rdy_holds_reads() ||
@@ -794,8 +855,8 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_immediate_logic() || !test_immediate_compares() ||
-        !test_rdy_holds_the_operand_fetch() || !test_zeropage_lda() ||
-        !test_rdy_holds_the_zeropage_reads()) {
+        !test_rdy_holds_the_operand_fetch() || !test_memory_lda() ||
+        !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads()) {
         return 1;
     }
     return 0;

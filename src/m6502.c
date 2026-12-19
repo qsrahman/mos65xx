@@ -218,14 +218,34 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
     set_nz(cpu, value);
 }
 
+/* Reads the next instruction byte. PC moves past it only when the cycle is not held. */
+static bool fetch_operand(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value) {
+    if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, value)) {
+        return false;
+    }
+    cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
+    return true;
+}
+
 /* The operand is the byte after the opcode, so this one read also completes the instruction. */
 static m6502_tick_result_t tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, &value)) {
+    if (!fetch_operand(cpu, cycle_out, &value)) {
         return M6502_TICK_PROGRESS;
     }
-    cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
+    execute_read(cpu, value);
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
+/* The last cycle of a memory read, once cpu->addr holds the effective address. */
+static m6502_tick_result_t tick_data_read(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (!read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
+    }
     execute_read(cpu, value);
     cpu->step = 0;
     return M6502_TICK_INSTRUCTION_COMPLETE;
@@ -235,21 +255,28 @@ static m6502_tick_result_t tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycl
 static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step == 1) {
-        if (read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, &value)) {
-            cpu->addr = value;
-            cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
-            cpu->step = 2;
-        }
-        return M6502_TICK_PROGRESS;
+    if (cpu->step != 1) {
+        return tick_data_read(cpu, cycle_out);
     }
+    if (fetch_operand(cpu, cycle_out, &value)) {
+        cpu->addr = value;
+        cpu->step = 2;
+    }
+    return M6502_TICK_PROGRESS;
+}
 
-    if (!read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
-        return M6502_TICK_PROGRESS;
+/* Cycles 2 and 3 fetch the address, low byte first; cycle 4 reads it. */
+static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step == 3) {
+        return tick_data_read(cpu, cycle_out);
     }
-    execute_read(cpu, value);
-    cpu->step = 0;
-    return M6502_TICK_INSTRUCTION_COMPLETE;
+    if (fetch_operand(cpu, cycle_out, &value)) {
+        cpu->addr = cpu->step == 1 ? value : (uint16_t)(cpu->addr | ((uint16_t)value << 8));
+        cpu->step = (uint8_t)(cpu->step + 1U);
+    }
+    return M6502_TICK_PROGRESS;
 }
 
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
@@ -290,6 +317,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
             break;
         case 0xA5:
             *result_out = tick_zeropage(cpu, cycle_out);
+            break;
+        case 0xAD:
+            *result_out = tick_absolute(cpu, cycle_out);
             break;
         case 0xEA:
             *result_out = tick_nop(cpu, cycle_out);

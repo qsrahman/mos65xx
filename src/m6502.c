@@ -169,6 +169,17 @@ static void set_nz(m6502_t* cpu, uint8_t value) {
     cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0x80)));
 }
 
+/*
+ * A compare is a subtraction that keeps only the flags: C means no borrow, and N and Z come from
+ * the returned difference. V and the registers are untouched, and decimal mode has no effect.
+ */
+static uint8_t compare(m6502_t* cpu, uint8_t reg, uint8_t value) {
+    uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0x01));
+
+    cpu->regs.p = (uint8_t)(reg >= value ? p | UINT8_C(0x01) : p);
+    return (uint8_t)(reg - value);
+}
+
 /* What an instruction does with the value it has read. The addressing sequence is separate. */
 static void execute_read(m6502_t* cpu, uint8_t value) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
@@ -192,6 +203,15 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
         case M6502_OP_EOR:
             value ^= cpu->regs.a;
             cpu->regs.a = value;
+            break;
+        case M6502_OP_CMP:
+            value = compare(cpu, cpu->regs.a, value);
+            break;
+        case M6502_OP_CPX:
+            value = compare(cpu, cpu->regs.x, value);
+            break;
+        case M6502_OP_CPY:
+            value = compare(cpu, cpu->regs.y, value);
             break;
         default:
             return;
@@ -243,6 +263,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xA0:
         case 0xA2:
         case 0xA9:
+        case 0xC0:
+        case 0xC9:
+        case 0xE0:
             *result_out = tick_immediate(cpu, cycle_out);
             break;
         case 0xEA:

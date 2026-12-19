@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads and logic operations, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -18,7 +18,8 @@ m6502_tick
   ├─ step == 0?       → tick_fetch           (cycle 1 of every instruction)
   └─ otherwise, by opcode:
         $09 $29 $49
-        $A0 $A2 $A9   → tick_immediate       (cycle 2)
+        $A0 $A2 $A9
+        $C0 $C9 $E0   → tick_immediate       (cycle 2)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -206,9 +207,17 @@ clear N,Z  0110 1101   ($6D)
 value $80  1110 1101   ($ED)
 ```
 
+### `compare`
+
+The flag part of `CMP`, `CPX` and `CPY`. It sets C if the register is greater than or equal to the value (no borrow) and returns the difference, from which `set_nz` takes N and Z. No register changes, V is untouched and decimal mode is ignored.
+
+```text
+A = $01, operand $02:  difference $FF → C clear, Z clear, N set
+```
+
 ### `execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. Either way `set_nz` then sees what was stored. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. It does no bus access, so later addressing modes can use it unchanged.
 
 ### `tick_immediate`
 
@@ -334,6 +343,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
 | `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
 | `test_immediate_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` |
+| `test_immediate_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` |
 | `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
 | `main` | Runs every test; exit status 1 on the first failure |
 

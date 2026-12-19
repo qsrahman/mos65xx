@@ -121,7 +121,7 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `opcode` | The instruction in progress |
 | `step` | Cycles of the current sequence already done; 0 means fetch next |
 | `addr` | Scratch carried between ticks (reset keeps the low vector byte here) |
-| `base`, `operand`, `data` | Scratch for later addressing modes; unused today |
+| `base`, `data` | Scratch for later addressing modes; unused today |
 | `initialized` | Set by `m6502_init` |
 | `jammed` | The CPU has locked up; nothing sets it yet |
 | `reset_pending` | A reset sequence is scheduled or running |
@@ -146,7 +146,7 @@ The same, for functions with a required output pointer. A null output is reporte
 
 ### `m6502_reset`
 
-Like pulling the RESET pin: it only **schedules** the sequence by setting `reset_pending`. It abandons any instruction in progress (`step`, `opcode` and scratch cleared), leaves JAM and drops a pending NMI. Registers, line levels and the cycle count are kept. The seven cycles happen on the next seven ticks.
+Call it between ticks, never from a bus callback. Like pulling the RESET pin: it only **schedules** the sequence by setting `reset_pending`. It abandons any instruction in progress (`step`, `opcode` and scratch cleared), leaves JAM and drops a pending NMI. Registers, line levels and the cycle count are kept. The seven cycles happen on the next seven ticks.
 
 ### `normalized_status`
 
@@ -341,6 +341,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_run_consumes_exactly_the_budget` | `m6502_run` matches manual ticking |
 | `test_step_stops_at_boundaries` | `m6502_step_instruction` stops in the right places |
 | `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
+| `immediate_start`, `check_immediate` | Helpers: starting registers, and one immediate instruction with its full trace |
 | `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
 | `test_immediate_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` |
 | `test_immediate_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` |
@@ -358,7 +359,7 @@ Each dataset case gives a starting state, the expected final state and every bus
 | `state_t` | Registers plus the memory bytes that matter |
 | `access_t` | One bus access: address, data, read or write |
 | `case_t` | Name, initial state, final state, cycles |
-| `machine_t` | 64 KB of memory, the last access and an access counter |
+| `machine_t` | 64 KB of memory, the last access and its kind, and an access counter |
 | `parser_t` | Position in the text and an `ok` flag |
 | `match` | Skips spaces and consumes a token if it is next |
 | `expect` | Like `match`, but a miss marks the parse as failed |
@@ -366,7 +367,7 @@ Each dataset case gives a starting state, the expected final state and every bus
 | `field` | Reads `"key": number,` |
 | `parse_state`, `parse_case` | Read one state or one whole case |
 | `bus_read`, `bus_write` | Callbacks that record the access |
-| `run_case` | Loads the state, ticks once per listed cycle, compares everything; returns what differed or `NULL` |
+| `run_case` | Loads the state, ticks once per listed cycle, compares everything, and requires an opcode fetch and SYNC on the first cycle only; returns what differed or `NULL` |
 | `read_file` | Loads a whole file into memory |
 | `run_file` | Runs every case for one opcode and prints the totals |
 | `main` | `m6502_singlestep DIRECTORY OPCODE...` |

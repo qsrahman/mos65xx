@@ -1,7 +1,7 @@
 # MOS 6502 Emulator — Technical Specification
 
 **Document status:** Normative implementation specification  
-**Specification revision:** 2.4
+**Specification revision:** 2.5
 **Project codename:** `m6502`  
 **Language:** ISO C17  
 **Target:** Original NMOS MOS Technology 6502  
@@ -339,7 +339,7 @@ This structure is diagnostic; the host should not need to decode it to make the 
 
 ### 8.3 Instruction stepping convenience API
 
-Provide `m6502_step_instruction` as a convenience wrapper for tests and simple clients. It repeatedly calls the same `m6502_tick` primitive until one instruction (or one interrupt sequence) reaches its documented boundary. Its result reports the ticks consumed and whether an instruction, interrupt sequence, or JAM boundary was reached. An instruction that enters JAM returns at its opcode-fetch tick; if the CPU is already jammed on entry, the wrapper returns JAM with zero ticks consumed. Use `m6502_tick` or `m6502_run` to advance subsequent `$FFFF` JAM reads. If RDY remains not-ready indefinitely, the wrapper may not return; use `m6502_run` with a finite budget when a bounded call is required.
+Provide `m6502_step_instruction` as a convenience wrapper for tests and simple clients. It repeatedly calls the same `m6502_tick` primitive until one instruction (or one interrupt sequence) reaches its documented boundary. Its result reports the ticks consumed and whether an instruction, interrupt sequence, or JAM boundary was reached. An instruction that enters JAM returns at its opcode-fetch tick; if the CPU is already jammed on entry, the wrapper returns JAM with zero ticks consumed. Use `m6502_tick` or `m6502_run` to advance the subsequent JAM reads (§10.7). If RDY remains not-ready indefinitely, the wrapper may not return; use `m6502_run` with a finite budget when a bounded call is required.
 
 It must not have a separate instruction-level execution implementation. All memory callbacks and state transitions must still occur cycle by cycle. `m6502_step_result_t` reports the number of ticks consumed and an explicit outcome (instruction completed, interrupt completed, or JAM).
 
@@ -501,7 +501,16 @@ Evidence-backed decimal clarification:
 
 Unofficial NOPs preserve architectural registers and flags but perform all opcode, operand, provisional-address, and dummy reads that their addressing form requires. They can therefore have memory-mapped read side effects.
 
-`KIL`/`JAM` enters a locked state: on each subsequent tick, read `$FFFF`, report JAM access metadata, and ignore IRQ/NMI until reset. Peripherals still receive one host clock per CPU tick.
+`KIL`/`JAM` enters a locked state at its opcode fetch and ignores IRQ/NMI until reset. Every subsequent tick is one read with JAM access metadata, at these addresses:
+
+| Cycle (opcode fetch is 1) | Address |
+|---|---|
+| 2 | The byte after the opcode; PC is left pointing at it |
+| 3 | `$FFFF` |
+| 4 and 5 | `$FFFE` |
+| 6 onward | `$FFFF` |
+
+Registers and flags other than PC do not change. Peripherals still receive one host clock per CPU tick.
 
 ## 11. Interrupt and reset behavior
 
@@ -550,7 +559,7 @@ When `ready=false` (physical RDY low), repeat the current read callback without 
 
 ### 11.6 Reference basis
 
-The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual. JAM behavior follows Falstad's Visual6502-derived analysis. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
+The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual. The JAM bus sequence in §10.7 follows the SingleStepTests `6502/v1` vectors (commit `2f6980a2d95757486c7bee24355c360e40e2a224`), which agree with Falstad's Visual6502-derived analysis that the locked bus settles on `$FFFF`; that analysis does not list the earlier cycles, and the netlist comparison (plan step 7.3a) has not yet confirmed them. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
 
 ## 12. Opcode metadata
 

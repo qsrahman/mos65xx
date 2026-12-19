@@ -52,7 +52,6 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     cpu->base = 0;
     cpu->opcode = 0;
     cpu->step = 0;
-    cpu->operand = 0;
     cpu->data = 0;
 
     return M6502_OK;

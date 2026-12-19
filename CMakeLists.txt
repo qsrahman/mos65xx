@@ -2,7 +2,10 @@ cmake_minimum_required(VERSION 3.21)
 
 project(mos65xx VERSION 0.1.0 LANGUAGES C)
 
-include(CTest)
+# A project that embeds the library with add_subdirectory gets neither its tests nor CTest.
+if(PROJECT_IS_TOP_LEVEL)
+    include(CTest)
+endif()
 
 option(M6502_STRICT_WARNINGS "Treat warnings as errors and enable extra diagnostics" OFF)
 option(M6502_SANITIZE "Build with AddressSanitizer (plus UBSan on GCC/Clang)" OFF)
@@ -41,7 +44,7 @@ if(M6502_SANITIZE)
     endif()
 endif()
 
-if(BUILD_TESTING)
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     add_executable(m6502_tests tests/test_main.c tests/test_cpu.c tests/test_bus.c)
     set_target_properties(m6502_tests PROPERTIES
         C_STANDARD 17

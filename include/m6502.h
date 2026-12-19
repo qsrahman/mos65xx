@@ -43,7 +43,7 @@ typedef struct {
 
 /* A null config selects defaults; every unstable_magic byte value is valid. */
 typedef struct {
-    uint8_t unstable_magic;  // The magic byte used for detecting unstable behavior.
+    uint8_t unstable_magic;  // Chip-dependent constant mixed into XAA and LXA.
 } m6502_config_t;
 
 /* Status snapshots keep U set and B clear. */
@@ -65,7 +65,7 @@ typedef struct {
     uint8_t data;                // The value read from or written to the bus.
     m6502_bus_direction_t rw;    // The direction of the bus access.
     m6502_access_kind_t access;  // The kind of access performed.
-    bool sync;                   // True if this cycle is synchronized with the CPU clock.
+    bool sync;                   // True on an opcode fetch, like the SYNC pin.
     bool held;  // RDY held this read cycle; access keeps the underlying read's kind.
 } m6502_cycle_info_t;
 
@@ -90,7 +90,7 @@ typedef struct {
     m6502_step_outcome_t outcome;
 } m6502_step_result_t;
 
-/* All documented 6502 operations, including unofficial ones. */
+/* Every operation: documented first, then undocumented from M6502_OP_SLO on. */
 typedef enum {
     M6502_OP_ADC,
     M6502_OP_AND,
@@ -171,7 +171,7 @@ typedef enum {
     M6502_OP_KIL
 } m6502_operation_t;
 
-/* All 6502 addressing modes, including unofficial ones. */
+/* Every addressing mode; documented and undocumented opcodes share them. */
 typedef enum {
     M6502_ADDRESSING_IMPLIED,
     M6502_ADDRESSING_ACCUMULATOR,
@@ -206,14 +206,13 @@ typedef struct {
     m6502_config_t config;
     m6502_registers_t regs;
     uint64_t cycles;  // Total number of cycles executed.
-    /* addr, base, operand and data carry values from one tick to the next.
+    /* addr, base and data carry values from one tick to the next.
      * These values are used internally to track the state of the current instruction across ticks.
      */
     uint16_t addr;       // Address for the current instruction.
     uint16_t base;       // Base value for the current instruction.
     uint8_t opcode;      // Opcode for the current instruction.
     uint8_t step;        // Step counter for the current instruction.
-    uint8_t operand;     // Operand for the current instruction.
     uint8_t data;        // Data for the current instruction.
     bool initialized;    // True if the CPU has been initialized.
     bool jammed;         // True if the CPU is jammed.
@@ -228,7 +227,10 @@ typedef struct {
 /* bus, cpu are required; config may be null to select defaults. */
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config);
 
-/* Schedule reset; this call performs no bus access. */
+/*
+ * Schedule reset; this call performs no bus access. Call it between ticks, not from a bus
+ * callback: the tick in progress would overwrite the sequence it sets up.
+ */
 m6502_error_t m6502_reset(m6502_t* cpu);
 
 /* cycle may be null; result is required. */

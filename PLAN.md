@@ -207,9 +207,9 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [ ] **9.3.1** SHX and SHY (`$9E $9C`).
   - [ ] **9.3.2** AHX (`$9F $93`).
   - [ ] **9.3.3** TAS (`$9B`).
-- [ ] **9.4 — JAM state:** Implement all 12 JAM/KIL bytes; each locked tick reads `$FFFF` through the bus callback and reports JAM access metadata. Implement reset recovery and IRQ/NMI immunity.
+- [ ] **9.4 — JAM state:** Implement all 12 JAM/KIL bytes; each locked tick follows the `SPECS.md` §10.7 read sequence through the bus callback and reports JAM access metadata. Implement reset recovery and IRQ/NMI immunity.
   **Gate:** Test each opcode and every state-transition requirement.
-  - [ ] **9.4.1** Entering JAM and the locked `$FFFF` reads (`$02 $12 $22 $32 $42 $52 $62 $72 $92 $B2 $D2 $F2`).
+  - [ ] **9.4.1** Entering JAM and the locked reads (`$02 $12 $22 $32 $42 $52 $62 $72 $92 $B2 $D2 $F2`).
   - [ ] **9.4.2** Reset recovery, interrupt immunity and wrapper behavior while jammed.
 
 ### 10. Exhaustive compatibility validation

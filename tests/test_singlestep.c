@@ -39,6 +39,7 @@ typedef struct {
 typedef struct {
     uint8_t memory[65536];
     access_t last;
+    m6502_access_kind_t last_kind;
     unsigned accesses; /* Callbacks since the runner last cleared it. */
 } machine_t;
 
@@ -187,7 +188,7 @@ static void parse_case(parser_t* parser, case_t* test) {
 static uint8_t bus_read(void* context, uint16_t address, m6502_access_kind_t kind) {
     machine_t* machine = context;
 
-    (void)kind;
+    machine->last_kind = kind;
     machine->last = (access_t){ address, machine->memory[address], false };
     ++machine->accesses;
     return machine->memory[address];
@@ -196,7 +197,7 @@ static uint8_t bus_read(void* context, uint16_t address, m6502_access_kind_t kin
 static void bus_write(void* context, uint16_t address, uint8_t value, m6502_access_kind_t kind) {
     machine_t* machine = context;
 
-    (void)kind;
+    machine->last_kind = kind;
     machine->memory[address] = value;
     machine->last = (access_t){ address, value, true };
     ++machine->accesses;
@@ -225,10 +226,11 @@ static const char* run_case(machine_t* machine, const case_t* test) {
 
     for (i = 0; i < test->cycle_count; ++i) {
         const access_t* expected = &test->cycles[i];
+        m6502_cycle_info_t cycle;
         m6502_tick_result_t result;
 
         machine->accesses = 0;
-        if (m6502_tick(&cpu, NULL, &result) != M6502_OK) {
+        if (m6502_tick(&cpu, &cycle, &result) != M6502_OK) {
             return "tick returned an error";
         }
         if (machine->accesses != 1) {
@@ -237,6 +239,11 @@ static const char* run_case(machine_t* machine, const case_t* test) {
         if (machine->last.addr != expected->addr || machine->last.data != expected->data ||
             machine->last.write != expected->write) {
             return "bus access differs";
+        }
+        /* The data names no access kinds; only the first cycle may be an opcode fetch. */
+        if ((machine->last_kind == M6502_ACCESS_OPCODE_FETCH) != (i == 0) ||
+            cycle.sync != (i == 0)) {
+            return "opcode fetch or SYNC differs";
         }
         if (result !=
             (i + 1 == test->cycle_count ? M6502_TICK_INSTRUCTION_COMPLETE : M6502_TICK_PROGRESS)) {

@@ -23,6 +23,6 @@ Use the CMake/CTest workflow in `SPECS.md`; run sanitizers where available. Do n
 
 ## Documentation and reporting
 
-Keep `SPECS.md` authoritative and avoid repeating it in other documents. `README.md` covers user-facing build and API entry points; add no duplicate architecture, instruction-set, or testing guide.
+Keep `SPECS.md` authoritative and avoid repeating it in other documents. `README.md` covers user-facing build and API entry points. `ONBOARDING.md` walks through the code as it exists; update it in the same change that adds, changes, or removes a function, type, file, or test, and do not restate `SPECS.md` or `PLAN.md` in it. Add no other architecture, instruction-set, or testing guide.
 
 At each step, report what changed, files, validation, bus-trace coverage, known limitations, and the next pending plan step. Do not mark a step complete without its gate or claim full cycle compatibility before all acceptance criteria in `SPECS.md` pass.

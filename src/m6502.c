@@ -32,6 +32,11 @@ static m6502_error_t validate_cpu(const m6502_t* cpu) {
     return M6502_OK;
 }
 
+/* For calls with a required output: a null one is reported before the CPU is examined. */
+static m6502_error_t validate_call(const m6502_t* cpu, const void* out) {
+    return out == NULL ? M6502_ERROR_NULL_ARGUMENT : validate_cpu(cpu);
+}
+
 m6502_error_t m6502_reset(m6502_t* cpu) {
     m6502_error_t error = validate_cpu(cpu);
 
@@ -58,41 +63,38 @@ static uint8_t normalized_status(uint8_t status) {
     return (uint8_t)((status | UINT8_C(0x20)) & (uint8_t)~UINT8_C(0x10));
 }
 
-/* A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. */
-static uint8_t read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access, bool held,
-                          m6502_cycle_info_t* cycle_out) {
-    uint8_t data = cpu->bus.read(cpu->bus.context, addr, access);
+/*
+ * A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. Returns false
+ * for a held cycle, and the caller must then change nothing so that the next tick reads again.
+ */
+static bool read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
+                       m6502_cycle_info_t* cycle_out, uint8_t* data) {
+    *data = cpu->bus.read(cpu->bus.context, addr, access);
 
     cpu->cycles += UINT64_C(1);
     if (cycle_out != NULL) {
         *cycle_out = (m6502_cycle_info_t){
             .cycle = cpu->cycles,
             .addr = addr,
-            .data = data,
+            .data = *data,
             .rw = M6502_BUS_READ,
             .access = access,
             .sync = access == M6502_ACCESS_OPCODE_FETCH,
-            .held = held,
+            .held = !cpu->rdy,
         };
     }
-    return data;
+    return cpu->rdy;
 }
 
 /*
  * NMOS RESET is the interrupt entry sequence with writes suppressed, which is why it reads the
  * stack and still moves SP down by three.
  */
-static m6502_error_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
-                                m6502_tick_result_t* result_out) {
+static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     m6502_access_kind_t access;
     uint16_t addr;
     uint8_t data;
     uint8_t step = cpu->step;
-    bool held = !cpu->rdy;
-
-    if (step > 6) {
-        return M6502_ERROR_INVALID_STATE;
-    }
 
     if (step < 2) {
         addr = cpu->regs.pc;
@@ -110,11 +112,8 @@ static m6502_error_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         cpu->regs.p = normalized_status((uint8_t)(cpu->regs.p | UINT8_C(0x04)));
     }
 
-    data = read_cycle(cpu, addr, access, held, cycle_out);
-    /* Leave step and registers alone so the next tick repeats this read. */
-    if (held) {
-        *result_out = M6502_TICK_PROGRESS;
-        return M6502_OK;
+    if (!read_cycle(cpu, addr, access, cycle_out, &data)) {
+        return M6502_TICK_PROGRESS;
     }
 
     if (step >= 2 && step < 5) {
@@ -126,46 +125,37 @@ static m6502_error_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         cpu->regs.pc = (uint16_t)(((uint16_t)data << 8) | cpu->addr);
         cpu->reset_pending = false;
         cpu->step = 0;
-        *result_out = M6502_TICK_RESET_COMPLETE;
-        return M6502_OK;
+        return M6502_TICK_RESET_COMPLETE;
     }
 
     cpu->step = (uint8_t)(step + 1U);
-    *result_out = M6502_TICK_PROGRESS;
-    return M6502_OK;
+    return M6502_TICK_PROGRESS;
 }
 
 /* cpu->step counts the completed cycles of the instruction in progress; 0 means fetch next. */
-static m6502_error_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
-                                m6502_tick_result_t* result_out) {
-    bool held = !cpu->rdy;
-    uint8_t opcode = read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, held, cycle_out);
+static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t opcode;
 
-    if (!held) {
+    if (read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, cycle_out, &opcode)) {
         cpu->opcode = opcode;
         cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
         cpu->step = 1;
     }
-    *result_out = M6502_TICK_PROGRESS;
-    return M6502_OK;
+    return M6502_TICK_PROGRESS;
 }
 
 /*
  * NOP has nothing to execute, but the NMOS part still reads the byte after the opcode and discards
  * it, leaving PC there so that the same byte is fetched next.
  */
-static m6502_error_t tick_nop(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
-                              m6502_tick_result_t* result_out) {
-    bool held = !cpu->rdy;
+static m6502_tick_result_t tick_nop(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t discarded;
 
-    (void)read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, held, cycle_out);
-    if (held) {
-        *result_out = M6502_TICK_PROGRESS;
-        return M6502_OK;
+    if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
+        return M6502_TICK_PROGRESS;
     }
     cpu->step = 0;
-    *result_out = M6502_TICK_INSTRUCTION_COMPLETE;
-    return M6502_OK;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
 /* Loads and most other results set Z and N from the value and leave every other flag alone. */
@@ -180,40 +170,37 @@ static void set_nz(m6502_t* cpu, uint8_t value) {
 }
 
 /* The operand is the byte after the opcode, so this one read also completes the instruction. */
-static m6502_error_t tick_lda_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
-                                        m6502_tick_result_t* result_out) {
-    bool held = !cpu->rdy;
-    uint8_t value = read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, held, cycle_out);
+static m6502_tick_result_t tick_lda_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
 
-    if (held) {
-        *result_out = M6502_TICK_PROGRESS;
-        return M6502_OK;
+    if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
     }
     cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
     cpu->regs.a = value;
     set_nz(cpu, value);
     cpu->step = 0;
-    *result_out = M6502_TICK_INSTRUCTION_COMPLETE;
-    return M6502_OK;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
-    m6502_error_t error;
+    m6502_error_t error = validate_call(cpu, result_out);
 
-    if (result_out == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
-    error = validate_cpu(cpu);
     if (error != M6502_OK) {
         return error;
     }
     if (cpu->reset_pending) {
-        return tick_reset(cpu, cycle_out, result_out);
+        if (cpu->step > 6) {
+            return M6502_ERROR_INVALID_STATE;
+        }
+        *result_out = tick_reset(cpu, cycle_out);
+        return M6502_OK;
     }
 
     if (cpu->step == 0) {
-        return tick_fetch(cpu, cycle_out, result_out);
+        *result_out = tick_fetch(cpu, cycle_out);
+        return M6502_OK;
     }
 
     /*
@@ -222,23 +209,22 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
      */
     switch (cpu->opcode) {
         case 0xA9:
-            return tick_lda_immediate(cpu, cycle_out, result_out);
+            *result_out = tick_lda_immediate(cpu, cycle_out);
+            break;
         case 0xEA:
-            return tick_nop(cpu, cycle_out, result_out);
+            *result_out = tick_nop(cpu, cycle_out);
+            break;
         default:
             return M6502_ERROR_INVALID_STATE;
     }
+    return M6502_OK;
 }
 
 m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result_out) {
     m6502_step_result_t result = { 0 };
     m6502_tick_result_t tick = M6502_TICK_PROGRESS;
-    m6502_error_t error;
+    m6502_error_t error = validate_call(cpu, result_out);
 
-    if (result_out == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
-    error = validate_cpu(cpu);
     if (error != M6502_OK) {
         return error;
     }
@@ -268,14 +254,10 @@ m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result_o
 
 m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles_out) {
     m6502_tick_result_t tick;
-    m6502_error_t error;
     uint64_t i;
-
-    if (cycles_out == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
     /* Checked here too: a zero budget never reaches m6502_tick. */
-    error = validate_cpu(cpu);
+    m6502_error_t error = validate_call(cpu, cycles_out);
+
     if (error != M6502_OK) {
         return error;
     }
@@ -333,12 +315,8 @@ m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
 }
 
 m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out) {
-    m6502_error_t error;
+    m6502_error_t error = validate_call(cpu, out);
 
-    if (out == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
-    error = validate_cpu(cpu);
     if (error != M6502_OK) {
         return error;
     }
@@ -349,12 +327,8 @@ m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out) {
 }
 
 m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out) {
-    m6502_error_t error;
+    m6502_error_t error = validate_call(cpu, out);
 
-    if (out == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
-    error = validate_cpu(cpu);
     if (error != M6502_OK) {
         return error;
     }
@@ -364,12 +338,8 @@ m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out) {
 }
 
 m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out) {
-    m6502_error_t error;
+    m6502_error_t error = validate_call(cpu, out);
 
-    if (out == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
-    error = validate_cpu(cpu);
     if (error != M6502_OK) {
         return error;
     }
@@ -379,12 +349,8 @@ m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out) {
 }
 
 m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out) {
-    m6502_error_t error;
+    m6502_error_t error = validate_call(cpu, out);
 
-    if (out == NULL) {
-        return M6502_ERROR_NULL_ARGUMENT;
-    }
-    error = validate_cpu(cpu);
     if (error != M6502_OK) {
         return error;
     }

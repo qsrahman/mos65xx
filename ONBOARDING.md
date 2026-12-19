@@ -1,0 +1,353 @@
+# Onboarding: how the code works
+
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, `LDA #imm` and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+
+Update the matching section when you change a function or type.
+
+## The one idea
+
+A real 6502 does exactly one bus access every clock cycle. The library mirrors that:
+
+> One call to `m6502_tick` = one CPU cycle = one call to your `read` (or, later, `write`) callback.
+
+No function runs a whole instruction in one go. Between ticks, everything the CPU needs in order to continue is stored in `m6502_t`, mainly `opcode` and `step`.
+
+```text
+m6502_tick
+  ├─ reset pending?   → tick_reset           (7 cycles)
+  ├─ step == 0?       → tick_fetch           (cycle 1 of every instruction)
+  └─ otherwise, by opcode:
+        $A9           → tick_lda_immediate   (cycle 2)
+        $EA           → tick_nop             (cycle 2)
+        anything else → M6502_ERROR_INVALID_STATE
+                                  every tick_* reads through read_cycle
+```
+
+## Files
+
+| File | Contents |
+|---|---|
+| `include/m6502.h` | The whole public API: types and functions |
+| `src/m6502.c` | The CPU: validation, bus reads, reset, instructions, public functions |
+| `src/opcodes.c` | The 256-entry table describing every opcode byte |
+| `tests/test_main.c` | API and bus-trace tests, and the test program's `main` |
+| `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
+| `tests/test_cpu.c` | Checks the opcode table against a second copy |
+| `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
+
+## Public types (`include/m6502.h`)
+
+### `M6502_DEFAULT_UNSTABLE_MAGIC`
+
+`$EE`. Two undocumented opcodes, `XAA` and `LXA`, mix a chip-dependent constant into their result. This is the value used unless you choose another. No instruction reads it yet.
+
+### `m6502_error_t`
+
+What every API call returns. It says whether the **call** worked, not what the CPU did.
+
+| Value | Meaning |
+|---|---|
+| `M6502_OK` | Success |
+| `M6502_ERROR_NULL_ARGUMENT` | A required pointer was null |
+| `M6502_ERROR_INVALID_BUS` | `read` or `write` callback missing |
+| `M6502_ERROR_NOT_INITIALIZED` | `m6502_init` has not been run on this struct |
+| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; today this means an unimplemented opcode |
+
+### `m6502_access_kind_t`
+
+*Why* the bus is being used: opcode fetch, operand fetch, data, dummy (the value is discarded), stack, vector or JAM. Real hardware does not expose all of this. It is there so hosts and tests can follow along, and it never changes behavior.
+
+### `m6502_bus_read_fn`, `m6502_bus_write_fn`, `m6502_bus_peek_fn`
+
+The function pointer types for your memory. `read` returns a byte, `write` stores one. `peek` is for debuggers: it returns a byte **without** side effects (reading a real device register can change it). Nothing calls `write` or `peek` yet.
+
+### `m6502_bus_t`
+
+The three callbacks plus `context`, a pointer of your own that is handed back to each of them. The CPU owns no memory; this struct is its only way to reach yours. `peek` may be null.
+
+### `m6502_config_t`
+
+Settings chosen at start-up. Only `unstable_magic` (see above).
+
+### `m6502_registers_t`
+
+The programmer-visible registers: `a`, `x`, `y`, `sp`, `pc` and the status byte `p`.
+
+| P bit | 7 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+|---|---|---|---|---|---|---|---|---|
+| Flag | N | V | U | B | D | I | Z | C |
+
+`sp` is only the low byte; the stack is always at `$0100`–`$01FF`.
+
+### `m6502_bus_direction_t`
+
+`M6502_BUS_READ` or `M6502_BUS_WRITE`.
+
+### `m6502_cycle_info_t`
+
+A report of the one bus access a tick made: the running `cycle` number, `addr`, `data`, `rw`, `access`, `sync` (true on an opcode fetch, like the chip's SYNC pin) and `held` (RDY stalled this read).
+
+### `m6502_tick_result_t`
+
+What the CPU did on that tick: `PROGRESS` (mid-sequence), `INSTRUCTION_COMPLETE`, `RESET_COMPLETE` or `JAMMED`. Nothing produces `JAMMED` yet.
+
+### `m6502_step_outcome_t` and `m6502_step_result_t`
+
+The answer from `m6502_step_instruction`: how many `cycles` it used and whether it ended at an instruction, an interrupt sequence (which includes reset) or a jam.
+
+### `m6502_operation_t`
+
+One name per operation (`M6502_OP_LDA`, `M6502_OP_ASL` and so on), documented and undocumented. Several opcodes share an operation and differ in addressing mode.
+
+### `m6502_addressing_mode_t`
+
+How an instruction finds its operand: implied, immediate, zero page, absolute, indexed, indirect and relative forms.
+
+### `m6502_opcode_info_t`
+
+One row of the opcode table: the `opcode` byte, its `op` and `mode`, `length` in bytes, `min_cycles` and `max_cycles` (they differ for page crossings and branches), and the `undocumented` and `unstable` marks. This is information for tools and tests; execution does not consult it.
+
+### `m6502_t`
+
+The whole CPU. You allocate it; the library keeps no global state, so two CPUs never interfere. Treat the members as private.
+
+| Member | Purpose |
+|---|---|
+| `bus`, `config` | Copies of what you passed to `m6502_init` |
+| `regs` | The registers |
+| `cycles` | Cycles since init, held ones included |
+| `opcode` | The instruction in progress |
+| `step` | Cycles of the current sequence already done; 0 means fetch next |
+| `addr` | Scratch carried between ticks (reset keeps the low vector byte here) |
+| `base`, `operand`, `data` | Scratch for later addressing modes; unused today |
+| `initialized` | Set by `m6502_init` |
+| `jammed` | The CPU has locked up; nothing sets it yet |
+| `reset_pending` | A reset sequence is scheduled or running |
+| `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
+| `nmi_pending` | An NMI edge has arrived and not been serviced |
+
+## The CPU (`src/m6502.c`)
+
+### `m6502_init`
+
+Sets up a CPU. It checks the pointers and that `read` and `write` exist, then assigns a complete new struct in one statement. Members not listed become zero, so A, X, Y, SP and PC start at 0. P starts at `$24` (U and I set) and `rdy` starts true.
+
+It performs no bus access and does **not** read the reset vector. Call `m6502_reset` for that.
+
+### `validate_cpu`
+
+The check shared by functions that only need a CPU: not null, and initialized. The second test is best-effort, because an uninitialized struct may hold any garbage.
+
+### `validate_call`
+
+The same, for functions with a required output pointer. A null output is reported first.
+
+### `m6502_reset`
+
+Like pulling the RESET pin: it only **schedules** the sequence by setting `reset_pending`. It abandons any instruction in progress (`step`, `opcode` and scratch cleared), leaves JAM and drops a pending NMI. Registers, line levels and the cycle count are kept. The seven cycles happen on the next seven ticks.
+
+### `normalized_status`
+
+Forces bit 5 (U) on and bit 4 (B) off. U always reads as 1. B is not stored in the chip at all; it appears only in the copy of P pushed to the stack.
+
+```text
+in   1101 0101   ($D5)
+out  1110 0101   ($E5)
+```
+
+### `read_cycle`
+
+The **only** place the bus is read, so it is the only place that deals with cycle counting and RDY.
+
+1. Calls your `read` callback and stores the byte in `*data`.
+2. Counts the cycle.
+3. Fills `cycle_out`, if you passed one.
+4. Returns `false` if RDY is low.
+
+A `false` return means "this cycle happened, but the CPU is stalled". The caller must change nothing, so the next tick repeats the same read. The read really does reach the bus each time, as on the chip.
+
+### `tick_reset`
+
+One cycle of the seven-cycle reset.
+
+| `step` | Reads from | Kind | Effect |
+|---|---|---|---|
+| 0 | PC | dummy | I set (before the read) |
+| 1 | PC | dummy | none |
+| 2–4 | `$0100 \| SP` | stack | SP − 1 |
+| 5 | `$FFFC` | vector | low byte saved in `addr` |
+| 6 | `$FFFD` | vector | PC loaded, reset finished |
+
+RESET reuses the interrupt sequence with writing disabled: the three cycles that would push PC and P become reads, and SP still drops by three. Starting from `$00` it reads `$0100`, `$01FF`, `$01FE` and ends at `$FD`.
+
+I is set even if RDY holds the first cycle. PC changes only once both vector bytes have arrived.
+
+### `tick_fetch`
+
+The first cycle of every instruction: reads the opcode at PC. If not held, it remembers the opcode, advances PC and sets `step = 1`. It does not decode anything; the next tick does.
+
+### `tick_nop`
+
+Cycle 2 of `NOP`. The chip still reads the byte after the opcode, then throws it away. PC is not advanced, so that byte is fetched again as the next opcode.
+
+```text
+$8000: EA   tick 1: fetch, PC → $8001
+$8001: ..   tick 2: dummy read, PC stays $8001 → complete
+```
+
+### `set_nz`
+
+Updates N and Z from a result and leaves the other six flags alone. `~$82` clears bits 7 and 1; Z is set if the value is 0; bit 7 of the value is copied straight into N.
+
+```text
+P          0110 1111   ($6F)
+clear N,Z  0110 1101   ($6D)
+value $80  1110 1101   ($ED)
+```
+
+### `tick_lda_immediate`
+
+Cycle 2 of `LDA #imm`. Reads the operand at PC, advances PC, stores the byte in A, calls `set_nz` and completes. The operand is the data itself, so no further cycle is needed.
+
+### `m6502_tick`
+
+The engine. Everything else that runs the CPU goes through it.
+
+1. Validates the arguments.
+2. If a reset is pending, runs `tick_reset`. A `step` above 6 would mean corrupted state.
+3. Else if `step == 0`, runs `tick_fetch`.
+4. Else switches on the stored opcode.
+
+An unimplemented opcode returns `M6502_ERROR_INVALID_STATE` **without** touching the bus. It keeps doing so until you reset. On any error, your output variables are left unchanged.
+
+### `m6502_step_instruction`
+
+Calls `m6502_tick` until the result is no longer `PROGRESS`, counting the calls. Starting mid-instruction counts only the remaining cycles. A pending reset ends the step when reset completes. A jammed CPU is reported at once with 0 cycles.
+
+It has no execution logic of its own. It can loop forever if RDY stays low, so use `m6502_run` when you need a limit. An error from a tick is passed through, though earlier cycles have already happened.
+
+### `m6502_run`
+
+Calls `m6502_tick` exactly `budget` times, stopping mid-instruction if necessary; the next call carries on from there. It writes the count only on success. The arguments are checked even when `budget` is 0.
+
+### `m6502_set_irq_line`
+
+Stores the IRQ level (`true` = asserted). Interrupts are not serviced yet.
+
+### `m6502_set_nmi_line`
+
+NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nmi_pending`; holding the line does nothing more. Edges arriving during a reset are dropped. The level is always stored.
+
+### `m6502_set_rdy_line`
+
+`true` lets the CPU run; `false` stalls it on reads. `read_cycle` applies it.
+
+### `m6502_set_so_line`
+
+Stores the SO level. Setting the V flag on its edge is not implemented yet.
+
+### `m6502_get_registers`
+
+Copies the registers out, with P normalized.
+
+### `m6502_get_status`
+
+Returns just the normalized P.
+
+### `m6502_get_cycle_count`
+
+Returns `cycles`.
+
+### `m6502_is_jammed`
+
+Returns `jammed`.
+
+## The opcode table (`src/opcodes.c`)
+
+### `ENTRY`, `DOC`, `UND`, `UNS`
+
+Macros that keep each row to one line. `ENTRY` builds one `m6502_opcode_info_t` at index `code`; the other three fill in its two flags: documented, undocumented, and undocumented and unstable.
+
+### `opcodes`
+
+The 256 rows, indexed by opcode byte. It is `const`, so it can be shared freely.
+
+### `m6502_get_opcode_info`
+
+Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case.
+
+## Tests
+
+### `tests/test_bus.h` and `.c`: the bus spy
+
+| Name | What it does |
+|---|---|
+| `M6502_TEST_BUS_MEMORY_SIZE` | 65536 |
+| `m6502_test_bus_event_t` | One recorded access: cycle, address, data, direction, kind, SYNC |
+| `m6502_test_bus_t` | The memory, a caller-supplied trace buffer, counts and an `overflow` mark |
+| `record_access` | Appends an event; marks overflow instead of writing past the buffer |
+| `bus_read`, `bus_write` | Callbacks that access memory and record it |
+| `bus_peek` | Reads memory without recording, since it is not a bus cycle |
+| `m6502_test_bus_init` | Clears memory and attaches the trace buffer |
+| `m6502_test_bus_callbacks` | Returns an `m6502_bus_t` wired to the spy |
+
+### `tests/test_cpu.c`: the opcode table check
+
+| Name | What it does |
+|---|---|
+| `matrix` | A second transcription of all 256 opcodes, in the 16 × 16 grid layout |
+| `mnemonics` | Operation names in enum order, to turn text into `m6502_operation_t` |
+| `modes` | Short mode codes with their enum value and length |
+| `entry_matches` | Decodes one grid token and compares it with a table row |
+| `test_opcode_table` | Checks all 256 rows and the totals (151 documented, 105 undocumented and so on) |
+
+Writing the table twice catches typing mistakes: both copies would need the same error.
+
+### `tests/test_main.c`: behavior and bus traces
+
+| Name | What it checks |
+|---|---|
+| `CHECK` | Macro: print the failing line and return `false` |
+| `test_read`, `test_write` | Stub callbacks for tests that ignore memory |
+| `test_initialization_and_getters` | Initial state, getters, line setters, independent instances |
+| `test_invalid_initialization_and_outputs` | Errors leave the CPU and outputs unchanged |
+| `test_bus_spy_records_accesses` | The spy itself records correctly |
+| `test_reset_sequence` | All seven reset cycles, then the first fetch |
+| `test_rdy_holds_reads` | RDY on each reset read and on the fetch |
+| `test_fetch_starts_an_instruction` | State after a fetch; an unimplemented opcode errors; reset recovers |
+| `test_nop_completes_in_two_cycles` | Full `NOP` trace, including PC wrapping from `$FFFF` |
+| `test_rdy_holds_the_nop_dummy_read` | RDY on `NOP`'s second cycle |
+| `same_trace` | Helper: two spies recorded identical accesses |
+| `init_nop_machine` | Helper: a CPU about to reset into a run of `NOP`s |
+| `test_run_consumes_exactly_the_budget` | `m6502_run` matches manual ticking |
+| `test_step_stops_at_boundaries` | `m6502_step_instruction` stops in the right places |
+| `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
+| `test_lda_immediate` | Trace, A, N, Z and PC for four values |
+| `test_rdy_holds_the_operand_fetch` | RDY on `LDA #imm`'s second cycle |
+| `main` | Runs every test; exit status 1 on the first failure |
+
+### `tests/test_singlestep.c`: the dataset runner
+
+Each dataset case gives a starting state, the expected final state and every bus cycle in between.
+
+| Name | What it does |
+|---|---|
+| `MAX_CYCLES`, `MAX_RAM` | Size limits for one case |
+| `byte_t` | An address and its value |
+| `state_t` | Registers plus the memory bytes that matter |
+| `access_t` | One bus access: address, data, read or write |
+| `case_t` | Name, initial state, final state, cycles |
+| `machine_t` | 64 KB of memory, the last access and an access counter |
+| `parser_t` | Position in the text and an `ok` flag |
+| `match` | Skips spaces and consumes a token if it is next |
+| `expect` | Like `match`, but a miss marks the parse as failed |
+| `number`, `string` | Read one value, with range and length checks |
+| `field` | Reads `"key": number,` |
+| `parse_state`, `parse_case` | Read one state or one whole case |
+| `bus_read`, `bus_write` | Callbacks that record the access |
+| `run_case` | Loads the state, ticks once per listed cycle, compares everything; returns what differed or `NULL` |
+| `read_file` | Loads a whole file into memory |
+| `run_file` | Runs every case for one opcode and prints the totals |
+| `main` | `m6502_singlestep DIRECTORY OPCODE...` |
+
+The parser accepts only the dataset's exact layout, so a format change fails loudly instead of being skipped.

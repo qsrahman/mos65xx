@@ -169,16 +169,33 @@ static void set_nz(m6502_t* cpu, uint8_t value) {
     cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0x80)));
 }
 
+/* What an instruction does with the value it has read. The addressing sequence is separate. */
+static void execute_read(m6502_t* cpu, uint8_t value) {
+    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+        case M6502_OP_LDA:
+            cpu->regs.a = value;
+            break;
+        case M6502_OP_LDX:
+            cpu->regs.x = value;
+            break;
+        case M6502_OP_LDY:
+            cpu->regs.y = value;
+            break;
+        default:
+            return;
+    }
+    set_nz(cpu, value);
+}
+
 /* The operand is the byte after the opcode, so this one read also completes the instruction. */
-static m6502_tick_result_t tick_lda_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+static m6502_tick_result_t tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
     if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, &value)) {
         return M6502_TICK_PROGRESS;
     }
     cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
-    cpu->regs.a = value;
-    set_nz(cpu, value);
+    execute_read(cpu, value);
     cpu->step = 0;
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
@@ -208,8 +225,10 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
      * an access or silently fetching again.
      */
     switch (cpu->opcode) {
+        case 0xA0:
+        case 0xA2:
         case 0xA9:
-            *result_out = tick_lda_immediate(cpu, cycle_out);
+            *result_out = tick_immediate(cpu, cycle_out);
             break;
         case 0xEA:
             *result_out = tick_nop(cpu, cycle_out);

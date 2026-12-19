@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, `LDA #imm` and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -17,7 +17,7 @@ m6502_tick
   ├─ reset pending?   → tick_reset           (7 cycles)
   ├─ step == 0?       → tick_fetch           (cycle 1 of every instruction)
   └─ otherwise, by opcode:
-        $A9           → tick_lda_immediate   (cycle 2)
+        $A0 $A2 $A9   → tick_immediate       (cycle 2)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -105,7 +105,7 @@ How an instruction finds its operand: implied, immediate, zero page, absolute, i
 
 ### `m6502_opcode_info_t`
 
-One row of the opcode table: the `opcode` byte, its `op` and `mode`, `length` in bytes, `min_cycles` and `max_cycles` (they differ for page crossings and branches), and the `undocumented` and `unstable` marks. This is information for tools and tests; execution does not consult it.
+One row of the opcode table: the `opcode` byte, its `op` and `mode`, `length` in bytes, `min_cycles` and `max_cycles` (they differ for page crossings and branches), and the `undocumented` and `unstable` marks. Execution uses `op` to decide what to do with a value it has read.
 
 ### `m6502_t`
 
@@ -205,9 +205,18 @@ clear N,Z  0110 1101   ($6D)
 value $80  1110 1101   ($ED)
 ```
 
-### `tick_lda_immediate`
+### `execute_read`
 
-Cycle 2 of `LDA #imm`. Reads the operand at PC, advances PC, stores the byte in A, calls `set_nz` and completes. The operand is the data itself, so no further cycle is needed.
+What an instruction does with a byte it has read: looks up the operation in the opcode table, stores the value in A, X or Y and calls `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
+
+### `tick_immediate`
+
+Cycle 2 of an immediate instruction. Reads the operand at PC, advances PC, passes the byte to `execute_read` and completes. The operand is the data itself, so no further cycle is needed.
+
+```text
+$8000: A2   tick 1: fetch, PC → $8001
+$8001: 80   tick 2: operand read, X = $80, N set, PC → $8002 → complete
+```
 
 ### `m6502_tick`
 
@@ -322,8 +331,8 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_run_consumes_exactly_the_budget` | `m6502_run` matches manual ticking |
 | `test_step_stops_at_boundaries` | `m6502_step_instruction` stops in the right places |
 | `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
-| `test_lda_immediate` | Trace, A, N, Z and PC for four values |
-| `test_rdy_holds_the_operand_fetch` | RDY on `LDA #imm`'s second cycle |
+| `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
+| `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
 | `main` | Runs every test; exit status 1 on the first failure |
 
 ### `tests/test_singlestep.c`: the dataset runner

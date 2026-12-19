@@ -519,7 +519,7 @@ static bool test_wrapper_errors_leave_outputs(void) {
     return true;
 }
 
-static bool test_lda_immediate(void) {
+static bool test_immediate_loads(void) {
     /* Each value starts from the opposite N and Z so that both are seen to change. */
     const struct {
         uint8_t value, p_before, p_after;
@@ -529,9 +529,21 @@ static bool test_lda_immediate(void) {
         { UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
         { UINT8_C(0xFF), UINT8_C(0x24), UINT8_C(0xA4) },
     };
+    /* The registers start as below; only the one the opcode loads may change. */
+    const struct {
+        uint8_t opcode;
+        size_t target;
+    } loads[] = {
+        { UINT8_C(0xA9), 0 },
+        { UINT8_C(0xA2), 1 },
+        { UINT8_C(0xA0), 2 },
+    };
     size_t i;
 
-    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+    for (i = 0; i < 3 * (sizeof cases / sizeof cases[0]); ++i) {
+        const size_t load = i % 3;
+        const size_t value = i / 3;
+        uint8_t expected[3] = { UINT8_C(0x55), UINT8_C(0x22), UINT8_C(0x33) };
         m6502_test_bus_t spy;
         m6502_test_bus_event_t trace[2];
         m6502_bus_t bus;
@@ -541,15 +553,15 @@ static bool test_lda_immediate(void) {
 
         CHECK(m6502_test_bus_init(&spy, trace, 2));
         bus = m6502_test_bus_callbacks(&spy);
-        spy.memory[UINT16_C(0x8000)] = UINT8_C(0xA9);
-        spy.memory[UINT16_C(0x8001)] = cases[i].value;
+        spy.memory[UINT16_C(0x8000)] = loads[load].opcode;
+        spy.memory[UINT16_C(0x8001)] = cases[value].value;
         CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
         cpu.regs.pc = UINT16_C(0x8000);
         cpu.regs.a = UINT8_C(0x55);
         cpu.regs.x = UINT8_C(0x22);
         cpu.regs.y = UINT8_C(0x33);
         cpu.regs.sp = UINT8_C(0x44);
-        cpu.regs.p = cases[i].p_before;
+        cpu.regs.p = cases[value].p_before;
 
         CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
         CHECK(result == M6502_TICK_PROGRESS && cpu.regs.a == UINT8_C(0x55));
@@ -557,16 +569,17 @@ static bool test_lda_immediate(void) {
         CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
 
         CHECK(spy.trace_count == 2 && !spy.overflow && cpu.cycles == 2);
-        CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == UINT8_C(0xA9));
+        CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == loads[load].opcode);
         CHECK(trace[0].access == M6502_ACCESS_OPCODE_FETCH && trace[0].sync);
         CHECK(trace[0].rw == M6502_BUS_READ);
-        CHECK(trace[1].addr == UINT16_C(0x8001) && trace[1].data == cases[i].value);
+        CHECK(trace[1].addr == UINT16_C(0x8001) && trace[1].data == cases[value].value);
         CHECK(trace[1].access == M6502_ACCESS_OPERAND_FETCH && !trace[1].sync);
         CHECK(trace[1].rw == M6502_BUS_READ);
 
-        CHECK(cpu.regs.a == cases[i].value && cpu.regs.p == cases[i].p_after);
+        expected[loads[load].target] = cases[value].value;
+        CHECK(cpu.regs.a == expected[0] && cpu.regs.x == expected[1] && cpu.regs.y == expected[2]);
+        CHECK(cpu.regs.p == cases[value].p_after);
         CHECK(cpu.regs.pc == UINT16_C(0x8002));
-        CHECK(cpu.regs.x == UINT8_C(0x22) && cpu.regs.y == UINT8_C(0x33));
         CHECK(cpu.regs.sp == UINT8_C(0x44));
     }
     return true;
@@ -608,7 +621,7 @@ int main(void) {
         !test_opcode_table() || !test_fetch_starts_an_instruction() ||
         !test_nop_completes_in_two_cycles() || !test_rdy_holds_the_nop_dummy_read() ||
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
-        !test_wrapper_errors_leave_outputs() || !test_lda_immediate() ||
+        !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch()) {
         return 1;
     }

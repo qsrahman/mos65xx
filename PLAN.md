@@ -52,7 +52,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **3.1.4** CMP, CPX and CPY immediate, with the shared compare flags (`$C9 $E0 $C0`).
 - [ ] **3.2 — Zero-page and absolute reads:** Add the non-indexed memory read templates, then apply them to all documented loads, logical operations, `BIT`, and comparisons using those modes.
   **Gate:** Each applicable opcode encoding is tested; trace and flag results match the specification.
-  - [ ] **3.2.1** Zero-page read sequence, using LDA only (`$A5`).
+  - [x] **3.2.1** Zero-page read sequence, using LDA only (`$A5`).
   - [ ] **3.2.2** Absolute read sequence, using LDA only (`$AD`).
   - [ ] **3.2.3** LDX and LDY, zero page and absolute (`$A6 $A4 $AE $AC`).
   - [ ] **3.2.4** AND, ORA and EOR, zero page and absolute (`$25 $05 $45 $2D $0D $4D`).

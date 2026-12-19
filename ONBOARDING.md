@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page `LDA`, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -20,6 +20,7 @@ m6502_tick
         $09 $29 $49
         $A0 $A2 $A9
         $C0 $C9 $E0   → tick_immediate       (cycle 2)
+        $A5           → tick_zeropage        (cycles 2 and 3)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -228,6 +229,16 @@ $8000: A2   tick 1: fetch, PC → $8001
 $8001: 80   tick 2: operand read, X = $80, N set, PC → $8002 → complete
 ```
 
+### `tick_zeropage`
+
+Cycles 2 and 3 of a zero-page read. `step` says which: 1 fetches the address byte at PC into `addr` and advances PC; 2 reads from that address, passes the byte to `execute_read` and completes. `addr` holds only the low byte, so the read is always in page zero.
+
+```text
+$8000: A5   tick 1: fetch, PC → $8001
+$8001: 10   tick 2: operand read, addr = $0010, PC → $8002
+$0010: 80   tick 3: data read, A = $80, N set → complete
+```
+
 ### `m6502_tick`
 
 The engine. Everything else that runs the CPU goes through it.
@@ -346,6 +357,8 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_immediate_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` |
 | `test_immediate_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` |
 | `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
+| `test_zeropage_lda` | Trace, A, N, Z and PC for `LDA` from three zero-page addresses |
+| `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `main` | Runs every test; exit status 1 on the first failure |
 
 ### `tests/test_singlestep.c`: the dataset runner

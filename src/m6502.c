@@ -231,6 +231,27 @@ static m6502_tick_result_t tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycl
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/* Cycle 2 fetches the address, cycle 3 reads it; the high byte of a zero-page address is 0. */
+static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step == 1) {
+        if (read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, &value)) {
+            cpu->addr = value;
+            cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
+            cpu->step = 2;
+        }
+        return M6502_TICK_PROGRESS;
+    }
+
+    if (!read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
+    }
+    execute_read(cpu, value);
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -266,6 +287,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xC9:
         case 0xE0:
             *result_out = tick_immediate(cpu, cycle_out);
+            break;
+        case 0xA5:
+            *result_out = tick_zeropage(cpu, cycle_out);
             break;
         case 0xEA:
             *result_out = tick_nop(cpu, cycle_out);

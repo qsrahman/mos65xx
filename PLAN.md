@@ -54,7 +54,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Each applicable opcode encoding is tested; trace and flag results match the specification.
   - [x] **3.2.1** Zero-page read sequence, using LDA only (`$A5`).
   - [x] **3.2.2** Absolute read sequence, using LDA only (`$AD`).
-  - [ ] **3.2.3** LDX and LDY, zero page and absolute (`$A6 $A4 $AE $AC`).
+  - [x] **3.2.3** LDX and LDY, zero page and absolute (`$A6 $A4 $AE $AC`).
   - [ ] **3.2.4** AND, ORA and EOR, zero page and absolute (`$25 $05 $45 $2D $0D $4D`).
   - [ ] **3.2.5** CMP, CPX and CPY, zero page and absolute (`$C5 $E4 $C4 $CD $EC $CC`).
   - [ ] **3.2.6** BIT, zero page and absolute (`$24 $2C`).

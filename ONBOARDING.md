@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute `LDA`, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -20,8 +20,8 @@ m6502_tick
         $09 $29 $49
         $A0 $A2 $A9
         $C0 $C9 $E0   → tick_immediate       (cycle 2)
-        $A5           → tick_zeropage        (cycles 2 and 3)
-        $AD           → tick_absolute        (cycles 2 to 4)
+        $A4 $A5 $A6   → tick_zeropage        (cycles 2 and 3)
+        $AC $AD $AE   → tick_absolute        (cycles 2 to 4)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -378,7 +378,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_immediate_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` |
 | `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
 | `check_memory_read` | Helper: one zero-page or absolute read with its full trace |
-| `test_memory_lda` | `LDA` from three zero-page and three absolute addresses |
+| `test_memory_loads` | `LDA`, `LDX` and `LDY` from three zero-page and three absolute addresses |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `main` | Runs every test; exit status 1 on the first failure |

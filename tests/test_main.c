@@ -742,29 +742,39 @@ static bool check_memory_read(uint8_t opcode, uint16_t addr, uint8_t value, m650
     return true;
 }
 
-static bool test_memory_lda(void) {
+static bool test_memory_loads(void) {
     /* N and Z start opposite to the result. The absolute bytes differ, to catch a swap. */
     const struct {
-        uint8_t opcode;
         uint16_t addr;
         uint8_t value, p_before, p_after;
     } cases[] = {
-        { UINT8_C(0xA5), UINT16_C(0x0000), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x6F) },
-        { UINT8_C(0xA5), UINT16_C(0x0080), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xED) },
-        { UINT8_C(0xA5), UINT16_C(0x00FF), UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
-        { UINT8_C(0xAD), UINT16_C(0x0012), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x6F) },
-        { UINT8_C(0xAD), UINT16_C(0x1234), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xED) },
-        { UINT8_C(0xAD), UINT16_C(0xFFFF), UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
+        { UINT16_C(0x0000), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x6F) },
+        { UINT16_C(0x0080), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xED) },
+        { UINT16_C(0x00FF), UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
+        { UINT16_C(0x0012), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x6F) },
+        { UINT16_C(0x1234), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xED) },
+        { UINT16_C(0xFFFF), UINT8_C(0x01), UINT8_C(0xEF), UINT8_C(0x6D) },
     };
     size_t i;
 
     for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        /* The first three addresses are in page zero and use the zero-page opcodes. */
+        const bool zeropage = i < 3;
         const m6502_registers_t start = immediate_start(cases[i].p_before);
         m6502_registers_t want = start;
 
-        want.a = cases[i].value;
         want.p = cases[i].p_after;
-        CHECK(check_memory_read(cases[i].opcode, cases[i].addr, cases[i].value, start, want));
+        want.a = cases[i].value;
+        CHECK(check_memory_read(zeropage ? UINT8_C(0xA5) : UINT8_C(0xAD), cases[i].addr,
+                                cases[i].value, start, want));
+        want.a = start.a;
+        want.x = cases[i].value;
+        CHECK(check_memory_read(zeropage ? UINT8_C(0xA6) : UINT8_C(0xAE), cases[i].addr,
+                                cases[i].value, start, want));
+        want.x = start.x;
+        want.y = cases[i].value;
+        CHECK(check_memory_read(zeropage ? UINT8_C(0xA4) : UINT8_C(0xAC), cases[i].addr,
+                                cases[i].value, start, want));
     }
     return true;
 }
@@ -855,7 +865,7 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_immediate_logic() || !test_immediate_compares() ||
-        !test_rdy_holds_the_operand_fetch() || !test_memory_lda() ||
+        !test_rdy_holds_the_operand_fetch() || !test_memory_loads() ||
         !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads()) {
         return 1;
     }

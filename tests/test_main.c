@@ -278,10 +278,49 @@ static bool test_rdy_holds_reads(void) {
     return true;
 }
 
+static bool test_fetch_starts_an_instruction(void) {
+    m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[16];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t result;
+    int i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 16));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[UINT16_C(0x8000)] = UINT8_C(0xEA);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs.pc = UINT16_C(0x8000);
+
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+    CHECK(spy.trace_count == 1 && spy.cycles == 1 && cpu.cycles == 1);
+    CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == UINT8_C(0xEA));
+    CHECK(trace[0].rw == M6502_BUS_READ && trace[0].sync);
+    CHECK(trace[0].access == M6502_ACCESS_OPCODE_FETCH && cycle.sync);
+    CHECK(result == M6502_TICK_PROGRESS);
+    CHECK(cpu.regs.pc == UINT16_C(0x8001) && cpu.opcode == UINT8_C(0xEA) && cpu.step == 1);
+
+    /* The instruction is in progress: the CPU must not fetch again. */
+    cycle.cycle = 91;
+    result = M6502_TICK_JAMMED;
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_ERROR_INVALID_STATE);
+    CHECK(spy.trace_count == 1 && cpu.cycles == 1 && cpu.regs.pc == UINT16_C(0x8001));
+    CHECK(cycle.cycle == 91 && result == M6502_TICK_JAMMED);
+
+    /* Reset abandons the instruction, and a fetch follows the seven reset cycles. */
+    CHECK(m6502_reset(&cpu) == M6502_OK);
+    for (i = 0; i < 8; ++i) {
+        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+    }
+    CHECK(cycle.sync && cpu.step == 1 && spy.trace_count == 9 && !spy.overflow);
+    return true;
+}
+
 int main(void) {
     if (!test_initialization_and_getters() || !test_invalid_initialization_and_outputs() ||
         !test_bus_spy_records_accesses() || !test_reset_sequence() || !test_rdy_holds_reads() ||
-        !test_opcode_table()) {
+        !test_opcode_table() || !test_fetch_starts_an_instruction()) {
         return 1;
     }
     return 0;

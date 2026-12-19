@@ -94,6 +94,21 @@ static m6502_error_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+/* cpu->step counts the completed cycles of the instruction in progress; 0 means fetch next. */
+static m6502_error_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                                m6502_tick_result_t* result_out) {
+    bool held = !cpu->rdy;
+    uint8_t opcode = read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, held, cycle_out);
+
+    if (!held) {
+        cpu->opcode = opcode;
+        cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
+        cpu->step = 1;
+    }
+    *result_out = M6502_TICK_PROGRESS;
+    return M6502_OK;
+}
+
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config) {
     if (cpu == NULL || bus == NULL) {
         return M6502_ERROR_NULL_ARGUMENT;
@@ -136,8 +151,6 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error;
-    uint8_t opcode;
-    bool held;
 
     if (result_out == NULL) {
         return M6502_ERROR_NULL_ARGUMENT;
@@ -150,15 +163,14 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         return tick_reset(cpu, cycle_out, result_out);
     }
 
-    /* Fetch only until plan step 2.2: the opcode is latched but not yet executed. */
-    held = !cpu->rdy;
-    opcode = read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, held, cycle_out);
-    if (!held) {
-        cpu->opcode = opcode;
-        cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
+    if (cpu->step != 0) {
+        /*
+         * No opcode has cycles after its fetch until plan step 2.3. Fail without touching the bus
+         * rather than invent an access or silently fetch again.
+         */
+        return M6502_ERROR_INVALID_STATE;
     }
-    *result_out = M6502_TICK_PROGRESS;
-    return M6502_OK;
+    return tick_fetch(cpu, cycle_out, result_out);
 }
 
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted) {

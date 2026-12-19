@@ -396,11 +396,136 @@ static bool test_rdy_holds_the_nop_dummy_read(void) {
     return true;
 }
 
+static bool same_trace(const m6502_test_bus_t* first, const m6502_test_bus_t* second) {
+    size_t i;
+
+    CHECK(!first->overflow && !second->overflow && first->trace_count == second->trace_count);
+    for (i = 0; i < first->trace_count; ++i) {
+        const m6502_test_bus_event_t* a = &first->trace[i];
+        const m6502_test_bus_event_t* b = &second->trace[i];
+
+        CHECK(a->cycle == b->cycle && a->addr == b->addr && a->data == b->data);
+        CHECK(a->rw == b->rw && a->access == b->access && a->sync == b->sync);
+    }
+    return true;
+}
+
+/* Two identical machines about to reset into a run of NOPs at $8000. */
+static bool init_nop_machine(m6502_t* cpu, m6502_test_bus_t* spy, m6502_test_bus_event_t* trace,
+                             size_t capacity) {
+    m6502_bus_t bus;
+
+    CHECK(m6502_test_bus_init(spy, trace, capacity));
+    bus = m6502_test_bus_callbacks(spy);
+    spy->memory[UINT16_C(0xFFFD)] = UINT8_C(0x80);
+    spy->memory[UINT16_C(0x8000)] = UINT8_C(0xEA);
+    spy->memory[UINT16_C(0x8001)] = UINT8_C(0xEA);
+    spy->memory[UINT16_C(0x8002)] = UINT8_C(0xEA);
+    CHECK(m6502_init(cpu, &bus, NULL) == M6502_OK);
+    CHECK(m6502_reset(cpu) == M6502_OK);
+    return true;
+}
+
+static bool test_run_consumes_exactly_the_budget(void) {
+    static m6502_test_bus_t ticked_spy;
+    static m6502_test_bus_t run_spy;
+    m6502_test_bus_event_t ticked_trace[16];
+    m6502_test_bus_event_t run_trace[16];
+    m6502_t ticked;
+    m6502_t run;
+    m6502_tick_result_t result;
+    uint64_t cycles = 99;
+    int i;
+
+    CHECK(init_nop_machine(&ticked, &ticked_spy, ticked_trace, 16));
+    CHECK(init_nop_machine(&run, &run_spy, run_trace, 16));
+    for (i = 0; i < 13; ++i) {
+        CHECK(m6502_tick(&ticked, NULL, &result) == M6502_OK);
+    }
+
+    CHECK(m6502_run(&run, 0, &cycles) == M6502_OK && cycles == 0);
+    CHECK(run_spy.trace_count == 0 && run.cycles == 0 && run.reset_pending);
+    /* Budgets that stop inside the reset sequence and then inside a NOP. */
+    CHECK(m6502_run(&run, 3, &cycles) == M6502_OK && cycles == 3 && run.cycles == 3);
+    CHECK(m6502_run(&run, 5, &cycles) == M6502_OK && cycles == 5 && run.step == 1);
+    CHECK(m6502_run(&run, 5, &cycles) == M6502_OK && cycles == 5 && run.cycles == 13);
+    CHECK(same_trace(&ticked_spy, &run_spy));
+    CHECK(run.regs.pc == ticked.regs.pc && run.step == ticked.step);
+
+    /* RDY-held reads count against the budget like any other cycle. */
+    CHECK(m6502_set_rdy_line(&run, false) == M6502_OK);
+    CHECK(m6502_run(&run, 3, &cycles) == M6502_OK && cycles == 3 && run.cycles == 16);
+    CHECK(run_spy.trace_count == 16 && !run_spy.overflow && run.regs.pc == ticked.regs.pc);
+    return true;
+}
+
+static bool test_step_stops_at_boundaries(void) {
+    static m6502_test_bus_t ticked_spy;
+    static m6502_test_bus_t step_spy;
+    m6502_test_bus_event_t ticked_trace[12];
+    m6502_test_bus_event_t step_trace[12];
+    m6502_t ticked;
+    m6502_t stepped;
+    m6502_tick_result_t result;
+    m6502_step_result_t step;
+    int i;
+
+    CHECK(init_nop_machine(&ticked, &ticked_spy, ticked_trace, 12));
+    CHECK(init_nop_machine(&stepped, &step_spy, step_trace, 12));
+    for (i = 0; i < 11; ++i) {
+        CHECK(m6502_tick(&ticked, NULL, &result) == M6502_OK);
+    }
+
+    CHECK(m6502_step_instruction(&stepped, &step) == M6502_OK);
+    CHECK(step.cycles == 7 && step.outcome == M6502_STEP_INTERRUPT_COMPLETE);
+    CHECK(m6502_step_instruction(&stepped, &step) == M6502_OK);
+    CHECK(step.cycles == 2 && step.outcome == M6502_STEP_INSTRUCTION_COMPLETE);
+    /* A step that starts mid-instruction counts only the remaining cycles. */
+    CHECK(m6502_tick(&stepped, NULL, &result) == M6502_OK);
+    CHECK(m6502_step_instruction(&stepped, &step) == M6502_OK);
+    CHECK(step.cycles == 1 && step.outcome == M6502_STEP_INSTRUCTION_COMPLETE);
+    CHECK(same_trace(&ticked_spy, &step_spy));
+    CHECK(stepped.regs.pc == UINT16_C(0x8002) && stepped.cycles == 11);
+
+    /* Nothing sets JAM yet (plan step 9.4), so force it: no cycle may be consumed. */
+    stepped.jammed = true;
+    CHECK(m6502_step_instruction(&stepped, &step) == M6502_OK);
+    CHECK(step.cycles == 0 && step.outcome == M6502_STEP_JAMMED);
+    CHECK(step_spy.trace_count == 11 && stepped.cycles == 11);
+    return true;
+}
+
+static bool test_wrapper_errors_leave_outputs(void) {
+    m6502_bus_t bus = { .read = test_read, .write = test_write };
+    m6502_t cpu;
+    m6502_t empty = { 0 };
+    m6502_step_result_t step = { .cycles = 91, .outcome = M6502_STEP_JAMMED };
+    uint64_t cycles = 91;
+
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    CHECK(m6502_step_instruction(NULL, &step) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_step_instruction(&cpu, NULL) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_step_instruction(&empty, &step) == M6502_ERROR_NOT_INITIALIZED);
+    CHECK(m6502_run(NULL, 1, &cycles) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_run(&cpu, 1, NULL) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_run(&empty, 0, &cycles) == M6502_ERROR_NOT_INITIALIZED);
+    CHECK(cpu.cycles == 0);
+
+    /* The stub bus reads BRK, which is not implemented: the error passes through after the fetch. */
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
+    CHECK(m6502_run(&cpu, 1, &cycles) == M6502_ERROR_INVALID_STATE);
+    CHECK(step.cycles == 91 && step.outcome == M6502_STEP_JAMMED && cycles == 91);
+    CHECK(cpu.cycles == 1);
+    return true;
+}
+
 int main(void) {
     if (!test_initialization_and_getters() || !test_invalid_initialization_and_outputs() ||
         !test_bus_spy_records_accesses() || !test_reset_sequence() || !test_rdy_holds_reads() ||
         !test_opcode_table() || !test_fetch_starts_an_instruction() ||
-        !test_nop_completes_in_two_cycles() || !test_rdy_holds_the_nop_dummy_read()) {
+        !test_nop_completes_in_two_cycles() || !test_rdy_holds_the_nop_dummy_read() ||
+        !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
+        !test_wrapper_errors_leave_outputs()) {
         return 1;
     }
     return 0;

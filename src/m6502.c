@@ -197,6 +197,66 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     }
 }
 
+m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result_out) {
+    m6502_step_result_t result = { 0 };
+    m6502_tick_result_t tick = M6502_TICK_PROGRESS;
+    m6502_error_t error;
+
+    if (result_out == NULL) {
+        return M6502_ERROR_NULL_ARGUMENT;
+    }
+    error = validate_cpu(cpu);
+    if (error != M6502_OK) {
+        return error;
+    }
+
+    /* A jammed CPU never reaches another boundary, so report it without clocking the bus. */
+    if (cpu->jammed) {
+        tick = M6502_TICK_JAMMED;
+    }
+    while (tick == M6502_TICK_PROGRESS) {
+        error = m6502_tick(cpu, NULL, &tick);
+        if (error != M6502_OK) {
+            return error;
+        }
+        ++result.cycles;
+    }
+
+    if (tick == M6502_TICK_JAMMED) {
+        result.outcome = M6502_STEP_JAMMED;
+    } else if (tick == M6502_TICK_RESET_COMPLETE) {
+        result.outcome = M6502_STEP_INTERRUPT_COMPLETE;
+    } else {
+        result.outcome = M6502_STEP_INSTRUCTION_COMPLETE;
+    }
+    *result_out = result;
+    return M6502_OK;
+}
+
+m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles_out) {
+    m6502_tick_result_t tick;
+    m6502_error_t error;
+    uint64_t i;
+
+    if (cycles_out == NULL) {
+        return M6502_ERROR_NULL_ARGUMENT;
+    }
+    /* Checked here too: a zero budget never reaches m6502_tick. */
+    error = validate_cpu(cpu);
+    if (error != M6502_OK) {
+        return error;
+    }
+
+    for (i = 0; i < budget; ++i) {
+        error = m6502_tick(cpu, NULL, &tick);
+        if (error != M6502_OK) {
+            return error;
+        }
+    }
+    *cycles_out = budget;
+    return M6502_OK;
+}
+
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted) {
     m6502_error_t error = validate_cpu(cpu);
     if (error != M6502_OK) {

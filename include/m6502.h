@@ -214,7 +214,11 @@ m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_confi
 m6502_error_t m6502_reset(m6502_t* cpu);
 /* cycle may be null; result is required. */
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle, m6502_tick_result_t* result);
-/* May wait indefinitely if RDY holds a read; use m6502_run for a cycle budget. */
+/*
+ * Ticks to the next instruction boundary. A pending reset ends the step when its sequence
+ * completes, reported as M6502_STEP_INTERRUPT_COMPLETE.
+ * May wait indefinitely if RDY holds a read; use m6502_run for a cycle budget.
+ */
 m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result);
 /* Runs exactly cycle_budget cycles on success; never overshoots the budget. */
 m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);

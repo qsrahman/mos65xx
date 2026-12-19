@@ -4,6 +4,8 @@
 
 Review-sized steps and test gates for each implementation phase. Follow `SPECS.md` for behavior and `AGENTS.md` for workflow. Project completion requires the acceptance criteria in `SPECS.md`.
 
+Where a step lists numbered sub-steps, each sub-step is one review turn; otherwise the step is. A turn should add one idea, small enough to read in one sitting, and its report explains how the new code works. Split it further before implementing if it grows. Each sub-step passes the parts of its parent's gate that apply to it; check off the parent when all of them are done and the whole gate passes.
+
 ## Steps
 
 ### 0. Repository foundation
@@ -44,14 +46,33 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 - [ ] **3.1 — Immediate reads:** Implement immediate operand fetch and the first load operation as a verified read template.
   **Gate:** Test state/flags and exact two-cycle trace, including PC behavior.
+  - [ ] **3.1.1** LDA immediate: the operand fetch cycle, the read completing the instruction, and N/Z flags (`$A9`).
+  - [ ] **3.1.2** LDX and LDY immediate (`$A2 $A0`).
+  - [ ] **3.1.3** AND, ORA and EOR immediate (`$29 $09 $49`).
+  - [ ] **3.1.4** CMP, CPX and CPY immediate, with the shared compare flags (`$C9 $E0 $C0`).
 - [ ] **3.2 — Zero-page and absolute reads:** Add the non-indexed memory read templates, then apply them to all documented loads, logical operations, `BIT`, and comparisons using those modes.
   **Gate:** Each applicable opcode encoding is tested; trace and flag results match the specification.
+  - [ ] **3.2.1** Zero-page read sequence, using LDA only (`$A5`).
+  - [ ] **3.2.2** Absolute read sequence, using LDA only (`$AD`).
+  - [ ] **3.2.3** LDX and LDY, zero page and absolute (`$A6 $A4 $AE $AC`).
+  - [ ] **3.2.4** AND, ORA and EOR, zero page and absolute (`$25 $05 $45 $2D $0D $4D`).
+  - [ ] **3.2.5** CMP, CPX and CPY, zero page and absolute (`$C5 $E4 $C4 $CD $EC $CC`).
+  - [ ] **3.2.6** BIT, zero page and absolute (`$24 $2C`).
 - [ ] **3.3 — Zero-page indexed reads:** Add zero-page indexed read sequencing, including the base-page dummy read and 8-bit address wrap.
   **Gate:** Test both index registers where applicable, `$FF` wrap, and exact bus order.
+  - [ ] **3.3.1** Zero-page,X sequence with its dummy read and wrap, using LDA only (`$B5`).
+  - [ ] **3.3.2** Zero-page,Y with LDX, and LDY zero page,X (`$B6 $B4`).
+  - [ ] **3.3.3** AND, ORA, EOR and CMP zero page,X (`$35 $15 $55 $D5`).
 - [ ] **3.4 — Absolute indexed reads:** Add absolute,X and absolute,Y provisional-address sequencing, initially testing no-cross and cross cases with a representative load.
   **Gate:** Assert the extra read only on a crossing and the correct address on every cycle.
+  - [ ] **3.4.1** Absolute,X sequence with and without a page crossing, using LDA only (`$BD`).
+  - [ ] **3.4.2** LDA absolute,Y, LDX absolute,Y and LDY absolute,X (`$B9 $BE $BC`).
+  - [ ] **3.4.3** AND, ORA, EOR and CMP, absolute indexed (`$3D $39 $1D $19 $5D $59 $DD $D9`).
 - [ ] **3.5 — Indirect indexed reads:** Add `(zero-page,X)` and `(zero-page),Y` pointer-fetch templates, including zero-page pointer wrap and provisional reads.
   **Gate:** Test pointer wrap, indexed crossing/no-crossing, and exact traces.
+  - [ ] **3.5.1** `(zero-page,X)` sequence with pointer wrap, using LDA only (`$A1`).
+  - [ ] **3.5.2** `(zero-page),Y` sequence with and without a page crossing, using LDA only (`$B1`).
+  - [ ] **3.5.3** AND, ORA, EOR and CMP in both indirect modes (`$21 $31 $01 $11 $41 $51 $C1 $D1`).
 - [ ] **3.6 — Complete documented read families:** Apply the validated addressing templates to every documented read/load/logic/bit-test/compare encoding.
   **Gate:** Every encoding in scope has semantic and trace coverage; all previous tests pass.
 
@@ -59,6 +80,9 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 - [ ] **4.1 — Branch decision and same-page path:** Implement relative offset handling and all branch conditions, first for not-taken and same-page taken paths.
   **Gate:** Test all eight conditions, signed offsets, flags, and each cycle's read.
+  - [ ] **4.1.1** Relative operand fetch and a branch not taken, using BNE and BEQ (`$D0 $F0`).
+  - [ ] **4.1.2** Taken branch within the same page, for BNE and BEQ.
+  - [ ] **4.1.3** The other six branch conditions (`$10 $30 $50 $70 $90 $B0`).
 - [ ] **4.2 — Branch page crossing:** Add the wrong-page read and delayed target-PC update for taken branches crossing a page.
   **Gate:** Exact traces cover forward/backward crossing and non-crossing branches.
 - [ ] **4.3 — Read-template audit:** Exercise every indexed read encoding at page boundaries and confirm no dummy read is hidden or omitted.
@@ -68,38 +92,77 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 - [ ] **5.1 — Basic stores:** Implement zero-page and absolute stores for `STA`, `STX`, and `STY`.
   **Gate:** Test exact writes, flags/register preservation, and bus trace for every encoding.
+  - [ ] **5.1.1** The write cycle, using STA zero page and absolute (`$85 $8D`).
+  - [ ] **5.1.2** STX and STY, zero page and absolute (`$86 $84 $8E $8C`).
 - [ ] **5.2 — Indexed stores:** Add indexed zero-page, absolute-indexed, indexed-indirect, and indirect-indexed store sequences with required provisional reads.
   **Gate:** Verify fixed cycles and dummy reads both with and without page crossing.
+  - [ ] **5.2.1** Zero-page indexed stores (`$95 $96 $94`).
+  - [ ] **5.2.2** STA absolute,X and absolute,Y (`$9D $99`).
+  - [ ] **5.2.3** STA in both indirect modes (`$81 $91`).
 - [ ] **5.3 — Non-indexed memory RMW:** Implement shifts/rotates and `INC`/`DEC` for accumulator, zero-page, and absolute forms.
   **Gate:** Bus trace proves read, old-value write, and new-value write are separate cycles.
+  - [ ] **5.3.1** Accumulator shifts and rotates (`$0A $4A $2A $6A`).
+  - [ ] **5.3.2** The read, write-old, write-new sequence, using ASL zero page only (`$06`).
+  - [ ] **5.3.3** LSR, ROL, ROR, INC and DEC zero page (`$46 $26 $66 $E6 $C6`).
+  - [ ] **5.3.4** The absolute forms of all six (`$0E $4E $2E $6E $EE $CE`).
 - [ ] **5.4 — Indexed memory RMW:** Add indexed RMW address templates and cover every applicable documented encoding.
   **Gate:** Exact cycle and double-write traces pass, including side-effectful test-bus writes.
+  - [ ] **5.4.1** Zero-page,X read-modify-write (`$16 $56 $36 $76 $F6 $D6`).
+  - [ ] **5.4.2** Absolute,X read-modify-write (`$1E $5E $3E $7E $FE $DE`).
 
 ### 6. Arithmetic and implied instructions
 
 - [ ] **6.1 — Register transfers and flags:** Implement transfer, register increment/decrement, flag set/clear, and official `NOP` operations with implied-cycle reads.
   **Gate:** Every encoding has semantic and bus-cycle coverage.
+  - [ ] **6.1.1** TAX, TAY, TXA and TYA (`$AA $A8 $8A $98`).
+  - [ ] **6.1.2** TSX and TXS (`$BA $9A`).
+  - [ ] **6.1.3** INX, INY, DEX and DEY (`$E8 $C8 $CA $88`).
+  - [ ] **6.1.4** Flag set and clear instructions (`$18 $38 $58 $78 $D8 $F8 $B8`).
 - [ ] **6.2 — Binary ADC/SBC:** Implement binary arithmetic and comparison edge cases, preserving unrelated status bits.
   **Gate:** Focused tests cover carry, borrow, overflow, and N/Z.
+  - [ ] **6.2.1** Binary ADC immediate (`$69`).
+  - [ ] **6.2.2** Binary SBC immediate (`$E9`).
+  - [ ] **6.2.3** ADC and SBC in the other addressing modes (`$65 $75 $6D $7D $79 $61 $71 $E5 $F5 $ED $FD $F9 $E1 $F1`).
 - [ ] **6.3 — NMOS decimal arithmetic:** Implement NMOS decimal ADC/SBC; do not apply CMOS extra-cycle rules. ARR is implemented and tested with the undocumented instruction group in step 8.3, not as groundwork here.
   **Gate:** Local valid/invalid-BCD vectors pass; run Bruce Clark tests if available and report exact status.
+  - [ ] **6.3.1** NMOS decimal ADC.
+  - [ ] **6.3.2** NMOS decimal SBC.
 
 ### 7. Control flow, stack, interrupts, and pins
 
 - [ ] **7.1 — Stack push/pull:** Implement `PHA`, `PHP`, `PLA`, and `PLP` with stack-page dummy accesses and correct B/U handling.
   **Gate:** Exact traces and pushed/pulled status-image tests pass.
+  - [ ] **7.1.1** PHA and PHP (`$48 $08`).
+  - [ ] **7.1.2** PLA and PLP (`$68 $28`).
 - [ ] **7.2 — Jumps and subroutines:** Implement `JMP` absolute/indirect, the NMOS indirect-page wrap, `JSR`, and `RTS`.
   **Gate:** Assert every bus cycle, stack ordering, and return address.
+  - [ ] **7.2.1** JMP absolute (`$4C`).
+  - [ ] **7.2.2** JMP indirect with the page wrap (`$6C`).
+  - [ ] **7.2.3** JSR (`$20`).
+  - [ ] **7.2.4** RTS (`$60`).
 - [ ] **7.3 — BRK and RTI:** Implement software interrupt entry and return distinctly from hardware interrupts.
   **Gate:** Verify stack contents, status image, vectors, and full cycle traces.
+  - [ ] **7.3.1** BRK (`$00`).
+  - [ ] **7.3.2** RTI (`$40`).
 - [ ] **7.3a — Optional netlist comparison:** Add an opt-in harness that runs the same program and input-line changes on [perfect6502](https://github.com/mist64/perfect6502) and on this core, and compares every bus cycle. It can change IRQ, NMI, RDY, SO and RESET at chosen cycles. Keep perfect6502 outside the repository: its netlist data is CC BY-NC-SA 3.0 (non-commercial), so none of it is vendored or linked into the library; default builds neither require nor download it.
   **Gate:** Reset and documented-instruction traces match, or each difference is explained and recorded; default configure/build/CTest still works offline without it. Record the upstream commit.
+  - [ ] **7.3a.1** Build the harness and compare the reset sequence.
+  - [ ] **7.3a.2** Compare documented-instruction traces.
+  - [ ] **7.3a.3** Change input lines at chosen cycles.
 
   Steps 7.4, 7.5 and 10.3 also compare their interrupt, RDY and SO cases with this harness when it is available, and record unavailability otherwise. One netlist does not settle unstable-opcode behavior, which varies between chips.
 - [ ] **7.4 — IRQ/NMI sequencing:** Implement hardware entry, NMI edge latch/priority, IRQ level behavior, polling points, and documented vector selection/hijack behavior.
   **Gate:** Bus traces and boundary-cycle tests cover polling latency and vector reads.
+  - [ ] **7.4.1** IRQ entry sequence, taken between instructions.
+  - [ ] **7.4.2** IRQ polling points, including the delayed effect of CLI, SEI and PLP.
+  - [ ] **7.4.3** NMI edge latch, entry and priority over IRQ.
+  - [ ] **7.4.4** Polling during branches.
+  - [ ] **7.4.5** NMI and IRQ vector hijacking of BRK and each other.
 - [ ] **7.5 — RDY and SO:** Implement held read-cycle behavior and SO falling-edge V behavior.
   **Gate:** RDY repeats instruction and reset reads but not writes; SO tests cover active edge and no extra cycle.
+  - [ ] **7.5.1** RDY on every read cycle of the implemented sequences.
+  - [ ] **7.5.2** Writes proceeding while RDY is low.
+  - [ ] **7.5.3** SO falling edge setting V.
 - [ ] **7.6 — Control-sequence regression:** Re-run reset, interrupt, stack, and control-flow traces together.
   **Gate:** All sequences pass with no boundary simplifications or regressions.
 - [ ] **7.7 — Official opcode audit:** Review all 151 documented encodings for metadata, length, state effects, cycles, and trace fixtures after control-flow behavior is available.
@@ -109,23 +172,45 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 - [ ] **8.1 — Composite RMW group:** Implement `SLO`, `RLA`, `SRE`, and `RRA` atop verified RMW cycles.
   **Gate:** Every encoding is tested; bus trace includes both writes and semantic operation order.
+  - [ ] **8.1.1** SLO (`$07 $17 $0F $1F $1B $03 $13`).
+  - [ ] **8.1.2** RLA (`$27 $37 $2F $3F $3B $23 $33`).
+  - [ ] **8.1.3** SRE (`$47 $57 $4F $5F $5B $43 $53`).
+  - [ ] **8.1.4** RRA (`$67 $77 $6F $7F $7B $63 $73`).
 - [ ] **8.2 — Compare/increment RMW group:** Implement `DCP` and `ISC`/`ISB`.
   **Gate:** Every encoding has state/flag tests and exact RMW trace.
+  - [ ] **8.2.1** DCP (`$C7 $D7 $CF $DF $DB $C3 $D3`).
+  - [ ] **8.2.2** ISC (`$E7 $F7 $EF $FF $FB $E3 $F3`).
 - [ ] **8.3 — Combined register and immediate group:** Implement stable `LAX`, `SAX`, `ANC`, `ALR`, `ARR`, `AXS`, and `$EB` SBC alias. Defer silicon-sensitive LAS (`$BB`) to step 9.2.
   **Gate:** Test every stable encoding and semantic alias; cover ARR's NMOS decimal behavior as specified.
+  - [ ] **8.3.1** LAX (`$A7 $B7 $AF $BF $A3 $B3`).
+  - [ ] **8.3.2** SAX (`$87 $97 $8F $83`).
+  - [ ] **8.3.3** ANC and ALR (`$0B $2B $4B`).
+  - [ ] **8.3.4** ARR, binary and decimal (`$6B`).
+  - [ ] **8.3.5** AXS and the SBC alias (`$CB $EB`).
 - [ ] **8.4 — Unofficial NOPs:** Implement each unofficial NOP encoding according to its addressing form and bus accesses.
   **Gate:** Every byte is covered; operand and dummy reads are verified rather than replaced by PC skips.
+  - [ ] **8.4.1** Implied NOPs (`$1A $3A $5A $7A $DA $FA`).
+  - [ ] **8.4.2** Immediate NOPs (`$80 $82 $89 $C2 $E2`).
+  - [ ] **8.4.3** Zero-page and zero-page,X NOPs (`$04 $44 $64 $14 $34 $54 $74 $D4 $F4`).
+  - [ ] **8.4.4** Absolute and absolute,X NOPs (`$0C $1C $3C $5C $7C $DC $FC`).
 
 ### 9. Unstable instructions and JAM
 
 - [ ] **9.1 — Configurable immediate instability:** Apply the `unstable_magic` setting from step 1.2 in the canonical XAA/LXA formulas.
   **Gate:** Test `$EE`, `$00`, `$FF`, and an intermediate value for both immediate opcodes.
+  - [ ] **9.1.1** XAA (`$8B`).
+  - [ ] **9.1.2** LXA (`$AB`).
 - [ ] **9.2 — Silicon-sensitive LAS:** Implement `$BB` LAS using `A = X = SP = memory_value & old_SP`, setting N/Z and preserving other flags.
   **Gate:** Verify the exact bus trace, result and flag behavior; report that physical parts may differ.
 - [ ] **9.3 — High-byte-masked stores:** Implement AHX/TAS/SHX/SHY data masking and page-cross address corruption using the specified latches.
   **Gate:** Each encoding has crossing and non-crossing bus/data tests.
+  - [ ] **9.3.1** SHX and SHY (`$9E $9C`).
+  - [ ] **9.3.2** AHX (`$9F $93`).
+  - [ ] **9.3.3** TAS (`$9B`).
 - [ ] **9.4 — JAM state:** Implement all 12 JAM/KIL bytes; each locked tick reads `$FFFF` through the bus callback and reports JAM access metadata. Implement reset recovery and IRQ/NMI immunity.
   **Gate:** Test each opcode and every state-transition requirement.
+  - [ ] **9.4.1** Entering JAM and the locked `$FFFF` reads (`$02 $12 $22 $32 $42 $52 $62 $72 $92 $B2 $D2 $F2`).
+  - [ ] **9.4.2** Reset recovery, interrupt immunity and wrapper behavior while jammed.
 
 ### 10. Exhaustive compatibility validation
 
@@ -144,6 +229,8 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Tests validate fields, bounds, and that formatting does not mutate execution.
 - [ ] **11.2 — Disassembler:** Add side-effect-safe disassembly for all opcode metadata using optional `peek`; return an explicit error if it is absent, never fall back to `read`.
   **Gate:** Test each addressing form, unofficial/JAM/unstable labels, output bounds, and absence of execution reads.
+  - [ ] **11.2.1** Disassemble implied, accumulator, immediate and zero-page forms, including the missing-`peek` error.
+  - [ ] **11.2.2** The remaining addressing forms and the unofficial, JAM and unstable labels.
 
 ### 12. Example and release readiness
 
@@ -153,6 +240,28 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Build/run instructions and API statements match the validated implementation.
 - [ ] **12.3 — Final hardening and review:** Run clean Debug/Release and available sanitizer checks; inspect portability, allocation, input validation, and all 256 opcode entries.
   **Gate:** Report acceptance criteria individually as met or outstanding, plus remaining compatibility limitations.
+
+### 13. macOS app (optional)
+
+A SwiftUI app for writing, assembling and running 6502 programs. It lives in a separate repository and uses only the public API, so the library stays C17 with no dependencies. It targets macOS only and is not part of the completion rule below. Start after step 12.
+
+- [ ] **13.1 — Machine and execution controls:** Link the library, define a flat 64 KB machine with a text output address and a key input address, and load a raw binary at a chosen address. Add reset, run, pause, instruction and cycle stepping, registers and a memory view. Emulation runs off the main thread with one owner for the CPU instance.
+  **Gate:** A sample binary loads, runs, produces its output and can be paused and stepped; machine tests pass without the UI.
+  - [ ] **13.1.1** App project that links the library, resets the CPU, steps it and shows registers.
+  - [ ] **13.1.2** The 64 KB machine with its text output and key input addresses, with tests.
+  - [ ] **13.1.3** Loading a binary and the memory view.
+  - [ ] **13.1.4** Run and pause with emulation off the main thread.
+- [ ] **13.2 — Editor and assembly:** Edit source files and assemble them by running `ca65` and `ld65` from a local cc65 install, then load the result. Show assembler and linker errors with their source lines, and report a missing tool clearly.
+  **Gate:** A sample program goes from source to output; syntax errors and a missing `ca65` are both reported without crashing.
+  - [ ] **13.2.1** Run `ca65` and `ld65` on a source file and load the result.
+  - [ ] **13.2.2** The source editor.
+  - [ ] **13.2.3** Assembler and linker errors shown on their lines.
+- [ ] **13.3 — Debugger views:** Add disassembly (step 11.2), the cycle trace (step 11.1), breakpoints, and IRQ, NMI and RDY controls.
+  **Gate:** Breakpoints stop on the expected opcode fetch, and the trace matches the core's per-cycle information.
+  - [ ] **13.3.1** Disassembly view.
+  - [ ] **13.3.2** Breakpoints.
+  - [ ] **13.3.3** Cycle trace view.
+  - [ ] **13.3.4** IRQ, NMI and RDY controls.
 
 ## Completion rule
 

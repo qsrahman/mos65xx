@@ -14,6 +14,12 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+[examples/flat_memory.c](examples/flat_memory.c) shows how to embed the CPU: the host owns the memory and a peripheral, and drives the CPU one cycle at a time. CTest runs it too, or run it to see each instruction and its cycle:
+
+```sh
+./build/m6502_example_flat_memory
+```
+
 For strict warnings (as errors) and sanitizers, use a separate build tree:
 
 ```sh

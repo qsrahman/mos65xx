@@ -48,6 +48,20 @@ if(M6502_SANITIZE)
     endif()
 endif()
 
+if(PROJECT_IS_TOP_LEVEL)
+    add_executable(m6502_example_flat_memory examples/flat_memory.c)
+    set_target_properties(m6502_example_flat_memory PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_compile_options(m6502_example_flat_memory PRIVATE ${M6502_WARNING_FLAGS})
+    target_link_libraries(m6502_example_flat_memory PRIVATE m6502)
+    if(BUILD_TESTING)
+        add_test(NAME m6502_example_flat_memory COMMAND m6502_example_flat_memory)
+    endif()
+endif()
+
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     add_executable(m6502_tests tests/test_main.c tests/test_cpu.c tests/test_bus.c)
     set_target_properties(m6502_tests PROPERTIES

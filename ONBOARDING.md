@@ -47,6 +47,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `include/m6502.h` | The whole public API: types and functions |
 | `src/m6502.c` | The CPU: validation, bus reads, reset, instructions, public functions |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
+| `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/test_main.c` | API and bus-trace tests, and the test program's `main` |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
 | `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every opcode but the JAMs |
@@ -753,6 +754,10 @@ Built always, run only with `M6502_KLAUS_DIR`. Each program is a 64 KB image tha
 | `main` | `m6502_klaus IMAGE START SUCCESS [--feedback] [--zero ADDRESS]` |
 
 `tests/klaus/assemble.cmake` builds the decimal and interrupt images before those tests run. It switches on the decimal test's N, V and Z checks, ends it in a trap, and replaces two interrupt checks with `NOP`s; `README.md` says why.
+
+### `examples/flat_memory.c`: embedding the CPU
+
+`machine_t` holds the 64 KB of memory and `timer`, a peripheral that counts cycles. `read_memory`, `write_memory` and `peek_memory` are the bus callbacks. `main` installs `program`, which adds 10 down to 1, and the reset vector, then calls `m6502_tick` once per cycle and advances `timer` after each. At each opcode fetch it prints the disassembled instruction, and it stops at the `JMP` to itself. It fails if the sum or the cycle count is wrong, and CTest runs it as `m6502_example_flat_memory`.
 
 ### `tests/test_perfect6502.c`: the netlist comparison
 

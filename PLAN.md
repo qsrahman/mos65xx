@@ -245,8 +245,9 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 ### 12. Example and release readiness
 
-- [ ] **12.1 — Flat-memory example:** Add caller-owned memory and callbacks, reset-vector setup, cycle-by-cycle execution, and a peripheral tick counter.
+- [x] **12.1 — Flat-memory example:** Add caller-owned memory and callbacks, reset-vector setup, cycle-by-cycle execution, and a peripheral tick counter.
   **Gate:** Example runs using only the public API without modifying library memory ownership.
+  **Result** (2026-12-20): `examples/flat_memory.c`, built as `m6502_example_flat_memory`, includes only `m6502.h` and the C library. It runs under CTest and passes in Debug, Release and the strict sanitizer build: sum 55 after 127 cycles.
 - [ ] **12.2 — Documentation consistency:** Update README and public API docs to match the delivered behavior; keep `SPECS.md` normative and avoid duplicate reference documents.
   **Gate:** Build/run instructions and API statements match the validated implementation.
 - [ ] **12.3 — Final hardening and review:** Run clean Debug/Release and available sanitizer checks; inspect portability, allocation, input validation, and all 256 opcode entries.

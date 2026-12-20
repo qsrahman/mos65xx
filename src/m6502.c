@@ -318,6 +318,46 @@ static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle
     return M6502_TICK_PROGRESS;
 }
 
+/*
+ * Cycles 2 and 3 fetch the base address. The index is added to its low byte only, so cycle 4 reads
+ * from the base page. If there was no carry that is the answer; otherwise the read is discarded and
+ * cycle 5 reads the corrected address.
+ */
+static m6502_tick_result_t tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step < 3) {
+        if (!fetch_operand(cpu, cycle_out, &value)) {
+            return M6502_TICK_PROGRESS;
+        }
+        if (cpu->step == 1) {
+            cpu->base = value;
+        } else {
+            const uint8_t index =
+                m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ABSOLUTE_X
+                    ? cpu->regs.x
+                    : cpu->regs.y;
+
+            cpu->base = (uint16_t)(cpu->base | ((uint16_t)value << 8));
+            cpu->addr = (uint16_t)(cpu->base + index);
+        }
+        cpu->step = (uint8_t)(cpu->step + 1U);
+        return M6502_TICK_PROGRESS;
+    }
+
+    if (cpu->step == 3) {
+        const uint16_t provisional = (uint16_t)((cpu->base & 0xFF00U) | (cpu->addr & 0x00FFU));
+
+        if (provisional != cpu->addr) {
+            if (read_cycle(cpu, provisional, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+                cpu->step = 4;
+            }
+            return M6502_TICK_PROGRESS;
+        }
+    }
+    return tick_data_read(cpu, cycle_out);
+}
+
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -386,6 +426,20 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xB6:
         case 0xD5:
             *result_out = tick_zeropage_indexed(cpu, cycle_out);
+            break;
+        case 0x19:
+        case 0x1D:
+        case 0x39:
+        case 0x3D:
+        case 0x59:
+        case 0x5D:
+        case 0xB9:
+        case 0xBC:
+        case 0xBD:
+        case 0xBE:
+        case 0xD9:
+        case 0xDD:
+            *result_out = tick_absolute_indexed(cpu, cycle_out);
             break;
         case 0xEA:
             *result_out = tick_nop(cpu, cycle_out);

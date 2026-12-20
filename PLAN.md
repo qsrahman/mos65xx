@@ -63,11 +63,11 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **3.3.1** Zero-page,X sequence with its dummy read and wrap, using LDA only (`$B5`).
   - [x] **3.3.2** Zero-page,Y with LDX, and LDY zero page,X (`$B6 $B4`).
   - [x] **3.3.3** AND, ORA, EOR and CMP zero page,X (`$35 $15 $55 $D5`).
-- [ ] **3.4 — Absolute indexed reads:** Add absolute,X and absolute,Y provisional-address sequencing, initially testing no-cross and cross cases with a representative load.
+- [x] **3.4 — Absolute indexed reads:** Add absolute,X and absolute,Y provisional-address sequencing, initially testing no-cross and cross cases with a representative load.
   **Gate:** Assert the extra read only on a crossing and the correct address on every cycle.
-  - [ ] **3.4.1** Absolute,X sequence with and without a page crossing, using LDA only (`$BD`).
-  - [ ] **3.4.2** LDA absolute,Y, LDX absolute,Y and LDY absolute,X (`$B9 $BE $BC`).
-  - [ ] **3.4.3** AND, ORA, EOR and CMP, absolute indexed (`$3D $39 $1D $19 $5D $59 $DD $D9`).
+  - [x] **3.4.1** Absolute,X sequence with and without a page crossing, using LDA only (`$BD`).
+  - [x] **3.4.2** LDA absolute,Y, LDX absolute,Y and LDY absolute,X (`$B9 $BE $BC`).
+  - [x] **3.4.3** AND, ORA, EOR and CMP, absolute indexed (`$3D $39 $1D $19 $5D $59 $DD $D9`).
 - [ ] **3.5 — Indirect indexed reads:** Add `(zero-page,X)` and `(zero-page),Y` pointer-fetch templates, including zero-page pointer wrap and provisional reads.
   **Gate:** Test pointer wrap, indexed crossing/no-crossing, and exact traces.
   - [ ] **3.5.1** `(zero-page,X)` sequence with pointer wrap, using LDA only (`$A1`).

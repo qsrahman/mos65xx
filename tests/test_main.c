@@ -634,26 +634,35 @@ static bool check_read(uint8_t opcode, uint16_t operand, uint16_t effective, uin
                        m6502_registers_t start, m6502_registers_t want) {
     const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
     const size_t length = info->length;
-    /* A zero-page indexed read spends one more cycle reading the unindexed address. */
-    const bool indexed =
+    /*
+     * Indexed modes may spend a cycle on a discarded read: zero page always, at the unindexed
+     * address; absolute only across a page, at the address with the carry still missing.
+     */
+    const bool zeropage_indexed =
         info->mode == M6502_ADDRESSING_ZERO_PAGE_X || info->mode == M6502_ADDRESSING_ZERO_PAGE_Y;
-    const size_t cycles = length + 1 + indexed;
+    const bool page_crossed =
+        (info->mode == M6502_ADDRESSING_ABSOLUTE_X || info->mode == M6502_ADDRESSING_ABSOLUTE_Y) &&
+        (operand >> 8) != (effective >> 8);
+    const bool has_dummy = zeropage_indexed || page_crossed;
+    const uint16_t dummy =
+        page_crossed ? (uint16_t)((operand & 0xFF00U) | (effective & 0x00FFU)) : operand;
+    const size_t cycles = length + 1 + has_dummy;
     const uint8_t bytes[] = { opcode, (uint8_t)operand, (uint8_t)(operand >> 8) };
     m6502_test_bus_t spy;
-    m6502_test_bus_event_t trace[4];
+    m6502_test_bus_event_t trace[5];
     m6502_bus_t bus;
     m6502_t cpu;
     m6502_tick_result_t result;
     size_t i;
 
-    CHECK(m6502_test_bus_init(&spy, trace, 4));
+    CHECK(m6502_test_bus_init(&spy, trace, 5));
     bus = m6502_test_bus_callbacks(&spy);
     for (i = 0; i < length; ++i) {
         spy.memory[0x8000 + i] = bytes[i];
     }
     /* The dummy read must see something else, so that using its byte would fail. */
-    if (indexed) {
-        spy.memory[operand] = (uint8_t)~value;
+    if (has_dummy) {
+        spy.memory[dummy] = (uint8_t)~value;
     }
     spy.memory[effective] = value;
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
@@ -674,8 +683,8 @@ static bool check_read(uint8_t opcode, uint16_t operand, uint16_t effective, uin
         CHECK(trace[i].access == (i == 0 ? M6502_ACCESS_OPCODE_FETCH : M6502_ACCESS_OPERAND_FETCH));
         CHECK(trace[i].sync == (i == 0) && trace[i].rw == M6502_BUS_READ);
     }
-    if (indexed) {
-        CHECK(trace[length].addr == operand && trace[length].access == M6502_ACCESS_DUMMY);
+    if (has_dummy) {
+        CHECK(trace[length].addr == dummy && trace[length].access == M6502_ACCESS_DUMMY);
         CHECK(!trace[length].sync && trace[length].rw == M6502_BUS_READ);
     }
     CHECK(trace[cycles - 1].addr == effective && trace[cycles - 1].data == value);
@@ -731,36 +740,61 @@ static bool test_memory_loads(void) {
     return true;
 }
 
-static bool test_zeropage_indexed_loads(void) {
-    /* immediate_start has X = $22 and Y = $33. Each register is used with and without a wrap. */
+static bool test_indexed_loads(void) {
+    /* immediate_start has X = $22 and Y = $33. Each form runs with and without a wrap or cross. */
     const struct {
-        uint8_t opcode, base, effective, value, p_before, p_after;
+        uint8_t opcode;
+        uint16_t base, effective;
+        uint8_t value, p_before, p_after;
     } cases[] = {
-        { UINT8_C(0xB5), UINT8_C(0x10), UINT8_C(0x32), UINT8_C(0x80), UINT8_C(0x6F),
+        { UINT8_C(0xB5), UINT16_C(0x0010), UINT16_C(0x0032), UINT8_C(0x80), UINT8_C(0x6F),
           UINT8_C(0xED) },
-        { UINT8_C(0xB5), UINT8_C(0xF0), UINT8_C(0x12), UINT8_C(0x00), UINT8_C(0xED),
+        { UINT8_C(0xB5), UINT16_C(0x00F0), UINT16_C(0x0012), UINT8_C(0x00), UINT8_C(0xED),
           UINT8_C(0x6F) },
-        { UINT8_C(0xB5), UINT8_C(0xFF), UINT8_C(0x21), UINT8_C(0x01), UINT8_C(0xEF),
+        { UINT8_C(0xB5), UINT16_C(0x00FF), UINT16_C(0x0021), UINT8_C(0x01), UINT8_C(0xEF),
           UINT8_C(0x6D) },
-        { UINT8_C(0xB6), UINT8_C(0x10), UINT8_C(0x43), UINT8_C(0x80), UINT8_C(0x6F),
+        { UINT8_C(0xB6), UINT16_C(0x0010), UINT16_C(0x0043), UINT8_C(0x80), UINT8_C(0x6F),
           UINT8_C(0xED) },
-        { UINT8_C(0xB6), UINT8_C(0xF0), UINT8_C(0x23), UINT8_C(0x00), UINT8_C(0xED),
+        { UINT8_C(0xB6), UINT16_C(0x00F0), UINT16_C(0x0023), UINT8_C(0x00), UINT8_C(0xED),
           UINT8_C(0x6F) },
-        { UINT8_C(0xB4), UINT8_C(0x10), UINT8_C(0x32), UINT8_C(0x80), UINT8_C(0x6F),
+        { UINT8_C(0xB4), UINT16_C(0x0010), UINT16_C(0x0032), UINT8_C(0x80), UINT8_C(0x6F),
           UINT8_C(0xED) },
-        { UINT8_C(0xB4), UINT8_C(0xF0), UINT8_C(0x12), UINT8_C(0x00), UINT8_C(0xED),
+        { UINT8_C(0xB4), UINT16_C(0x00F0), UINT16_C(0x0012), UINT8_C(0x00), UINT8_C(0xED),
           UINT8_C(0x6F) },
+        { UINT8_C(0xBD), UINT16_C(0x1210), UINT16_C(0x1232), UINT8_C(0x80), UINT8_C(0x6F),
+          UINT8_C(0xED) },
+        { UINT8_C(0xBD), UINT16_C(0x12DD), UINT16_C(0x12FF), UINT8_C(0x00), UINT8_C(0xED),
+          UINT8_C(0x6F) },
+        { UINT8_C(0xBD), UINT16_C(0x12DE), UINT16_C(0x1300), UINT8_C(0x01), UINT8_C(0xEF),
+          UINT8_C(0x6D) },
+        { UINT8_C(0xBD), UINT16_C(0x12F0), UINT16_C(0x1312), UINT8_C(0x80), UINT8_C(0x6F),
+          UINT8_C(0xED) },
+        { UINT8_C(0xBD), UINT16_C(0xFFF0), UINT16_C(0x0012), UINT8_C(0x00), UINT8_C(0xED),
+          UINT8_C(0x6F) },
+        { UINT8_C(0xB9), UINT16_C(0x1210), UINT16_C(0x1243), UINT8_C(0x80), UINT8_C(0x6F),
+          UINT8_C(0xED) },
+        { UINT8_C(0xB9), UINT16_C(0x12F0), UINT16_C(0x1323), UINT8_C(0x00), UINT8_C(0xED),
+          UINT8_C(0x6F) },
+        { UINT8_C(0xBE), UINT16_C(0x1210), UINT16_C(0x1243), UINT8_C(0x01), UINT8_C(0xEF),
+          UINT8_C(0x6D) },
+        { UINT8_C(0xBE), UINT16_C(0x12F0), UINT16_C(0x1323), UINT8_C(0x80), UINT8_C(0x6F),
+          UINT8_C(0xED) },
+        { UINT8_C(0xBC), UINT16_C(0x1210), UINT16_C(0x1232), UINT8_C(0x00), UINT8_C(0xED),
+          UINT8_C(0x6F) },
+        { UINT8_C(0xBC), UINT16_C(0x12F0), UINT16_C(0x1312), UINT8_C(0x01), UINT8_C(0xEF),
+          UINT8_C(0x6D) },
     };
     size_t i;
 
     for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        const m6502_operation_t op = m6502_get_opcode_info(cases[i].opcode)->op;
         const m6502_registers_t start = immediate_start(cases[i].p_before);
         m6502_registers_t want = start;
 
         want.p = cases[i].p_after;
-        if (cases[i].opcode == UINT8_C(0xB5)) {
+        if (op == M6502_OP_LDA) {
             want.a = cases[i].value;
-        } else if (cases[i].opcode == UINT8_C(0xB6)) {
+        } else if (op == M6502_OP_LDX) {
             want.x = cases[i].value;
         } else {
             want.y = cases[i].value;
@@ -768,6 +802,20 @@ static bool test_zeropage_indexed_loads(void) {
         CHECK(check_read(cases[i].opcode, cases[i].base, cases[i].effective, cases[i].value, start,
                          want));
     }
+    return true;
+}
+
+/* The absolute indexed forms of AND, ORA, EOR and CMP, without and with a page crossing. */
+static bool check_absolute_indexed(uint8_t immediate_opcode, uint8_t value, m6502_registers_t start,
+                                   m6502_registers_t want) {
+    /* In these groups absolute,Y is $10 above immediate and absolute,X is $14 above. */
+    const uint8_t abs_y = (uint8_t)(immediate_opcode + 0x10);
+    const uint8_t abs_x = (uint8_t)(immediate_opcode + 0x14);
+
+    CHECK(check_read(abs_x, UINT16_C(0x1210), UINT16_C(0x1232), value, start, want));
+    CHECK(check_read(abs_x, UINT16_C(0x12F0), UINT16_C(0x1312), value, start, want));
+    CHECK(check_read(abs_y, UINT16_C(0x1210), UINT16_C(0x1243), value, start, want));
+    CHECK(check_read(abs_y, UINT16_C(0x12F0), UINT16_C(0x1323), value, start, want));
     return true;
 }
 
@@ -808,6 +856,7 @@ static bool test_logic(void) {
         /* Zero page,X is 12 above immediate; $F0 + $22 wraps to $12. */
         CHECK(check_read((uint8_t)(cases[i].opcode + 12), UINT16_C(0x00F0), UINT16_C(0x0012),
                          cases[i].operand, start, want));
+        CHECK(check_absolute_indexed(cases[i].opcode, cases[i].operand, start, want));
     }
     return true;
 }
@@ -855,6 +904,7 @@ static bool test_compares(void) {
             if (j == 0) {
                 CHECK(check_read(UINT8_C(0xD5), UINT16_C(0x00F0), UINT16_C(0x0012),
                                  cases[i].operand, start, want));
+                CHECK(check_absolute_indexed(UINT8_C(0xC9), cases[i].operand, start, want));
             }
         }
     }
@@ -928,28 +978,32 @@ static bool test_rdy_holds_the_zeropage_reads(void) {
     return true;
 }
 
-static bool test_rdy_holds_the_zeropage_indexed_reads(void) {
-    const uint16_t addresses[] = { UINT16_C(0x8001), UINT16_C(0x00F0), UINT16_C(0x0012) };
+/*
+ * Runs an indexed LDA from $8000 with X = $22, holding every cycle after the fetch once before
+ * letting it through. The data at effective is $80 and addresses lists those cycles in order.
+ */
+static bool check_rdy_on_indexed_lda(uint8_t opcode, uint16_t operand, uint16_t effective,
+                                     const uint16_t* addresses, size_t count) {
     m6502_test_bus_t spy;
-    m6502_test_bus_event_t trace[7];
+    m6502_test_bus_event_t trace[9];
     m6502_bus_t bus;
     m6502_t cpu;
     m6502_cycle_info_t cycle;
     m6502_tick_result_t result;
     size_t i;
 
-    CHECK(m6502_test_bus_init(&spy, trace, 7));
+    CHECK(m6502_test_bus_init(&spy, trace, 9));
     bus = m6502_test_bus_callbacks(&spy);
-    spy.memory[UINT16_C(0x8000)] = UINT8_C(0xB5);
-    spy.memory[UINT16_C(0x8001)] = UINT8_C(0xF0);
-    spy.memory[UINT16_C(0x0012)] = UINT8_C(0x80);
+    spy.memory[UINT16_C(0x8000)] = opcode;
+    spy.memory[UINT16_C(0x8001)] = (uint8_t)operand;
+    spy.memory[UINT16_C(0x8002)] = (uint8_t)(operand >> 8);
+    spy.memory[effective] = UINT8_C(0x80);
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     cpu.regs.pc = UINT16_C(0x8000);
     cpu.regs.x = UINT8_C(0x22);
     CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
 
-    /* Cycles 2 to 4, each held once and then repeated. A held dummy read adds no index. */
-    for (i = 0; i < 3; ++i) {
+    for (i = 0; i < count; ++i) {
         CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
         CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
         CHECK(cycle.held && cycle.addr == addresses[i] && result == M6502_TICK_PROGRESS);
@@ -958,9 +1012,19 @@ static bool test_rdy_holds_the_zeropage_indexed_reads(void) {
         CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
         CHECK(!cycle.held && cycle.addr == addresses[i]);
     }
-    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
-    CHECK(cpu.regs.a == UINT8_C(0x80) && cpu.regs.pc == UINT16_C(0x8002));
-    CHECK(spy.trace_count == 7 && !spy.overflow);
+    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE && cpu.regs.a == UINT8_C(0x80));
+    CHECK(spy.trace_count == 1 + 2 * count && !spy.overflow);
+    return true;
+}
+
+static bool test_rdy_holds_the_indexed_reads(void) {
+    /* A held dummy read must neither add the zero-page index nor skip the page correction. */
+    const uint16_t zeropage[] = { UINT16_C(0x8001), UINT16_C(0x00F0), UINT16_C(0x0012) };
+    const uint16_t absolute[] = { UINT16_C(0x8001), UINT16_C(0x8002), UINT16_C(0x1212),
+                                  UINT16_C(0x1312) };
+
+    CHECK(check_rdy_on_indexed_lda(UINT8_C(0xB5), UINT16_C(0x00F0), UINT16_C(0x0012), zeropage, 3));
+    CHECK(check_rdy_on_indexed_lda(UINT8_C(0xBD), UINT16_C(0x12F0), UINT16_C(0x1312), absolute, 4));
     return true;
 }
 
@@ -1011,8 +1075,8 @@ int main(void) {
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
         !test_compares() || !test_bit() || !test_rdy_holds_the_zeropage_reads() ||
-        !test_rdy_holds_the_absolute_reads() || !test_zeropage_indexed_loads() ||
-        !test_rdy_holds_the_zeropage_indexed_reads()) {
+        !test_rdy_holds_the_absolute_reads() || !test_indexed_loads() ||
+        !test_rdy_holds_the_indexed_reads()) {
         return 1;
     }
     return 0;

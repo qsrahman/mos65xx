@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page indexed reads, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page and absolute indexed reads, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -28,6 +28,8 @@ m6502_tick
         $CC $CD $EC   → tick_absolute        (cycles 2 to 4)
         $15 $35 $55 $D5
         $B4 $B5 $B6   → tick_zeropage_indexed (cycles 2 to 4)
+        $19 $1D $39 $3D $59 $5D
+        $B9 $BC $BD $BE $D9 $DD → tick_absolute_indexed (cycles 2 to 4 or 5)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -285,6 +287,19 @@ $8002: 12   tick 3: operand read, addr = $1234, PC → $8003
 $1234: 80   tick 4: data read, A = $80, N set → complete
 ```
 
+### `tick_absolute_indexed`
+
+Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. `step` 1 and 2 fetch the base address into `base`, and `step` 2 also puts base plus index in `addr`. At `step` 3 the chip has only added the index to the low byte: if that address equals `addr`, this is the data read; if not (the sum crossed a page), it is a dummy read and `step` 4 reads `addr`. The sum wraps from `$FFFF` to `$0000`.
+
+```text
+X = $22
+$8000: BD   tick 1: fetch, PC → $8001
+$8001: F0   tick 2: operand read, base = $00F0
+$8002: 12   tick 3: operand read, base = $12F0, addr = $1312, PC → $8003
+$1212: ..   tick 4: dummy read, the carry is still missing
+$1312: 80   tick 5: data read, A = $80, N set → complete
+```
+
 ### `m6502_tick`
 
 The engine. Everything else that runs the CPU goes through it.
@@ -401,16 +416,18 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `immediate_start`, `check_immediate` | Helpers: starting registers, and one immediate instruction with its full trace |
 | `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
 | `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
-| `check_read` | Helper: one memory read with its full trace, including the dummy read when indexed |
+| `check_read` | Helper: one memory read with its full trace, including any dummy read of an indexed mode |
 | `check_memory_read` | Helper: `check_read` for zero page and absolute |
 | `test_memory_loads` | `LDA`, `LDX` and `LDY` from three zero-page and three absolute addresses |
-| `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page, absolute and zero page,X modes |
-| `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes, and `CMP` zero page,X |
+| `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page, absolute, zero page,X and absolute indexed modes |
+| `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes, and `CMP` zero page,X and absolute indexed |
 | `test_bit` | Trace, N, V, Z and untouched registers for `BIT` in zero page and absolute |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
-| `test_zeropage_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without wrap |
-| `test_rdy_holds_the_zeropage_indexed_reads` | RDY on cycles 2 to 4 of `LDA` zero page,X |
+| `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |
+| `check_absolute_indexed` | Helper: the absolute,X and absolute,Y forms of one operation |
+| `check_rdy_on_indexed_lda` | Helper: hold each cycle of an indexed `LDA` once |
+| `test_rdy_holds_the_indexed_reads` | RDY on zero page,X and page-crossing absolute,X `LDA` |
 | `main` | Runs every test; exit status 1 on the first failure |
 
 ### `tests/test_singlestep.c`: the dataset runner

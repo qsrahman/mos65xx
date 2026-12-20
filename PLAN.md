@@ -247,12 +247,14 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 A SwiftUI app for writing, assembling and running 6502 programs. It lives in a separate repository and uses only the public API, so the library stays C17 with no dependencies. It targets macOS only and is not part of the completion rule below. Start after step 12.
 
-- [ ] **13.1 — Machine and execution controls:** Link the library, define a flat 64 KB machine with a text output address and a key input address, and load a raw binary at a chosen address. Add reset, run, pause, instruction and cycle stepping, registers and a memory view. Emulation runs off the main thread with one owner for the CPU instance.
+Step 13.1 was done early, after step 7.7, to make the core easier to try. It is in `../mos65xx-monitor`.
+
+- [x] **13.1 — Machine and execution controls:** Link the library, define a flat 64 KB machine with a text output address and a key input address, and load a raw binary at a chosen address. Add reset, run, pause, instruction and cycle stepping, registers and a memory view. Emulation runs off the main thread with one owner for the CPU instance.
   **Gate:** A sample binary loads, runs, produces its output and can be paused and stepped; machine tests pass without the UI.
-  - [ ] **13.1.1** App project that links the library, resets the CPU, steps it and shows registers.
-  - [ ] **13.1.2** The 64 KB machine with its text output and key input addresses, with tests.
-  - [ ] **13.1.3** Loading a binary and the memory view.
-  - [ ] **13.1.4** Run and pause with emulation off the main thread.
+  - [x] **13.1.1** App project that links the library, resets the CPU, steps it and shows registers.
+  - [x] **13.1.2** The 64 KB machine with its text output and key input addresses, with tests.
+  - [x] **13.1.3** Loading a binary and the memory view.
+  - [x] **13.1.4** Run and pause with emulation off the main thread.
 - [ ] **13.2 — Editor and assembly:** Edit source files and assemble them by running `ca65` and `ld65` from a local cc65 install, then load the result. Show assembler and linker errors with their source lines, and report a missing tool clearly.
   **Gate:** A sample program goes from source to output; syntax errors and a missing `ca65` are both reported without crashing.
   - [ ] **13.2.1** Run `ca65` and `ld65` on a source file and load the result.

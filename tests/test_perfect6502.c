@@ -258,7 +258,8 @@ static unsigned compare_opcodes(void) {
         const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         int run;
 
-        if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA) {
+        if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
+            info->op != M6502_OP_SRE) {
             continue;
         }
         for (run = 0; run < RUNS_PER_OPCODE; ++run) {

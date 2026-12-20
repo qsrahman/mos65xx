@@ -1597,8 +1597,8 @@ static bool test_memory_modify(void) {
     return true;
 }
 
-/* SLO and RLA in all seven modes, on both sides of a page: the shifted byte is stored and combined
- * with A. */
+/* SLO, RLA and SRE in all seven modes, on both sides of a page: the shifted byte is stored and
+ * combined with A. */
 static bool test_shift_and_combine(void) {
     static const struct {
         m6502_operation_t op;
@@ -1610,6 +1610,9 @@ static bool test_shift_and_combine(void) {
         { M6502_OP_RLA, 0x80, 0xFF, 0x24, 0x00, 0x00, 0x27 }, /* bit 7 to C, a zero result */
         { M6502_OP_RLA, 0x41, 0x93, 0x25, 0x83, 0x83, 0xA4 }, /* C is rotated in */
         { M6502_OP_RLA, 0x40, 0x7F, 0x64, 0x80, 0x00, 0x66 }, /* N and Z follow A, V is kept */
+        { M6502_OP_SRE, 0x01, 0x00, 0x24, 0x00, 0x00, 0x27 }, /* bit 0 to C, a zero result */
+        { M6502_OP_SRE, 0x82, 0x81, 0x25, 0x41, 0xC0, 0xA4 }, /* C is not shifted in */
+        { M6502_OP_SRE, 0x00, 0x80, 0x66, 0x00, 0x80, 0xE4 }, /* N and Z follow A, V is kept */
     };
     unsigned count = 0;
     unsigned opcode;
@@ -1634,7 +1637,7 @@ static bool test_shift_and_combine(void) {
             }
         }
     }
-    CHECK(count == 14 * 3); /* seven encodings of each, three cases */
+    CHECK(count == 21 * 3); /* seven encodings of each, three cases */
     return true;
 }
 
@@ -2264,7 +2267,8 @@ static bool test_rdy_on_every_read_cycle(void) {
         const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         size_t s;
 
-        if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA) {
+        if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
+            info->op != M6502_OP_SRE) {
             continue;
         }
         for (s = 0; s < 4; ++s) {

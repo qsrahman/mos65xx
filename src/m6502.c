@@ -390,6 +390,12 @@ static uint8_t execute_modify(m6502_t* cpu, uint8_t value) {
             cpu->regs.a &= value;
             set_nz(cpu, cpu->regs.a);
             return value;
+        case M6502_OP_SRE:
+            /* LSR on memory, then EOR of the result. */
+            value = shift_right(cpu, value, 0);
+            cpu->regs.a ^= value;
+            set_nz(cpu, cpu->regs.a);
+            return value;
         case M6502_OP_INC:
             value = (uint8_t)(value + 1U);
             break;
@@ -418,6 +424,7 @@ static operation_class_t operation_class(uint8_t opcode) {
         case M6502_OP_DEC:
         case M6502_OP_SLO:
         case M6502_OP_RLA:
+        case M6502_OP_SRE:
             return OPERATION_MODIFY;
         default:
             return OPERATION_READ;
@@ -1157,11 +1164,12 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     const m6502_opcode_info_t* info = m6502_get_opcode_info(cpu->opcode);
 
     /*
-     * Of the undocumented opcodes only SLO and RLA are implemented yet. The others fail without touching the bus, rather than
+     * Of the undocumented opcodes only SLO, RLA and SRE are implemented yet. The others fail without touching the bus, rather than
      * inventing an access or silently fetching again. The stack and control-flow operations have
      * sequences of their own; every other operation follows from its addressing mode.
      */
-    if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA) {
+    if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
+        info->op != M6502_OP_SRE) {
         return M6502_ERROR_INVALID_STATE;
     }
     switch (info->op) {

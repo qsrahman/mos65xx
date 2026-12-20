@@ -437,6 +437,65 @@ static m6502_tick_result_t tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_
     return M6502_TICK_PROGRESS;
 }
 
+/* Each branch tests one flag, for set or for clear. */
+static bool branch_taken(const m6502_t* cpu) {
+    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+        case M6502_OP_BPL:
+            return (cpu->regs.p & 0x80U) == 0;
+        case M6502_OP_BMI:
+            return (cpu->regs.p & 0x80U) != 0;
+        case M6502_OP_BVC:
+            return (cpu->regs.p & 0x40U) == 0;
+        case M6502_OP_BVS:
+            return (cpu->regs.p & 0x40U) != 0;
+        case M6502_OP_BCC:
+            return (cpu->regs.p & 0x01U) == 0;
+        case M6502_OP_BCS:
+            return (cpu->regs.p & 0x01U) != 0;
+        case M6502_OP_BNE:
+            return (cpu->regs.p & 0x02U) == 0;
+        default:
+            return (cpu->regs.p & 0x02U) != 0; /* BEQ */
+    }
+}
+
+/*
+ * Cycle 2 fetches the offset and ends a branch not taken. A taken branch spends cycle 3 reading
+ * the next instruction byte while it adds the offset. A target in another page needs a fourth
+ * cycle, which m6502_tick does not implement yet (plan step 4.2).
+ */
+static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+    uint16_t target;
+
+    if (cpu->step == 1) {
+        if (!fetch_operand(cpu, cycle_out, &value)) {
+            return M6502_TICK_PROGRESS;
+        }
+        if (!branch_taken(cpu)) {
+            cpu->step = 0;
+            return M6502_TICK_INSTRUCTION_COMPLETE;
+        }
+        cpu->data = value;
+        cpu->step = 2;
+        return M6502_TICK_PROGRESS;
+    }
+
+    if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
+    }
+    /* The offset is signed and counts from the instruction after the branch. */
+    target = (uint16_t)(cpu->regs.pc + cpu->data - (cpu->data >= 0x80U ? 0x100 : 0));
+    if ((target & 0xFF00U) != (cpu->regs.pc & 0xFF00U)) {
+        cpu->addr = target;
+        cpu->step = 3;
+        return M6502_TICK_PROGRESS;
+    }
+    cpu->regs.pc = target;
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -533,6 +592,20 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xB1:
         case 0xD1:
             *result_out = tick_indirect_indexed(cpu, cycle_out);
+            break;
+        case 0x10:
+        case 0x30:
+        case 0x50:
+        case 0x70:
+        case 0x90:
+        case 0xB0:
+        case 0xD0:
+        case 0xF0:
+            /* The page-crossing cycle is plan step 4.2; fail rather than run it wrongly. */
+            if (cpu->step == 3) {
+                return M6502_ERROR_INVALID_STATE;
+            }
+            *result_out = tick_branch(cpu, cycle_out);
             break;
         case 0xEA:
             *result_out = tick_nop(cpu, cycle_out);

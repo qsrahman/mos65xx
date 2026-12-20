@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed reads, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed reads, branches within a page, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -32,6 +32,8 @@ m6502_tick
         $B9 $BC $BD $BE $D9 $DD → tick_absolute_indexed (cycles 2 to 4 or 5)
         $01 $21 $41 $A1 $C1   → tick_indexed_indirect (cycles 2 to 6)
         $11 $31 $51 $B1 $D1   → tick_indirect_indexed (cycles 2 to 5 or 6)
+        $10 $30 $50 $70
+        $90 $B0 $D0 $F0 → tick_branch        (cycles 2 and 3)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -334,6 +336,21 @@ $1223: ..   tick 5: dummy read, the carry is still missing
 $1323: 80   tick 6: data read → complete
 ```
 
+### `branch_taken`
+
+Picks the flag and sense from the opcode table: `BPL`/`BMI` test N, `BVC`/`BVS` V, `BCC`/`BCS` C, `BNE`/`BEQ` Z.
+
+### `tick_branch`
+
+Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and moves PC to PC plus the signed offset. If that is in another page, the branch needs a fourth cycle that is not written yet: the target goes to `addr`, and `m6502_tick` returns `M6502_ERROR_INVALID_STATE` without touching the bus.
+
+```text
+Z = 0
+$8000: D0   tick 1: fetch
+$8001: 10   tick 2: operand read, taken, PC → $8002
+$8002: ..   tick 3: dummy read, PC → $8012 → complete
+```
+
 ### `m6502_tick`
 
 The engine. Everything else that runs the CPU goes through it.
@@ -457,6 +474,11 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes, and `CMP` zero page,X, absolute indexed and indirect |
 | `test_bit` | Trace, N, V, Z and untouched registers for `BIT` in zero page and absolute |
 | `test_documented_reads_are_complete` | All 58 documented load, logic, `BIT` and compare opcodes run, in the table's minimum and maximum cycles |
+| `check_branch` | Helper: one branch with its full trace |
+| `test_branch_conditions` | All eight branches, taken and not taken |
+| `test_branch_offsets` | Signed offsets, both page ends and PC wrap |
+| `test_rdy_holds_the_branch_reads` | RDY on cycles 2 and 3 of a taken branch |
+| `test_page_crossing_branch_is_not_implemented` | A crossing branch errors instead of landing wrongly |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

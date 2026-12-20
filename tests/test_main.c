@@ -1515,8 +1515,7 @@ static bool test_stores(void) {
         const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         uint8_t value;
 
-        if (info->undocumented ||
-            (info->mode != M6502_ADDRESSING_ZERO_PAGE && info->mode != M6502_ADDRESSING_ABSOLUTE)) {
+        if (info->undocumented) {
             continue;
         }
         if (info->op == M6502_OP_STA) {
@@ -1533,7 +1532,7 @@ static bool test_stores(void) {
             CHECK(check_write((uint8_t)opcode, side, UINT8_C(0xEE), value, start, start));
         }
     }
-    CHECK(count == 6);
+    CHECK(count == 13);
     return true;
 }
 

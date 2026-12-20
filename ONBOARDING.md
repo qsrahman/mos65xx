@@ -300,7 +300,7 @@ The cycle at the effective address in `addr`: a read followed by `execute_read`,
 
 ### `tick_indexed_access`
 
-The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
+The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
 
 ### `tick_absolute_indexed`
 
@@ -489,7 +489,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_branch_page_crossing` | Forward and backward crossings, `$FFFF` wrap both ways |
 | `expect_cycle` | Helper: append one expected bus cycle |
 | `check_write` | Helper: one store with its full trace |
-| `test_stores` | The six zero-page and absolute stores |
+| `test_stores` | All 13 stores on both sides of their boundary |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

@@ -367,8 +367,8 @@ static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle
 /*
  * The end of an indexed sequence, with cpu->base the unindexed address and cpu->addr the indexed
  * one. The chip first has the index added to the low byte only, so on the cycle numbered by
- * provisional_step it is looking at the base page. With no carry the read is done right there.
- * Otherwise that cycle is a discarded read and the access follows it.
+ * provisional_step it is looking at the base page. A read with no carry is done right there.
+ * Otherwise, and always before a write, that cycle is a discarded read and the access follows it.
  */
 static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                                uint8_t provisional_step) {
@@ -378,7 +378,7 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     if (cpu->step != provisional_step) {
         return tick_access(cpu, cycle_out);
     }
-    if (provisional == cpu->addr) {
+    if (provisional == cpu->addr && operation_class(cpu->opcode) == OPERATION_READ) {
         return tick_access(cpu, cycle_out);
     }
     if (read_cycle(cpu, provisional, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
@@ -624,6 +624,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x15:
         case 0x35:
         case 0x55:
+        case 0x94:
+        case 0x95:
+        case 0x96:
         case 0xB4:
         case 0xB5:
         case 0xB6:
@@ -636,6 +639,8 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x3D:
         case 0x59:
         case 0x5D:
+        case 0x99:
+        case 0x9D:
         case 0xB9:
         case 0xBC:
         case 0xBD:
@@ -647,6 +652,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x01:
         case 0x21:
         case 0x41:
+        case 0x81:
         case 0xA1:
         case 0xC1:
             *result_out = tick_indexed_indirect(cpu, cycle_out);
@@ -654,6 +660,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x11:
         case 0x31:
         case 0x51:
+        case 0x91:
         case 0xB1:
         case 0xD1:
             *result_out = tick_indirect_indexed(cpu, cycle_out);

@@ -94,11 +94,11 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Test exact writes, flags/register preservation, and bus trace for every encoding.
   - [x] **5.1.1** The write cycle, using STA zero page and absolute (`$85 $8D`).
   - [x] **5.1.2** STX and STY, zero page and absolute (`$86 $84 $8E $8C`).
-- [ ] **5.2 — Indexed stores:** Add indexed zero-page, absolute-indexed, indexed-indirect, and indirect-indexed store sequences with required provisional reads.
+- [x] **5.2 — Indexed stores:** Add indexed zero-page, absolute-indexed, indexed-indirect, and indirect-indexed store sequences with required provisional reads.
   **Gate:** Verify fixed cycles and dummy reads both with and without page crossing.
-  - [ ] **5.2.1** Zero-page indexed stores (`$95 $96 $94`).
-  - [ ] **5.2.2** STA absolute,X and absolute,Y (`$9D $99`).
-  - [ ] **5.2.3** STA in both indirect modes (`$81 $91`).
+  - [x] **5.2.1** Zero-page indexed stores (`$95 $96 $94`).
+  - [x] **5.2.2** STA absolute,X and absolute,Y (`$9D $99`).
+  - [x] **5.2.3** STA in both indirect modes (`$81 $91`).
 - [ ] **5.3 — Non-indexed memory RMW:** Implement shifts/rotates and `INC`/`DEC` for accumulator, zero-page, and absolute forms.
   **Gate:** Bus trace proves read, old-value write, and new-value write are separate cycles.
   - [ ] **5.3.1** Accumulator shifts and rotates (`$0A $4A $2A $6A`).

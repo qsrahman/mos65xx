@@ -123,10 +123,10 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **6.2.1** Binary ADC immediate (`$69`).
   - [x] **6.2.2** Binary SBC immediate (`$E9`).
   - [x] **6.2.3** ADC and SBC in the other addressing modes (`$65 $75 $6D $7D $79 $61 $71 $E5 $F5 $ED $FD $F9 $E1 $F1`).
-- [ ] **6.3 — NMOS decimal arithmetic:** Implement NMOS decimal ADC/SBC; do not apply CMOS extra-cycle rules. ARR is implemented and tested with the undocumented instruction group in step 8.3, not as groundwork here.
+- [x] **6.3 — NMOS decimal arithmetic:** Implement NMOS decimal ADC/SBC; do not apply CMOS extra-cycle rules. ARR is implemented and tested with the undocumented instruction group in step 8.3, not as groundwork here.
   **Gate:** Local valid/invalid-BCD vectors pass; run Bruce Clark tests if available and report exact status.
-  - [ ] **6.3.1** NMOS decimal ADC.
-  - [ ] **6.3.2** NMOS decimal SBC.
+  - [x] **6.3.1** NMOS decimal ADC.
+  - [x] **6.3.2** NMOS decimal SBC.
 
 ### 7. Control flow, stack, interrupts, and pins
 

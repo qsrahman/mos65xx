@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, and binary `ADC` and `SBC`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, and `ADC` and `SBC`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -232,13 +232,21 @@ A = $7F, ADC $01, C = 0:  A = $80, N and V set, C clear
 A = $05, SBC $03, C = 1:  A = $05 + $FC + 1 = $02, C set
 ```
 
-### `decimal_arithmetic`
+### `add_decimal`
 
-True for `ADC` or `SBC` with D set. Decimal mode is not written yet, so `m6502_tick` returns `M6502_ERROR_INVALID_STATE` after the opcode fetch.
+NMOS decimal `ADC`. The digits are adjusted in two steps, and the flags are taken at different points: Z from the binary sum, N and V after the low digit only, C at the end. Invalid BCD digits give defined results, and there is no extra cycle.
+
+```text
+D = 1, A = $99, ADC $01, C = 0:  A = $00, C set, N set, Z clear
+```
+
+### `subtract_with_carry`
+
+`SBC`. It always runs `add_with_carry` on the complemented value, which gives the NMOS flags in both modes. With D set it then replaces A with the digit-by-digit difference.
 
 ### `execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, and `ADC` and `SBC` theirs in `add_with_carry`; all three return without the common `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, and `ADC` and `SBC` theirs in `add_with_carry`, `add_decimal` or `subtract_with_carry`; all three return without the common `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
 
 ### `fetch_operand`
 
@@ -528,7 +536,9 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
 | `test_implied_instructions` | Trace, registers and flags for the 18 implied opcodes |
 | `test_binary_arithmetic` | Carry, borrow, overflow, N and Z for `ADC` and `SBC` in all eight modes |
-| `test_decimal_arithmetic_is_not_implemented` | With D set they error instead of adding in binary |
+| `test_decimal_arithmetic` | NMOS decimal results and flags, including invalid BCD digits |
+| `run_immediate`, `signed_high` | Helpers for the exhaustive decimal test |
+| `test_decimal_arithmetic_exhaustively` | Every A, operand and carry against Bruce Clark's Appendix A model |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

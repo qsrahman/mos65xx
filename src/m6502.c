@@ -194,8 +194,7 @@ static void test_bits(m6502_t* cpu, uint8_t value) {
 
 /*
  * Binary addition. V means the two inputs had the same sign and the result does not. SBC is the
- * same adder fed the complement of the value, so C then means no borrow. Decimal mode is plan step
- * 6.3.
+ * same adder fed the complement of the value, so C then means no borrow.
  */
 static void add_with_carry(m6502_t* cpu, uint8_t value) {
     const uint8_t a = cpu->regs.a;
@@ -211,6 +210,60 @@ static void add_with_carry(m6502_t* cpu, uint8_t value) {
     cpu->regs.p = p;
     cpu->regs.a = (uint8_t)sum;
     set_nz(cpu, cpu->regs.a);
+}
+
+/*
+ * NMOS decimal ADC. The flags are not those of the decimal answer: Z follows the binary sum, and N
+ * and V the sum after only the low digit has been adjusted. Invalid BCD digits are not rejected.
+ */
+static void add_decimal(m6502_t* cpu, uint8_t value) {
+    const unsigned a = cpu->regs.a;
+    const unsigned carry = cpu->regs.p & 0x01U;
+    unsigned low = (a & 0x0FU) + (value & 0x0FU) + carry;
+    unsigned sum;
+    uint8_t p = (uint8_t)(cpu->regs.p & 0x3CU);
+
+    if (low > 9U) {
+        low = ((low + 6U) & 0x0FU) + 0x10U;
+    }
+    sum = (a & 0xF0U) + (value & 0xF0U) + low;
+    if (((a + value + carry) & 0xFFU) == 0) {
+        p |= 0x02U;
+    }
+    p |= (uint8_t)(sum & 0x80U);
+    if (((a ^ sum) & (value ^ sum) & 0x80U) != 0) {
+        p |= 0x40U;
+    }
+    if (sum >= 0xA0U) {
+        sum += 0x60U;
+    }
+    if (sum > 0xFFU) {
+        p |= 0x01U;
+    }
+    cpu->regs.p = p;
+    cpu->regs.a = (uint8_t)sum;
+}
+
+/* NMOS SBC sets every flag from the binary subtraction; decimal mode only changes A. */
+static void subtract_with_carry(m6502_t* cpu, uint8_t value) {
+    const int a = cpu->regs.a;
+    const int borrow = (cpu->regs.p & 0x01U) == 0;
+    int low;
+    int result;
+
+    add_with_carry(cpu, (uint8_t)~value);
+    if ((cpu->regs.p & 0x08U) == 0) {
+        return;
+    }
+    low = (a & 0x0F) - (value & 0x0F) - borrow;
+    if (low < 0) {
+        low = ((low - 6) & 0x0F) - 0x10;
+    }
+    result = (a & 0xF0) - (value & 0xF0) + low;
+    if (result < 0) {
+        result -= 0x60;
+    }
+    cpu->regs.a = (uint8_t)((unsigned)result & 0xFFU);
 }
 
 /* What an instruction does with the value it has read. The addressing sequence is separate. */
@@ -250,10 +303,14 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
             test_bits(cpu, value);
             return;
         case M6502_OP_ADC:
-            add_with_carry(cpu, value);
+            if ((cpu->regs.p & 0x08U) != 0) {
+                add_decimal(cpu, value);
+            } else {
+                add_with_carry(cpu, value);
+            }
             return;
         case M6502_OP_SBC:
-            add_with_carry(cpu, (uint8_t)~value);
+            subtract_with_carry(cpu, value);
             return;
         default:
             return;
@@ -714,13 +771,6 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
-/* Decimal ADC and SBC are plan step 6.3; until then they fail instead of adding in binary. */
-static bool decimal_arithmetic(const m6502_t* cpu) {
-    const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
-
-    return (cpu->regs.p & 0x08U) != 0 && (op == M6502_OP_ADC || op == M6502_OP_SBC);
-}
-
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -745,9 +795,6 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
      * An opcode that is not implemented yet fails without touching the bus, rather than inventing
      * an access or silently fetching again.
      */
-    if (decimal_arithmetic(cpu)) {
-        return M6502_ERROR_INVALID_STATE;
-    }
     switch (cpu->opcode) {
         case 0x09:
         case 0x29:

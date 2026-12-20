@@ -1782,27 +1782,123 @@ static bool test_binary_arithmetic(void) {
     return true;
 }
 
-/* Until plan step 6.3, ADC and SBC must stop in decimal mode instead of adding in binary. */
-static bool test_decimal_arithmetic_is_not_implemented(void) {
-    const uint8_t opcodes[] = { UINT8_C(0x69), UINT8_C(0xE9) };
+static bool test_decimal_arithmetic(void) {
+    /* D is set throughout. These are NMOS results, whose flags often disagree with A. */
+    const struct {
+        uint8_t opcode, a, operand, result, p_before, p_after;
+    } cases[] = {
+        { 0x69, 0x09, 0x01, 0x10, 0xEE, 0x2C }, /* low digit carries */
+        { 0x69, 0x58, 0x46, 0x05, 0x2D, 0xED }, /* carry in and out; N and V set */
+        { 0x69, 0x99, 0x01, 0x00, 0x2E, 0xAD }, /* A is 0 but Z is clear and N set */
+        { 0x69, 0x80, 0x80, 0x60, 0xAC, 0x6F }, /* Z set from the binary sum */
+        { 0x69, 0x0F, 0x01, 0x16, 0xEE, 0x2C }, /* invalid digit */
+        { 0x69, 0xFF, 0xFF, 0x55, 0x2D, 0xAD }, /* invalid in both, with carry */
+        { 0xE9, 0x10, 0x01, 0x09, 0xEF, 0x2D }, /* low digit borrows */
+        { 0xE9, 0x42, 0x13, 0x29, 0xEF, 0x2D },
+        { 0xE9, 0x32, 0x02, 0x29, 0x2C, 0x2D }, /* borrow in */
+        { 0xE9, 0x50, 0x50, 0x00, 0xAD, 0x2F }, /* zero */
+        { 0xE9, 0x00, 0x01, 0x99, 0x2F, 0xAC }, /* borrow out */
+        { 0xE9, 0x0A, 0x0B, 0x99, 0x2F, 0xAC }, /* invalid digits */
+    };
     size_t i;
 
-    for (i = 0; i < sizeof opcodes; ++i) {
-        m6502_test_bus_t spy;
-        m6502_test_bus_event_t trace[1];
-        m6502_bus_t bus;
-        m6502_t cpu;
-        m6502_step_result_t step = { 0 };
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        m6502_registers_t start = immediate_start(cases[i].p_before);
+        m6502_registers_t want;
 
-        CHECK(m6502_test_bus_init(&spy, trace, 1));
-        bus = m6502_test_bus_callbacks(&spy);
-        spy.memory[UINT16_C(0x8000)] = opcodes[i];
-        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
-        cpu.regs.pc = UINT16_C(0x8000);
-        cpu.regs.p = UINT8_C(0x2C);
+        start.a = cases[i].a;
+        want = start;
+        want.a = cases[i].result;
+        want.p = cases[i].p_after;
+        /* Decimal mode adds no cycle on the NMOS part, unlike the 65C02. */
+        CHECK(check_immediate(cases[i].opcode, cases[i].operand, start, want));
+        CHECK(check_memory_read((uint8_t)(cases[i].opcode + 4), UINT16_C(0x1234), cases[i].operand,
+                                start, want));
+    }
+    return true;
+}
 
-        CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
-        CHECK(spy.trace_count == 1 && !spy.overflow && cpu.regs.a == 0);
+/* Runs one immediate instruction from $8000 and leaves the registers in cpu. */
+static bool run_immediate(m6502_t* cpu, m6502_test_bus_t* spy, uint8_t opcode, unsigned a,
+                          unsigned operand, unsigned p) {
+    m6502_step_result_t step;
+
+    spy->memory[UINT16_C(0x8000)] = opcode;
+    spy->memory[UINT16_C(0x8001)] = (uint8_t)operand;
+    cpu->regs.pc = UINT16_C(0x8000);
+    cpu->regs.a = (uint8_t)a;
+    cpu->regs.p = (uint8_t)p;
+    CHECK(m6502_step_instruction(cpu, &step) == M6502_OK && step.cycles == 2);
+    return true;
+}
+
+/* The signed value of a byte's high digit, for the model's N and V. */
+static int signed_high(unsigned value) {
+    const int high = (int)(value & 0xF0U);
+
+    return high < 128 ? high : high - 256;
+}
+
+/*
+ * Every A, operand and carry, invalid BCD included, against Bruce Clark's "Decimal Mode",
+ * Appendix A (http://www.6502.org/tutorials/decimal_mode.html). Ported from emu-c64. Z of ADC and
+ * all of SBC's flags must equal those of the same operation in binary mode.
+ */
+static bool test_decimal_arithmetic_exhaustively(void) {
+    static m6502_test_bus_t spy;
+    m6502_bus_t bus;
+    m6502_t cpu;
+    unsigned i;
+
+    /* No trace: a zero capacity only sets the spy's overflow flag, which is not read here. */
+    CHECK(m6502_test_bus_init(&spy, NULL, 0));
+    bus = m6502_test_bus_callbacks(&spy);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+
+    for (i = 0; i < 2U * 256U * 256U; ++i) {
+        const unsigned a = i & 0xFFU;
+        const unsigned m = (i >> 8) & 0xFFU;
+        const unsigned carry = i >> 16;
+        int low = (int)((a & 0x0FU) + (m & 0x0FU) + carry);
+        int sum;
+        int signed_sum;
+        unsigned nv;
+        uint8_t binary_adc;
+        uint8_t binary_sbc;
+
+        CHECK(run_immediate(&cpu, &spy, 0x69, a, m, 0x24U | carry));
+        binary_adc = cpu.regs.p;
+        CHECK(run_immediate(&cpu, &spy, 0xE9, a, m, 0x24U | carry));
+        binary_sbc = cpu.regs.p;
+
+        if (low >= 0x0A) {
+            low = ((low + 6) & 0x0F) + 0x10;
+        }
+        sum = (int)((a & 0xF0U) + (m & 0xF0U)) + low;
+        if (sum >= 0xA0) {
+            sum += 0x60;
+        }
+        signed_sum = signed_high(a) + signed_high(m) + low;
+        nv = ((unsigned)signed_sum & 0x80U) | (signed_sum < -128 || signed_sum > 127 ? 0x40U : 0U);
+
+        CHECK(run_immediate(&cpu, &spy, 0x69, a, m, 0x2CU | carry));
+        CHECK(cpu.regs.a == (sum & 0xFF));
+        CHECK((cpu.regs.p & 0xC0U) == nv);
+        CHECK((cpu.regs.p & 0x01U) == (sum >= 0x100));
+        CHECK((cpu.regs.p & 0x02U) == (binary_adc & 0x02U));
+
+        low = (int)(a & 0x0FU) - (int)(m & 0x0FU) + (int)carry - 1;
+        if (low < 0) {
+            low = ((low - 6 + 32) % 16) - 16;
+        }
+        sum = (int)(a & 0xF0U) - (int)(m & 0xF0U) + low;
+        if (sum < 0) {
+            sum -= 0x60;
+        }
+
+        CHECK(run_immediate(&cpu, &spy, 0xE9, a, m, 0x2CU | carry));
+        CHECK(cpu.regs.a == (sum + 512) % 256);
+        CHECK((cpu.regs.p & 0xC3U) == (binary_sbc & 0xC3U));
     }
     return true;
 }
@@ -1960,9 +2056,9 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_binary_arithmetic() ||
-        !test_decimal_arithmetic_is_not_implemented() || !test_implied_instructions() ||
-        !test_stores() || !test_memory_modify() || !test_accumulator_modify() ||
+        !test_compares() || !test_binary_arithmetic() || !test_decimal_arithmetic() ||
+        !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
+        !test_memory_modify() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

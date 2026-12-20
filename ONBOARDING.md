@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, and the implied instructions. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, and binary `ADC` and `SBC`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -223,9 +223,22 @@ The flags of `BIT`. N and V are bits 7 and 6 of the value read; Z is set if `A &
 A = $01, value $C1:  A & value = $01 → Z clear, N set, V set
 ```
 
+### `add_with_carry`
+
+Binary `ADC`: A plus the value plus C. C is the ninth bit; V is set when both inputs have the same sign and the result has the other one. `SBC` calls it with the value complemented, so C means "no borrow".
+
+```text
+A = $7F, ADC $01, C = 0:  A = $80, N and V set, C clear
+A = $05, SBC $03, C = 1:  A = $05 + $FC + 1 = $02, C set
+```
+
+### `decimal_arithmetic`
+
+True for `ADC` or `SBC` with D set. Decimal mode is not written yet, so `m6502_tick` returns `M6502_ERROR_INVALID_STATE` after the opcode fetch.
+
 ### `execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits` and skips `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, and `ADC` and `SBC` theirs in `add_with_carry`; all three return without the common `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
 
 ### `fetch_operand`
 
@@ -514,6 +527,8 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_accumulator_modify` | The four shifts and rotates on A |
 | `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
 | `test_implied_instructions` | Trace, registers and flags for the 18 implied opcodes |
+| `test_binary_arithmetic` | Carry, borrow, overflow, N and Z for `ADC` and `SBC` in all eight modes |
+| `test_decimal_arithmetic_is_not_implemented` | With D set they error instead of adding in binary |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

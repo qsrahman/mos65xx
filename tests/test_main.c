@@ -1736,6 +1736,77 @@ static bool test_implied_instructions(void) {
     return true;
 }
 
+static bool test_binary_arithmetic(void) {
+    /*
+     * ADC and SBC with D clear. Before each case N, V, Z are opposite to the result; I stays set
+     * and D clear to show that they are left alone.
+     */
+    const struct {
+        uint8_t opcode, a, operand, result, p_before, p_after;
+    } cases[] = {
+        { 0x69, 0x01, 0x01, 0x02, 0xE6, 0x24 }, /* plain */
+        { 0x69, 0x01, 0x01, 0x03, 0xE7, 0x24 }, /* carry in */
+        { 0x69, 0xFF, 0x01, 0x00, 0xE4, 0x27 }, /* carry out, zero */
+        { 0x69, 0x7F, 0x01, 0x80, 0x26, 0xE4 }, /* positive overflow */
+        { 0x69, 0x80, 0x80, 0x00, 0xA4, 0x67 }, /* negative overflow to zero */
+        { 0x69, 0x80, 0xFF, 0x7F, 0xA6, 0x65 }, /* negative overflow */
+        { 0x69, 0xFF, 0xFF, 0xFF, 0x67, 0xA5 }, /* carry without overflow */
+        { 0xE9, 0x05, 0x03, 0x02, 0xE7, 0x25 }, /* no borrow */
+        { 0xE9, 0x05, 0x03, 0x01, 0xE6, 0x25 }, /* borrow in */
+        { 0xE9, 0x42, 0x42, 0x00, 0xE5, 0x27 }, /* zero */
+        { 0xE9, 0x00, 0x01, 0xFF, 0x67, 0xA4 }, /* borrow out */
+        { 0xE9, 0x00, 0x00, 0xFF, 0x66, 0xA4 }, /* borrow in wraps */
+        { 0xE9, 0x80, 0x01, 0x7F, 0xA7, 0x65 }, /* negative minus positive overflows */
+        { 0xE9, 0x7F, 0xFF, 0x80, 0x27, 0xE4 }, /* positive minus negative overflows */
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        m6502_registers_t start = immediate_start(cases[i].p_before);
+        m6502_registers_t want;
+
+        start.a = cases[i].a;
+        want = start;
+        want.a = cases[i].result;
+        want.p = cases[i].p_after;
+        CHECK(check_immediate(cases[i].opcode, cases[i].operand, start, want));
+        CHECK(check_memory_read((uint8_t)(cases[i].opcode - 4), UINT16_C(0x0010), cases[i].operand,
+                                start, want));
+        CHECK(check_memory_read((uint8_t)(cases[i].opcode + 4), UINT16_C(0x1234), cases[i].operand,
+                                start, want));
+        CHECK(check_read((uint8_t)(cases[i].opcode + 12), UINT16_C(0x00F0), UINT16_C(0x0012),
+                         cases[i].operand, start, want));
+        CHECK(check_absolute_indexed(cases[i].opcode, cases[i].operand, start, want));
+        CHECK(check_indirect(cases[i].opcode, cases[i].operand, start, want));
+    }
+    return true;
+}
+
+/* Until plan step 6.3, ADC and SBC must stop in decimal mode instead of adding in binary. */
+static bool test_decimal_arithmetic_is_not_implemented(void) {
+    const uint8_t opcodes[] = { UINT8_C(0x69), UINT8_C(0xE9) };
+    size_t i;
+
+    for (i = 0; i < sizeof opcodes; ++i) {
+        m6502_test_bus_t spy;
+        m6502_test_bus_event_t trace[1];
+        m6502_bus_t bus;
+        m6502_t cpu;
+        m6502_step_result_t step = { 0 };
+
+        CHECK(m6502_test_bus_init(&spy, trace, 1));
+        bus = m6502_test_bus_callbacks(&spy);
+        spy.memory[UINT16_C(0x8000)] = opcodes[i];
+        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+        cpu.regs.pc = UINT16_C(0x8000);
+        cpu.regs.p = UINT8_C(0x2C);
+
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
+        CHECK(spy.trace_count == 1 && !spy.overflow && cpu.regs.a == 0);
+    }
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -1889,8 +1960,9 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_accumulator_modify() ||
+        !test_compares() || !test_binary_arithmetic() ||
+        !test_decimal_arithmetic_is_not_implemented() || !test_implied_instructions() ||
+        !test_stores() || !test_memory_modify() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

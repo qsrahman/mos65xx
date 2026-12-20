@@ -118,11 +118,11 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **6.1.2** TSX and TXS (`$BA $9A`).
   - [x] **6.1.3** INX, INY, DEX and DEY (`$E8 $C8 $CA $88`).
   - [x] **6.1.4** Flag set and clear instructions (`$18 $38 $58 $78 $D8 $F8 $B8`).
-- [ ] **6.2 — Binary ADC/SBC:** Implement binary arithmetic and comparison edge cases, preserving unrelated status bits.
+- [x] **6.2 — Binary ADC/SBC:** Implement binary arithmetic and comparison edge cases, preserving unrelated status bits.
   **Gate:** Focused tests cover carry, borrow, overflow, and N/Z.
-  - [ ] **6.2.1** Binary ADC immediate (`$69`).
-  - [ ] **6.2.2** Binary SBC immediate (`$E9`).
-  - [ ] **6.2.3** ADC and SBC in the other addressing modes (`$65 $75 $6D $7D $79 $61 $71 $E5 $F5 $ED $FD $F9 $E1 $F1`).
+  - [x] **6.2.1** Binary ADC immediate (`$69`).
+  - [x] **6.2.2** Binary SBC immediate (`$E9`).
+  - [x] **6.2.3** ADC and SBC in the other addressing modes (`$65 $75 $6D $7D $79 $61 $71 $E5 $F5 $ED $FD $F9 $E1 $F1`).
 - [ ] **6.3 — NMOS decimal arithmetic:** Implement NMOS decimal ADC/SBC; do not apply CMOS extra-cycle rules. ARR is implemented and tested with the undocumented instruction group in step 8.3, not as groundwork here.
   **Gate:** Local valid/invalid-BCD vectors pass; run Bruce Clark tests if available and report exact status.
   - [ ] **6.3.1** NMOS decimal ADC.

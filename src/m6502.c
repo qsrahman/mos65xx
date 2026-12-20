@@ -192,6 +192,27 @@ static void test_bits(m6502_t* cpu, uint8_t value) {
     cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0xC0)));
 }
 
+/*
+ * Binary addition. V means the two inputs had the same sign and the result does not. SBC is the
+ * same adder fed the complement of the value, so C then means no borrow. Decimal mode is plan step
+ * 6.3.
+ */
+static void add_with_carry(m6502_t* cpu, uint8_t value) {
+    const uint8_t a = cpu->regs.a;
+    const unsigned sum = (unsigned)a + value + (cpu->regs.p & 0x01U);
+    uint8_t p = (uint8_t)(cpu->regs.p & 0xBEU);
+
+    if (sum > 0xFFU) {
+        p |= 0x01U;
+    }
+    if (((a ^ sum) & (value ^ sum) & 0x80U) != 0) {
+        p |= 0x40U;
+    }
+    cpu->regs.p = p;
+    cpu->regs.a = (uint8_t)sum;
+    set_nz(cpu, cpu->regs.a);
+}
+
 /* What an instruction does with the value it has read. The addressing sequence is separate. */
 static void execute_read(m6502_t* cpu, uint8_t value) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
@@ -227,6 +248,12 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
             break;
         case M6502_OP_BIT:
             test_bits(cpu, value);
+            return;
+        case M6502_OP_ADC:
+            add_with_carry(cpu, value);
+            return;
+        case M6502_OP_SBC:
+            add_with_carry(cpu, (uint8_t)~value);
             return;
         default:
             return;
@@ -687,6 +714,13 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/* Decimal ADC and SBC are plan step 6.3; until then they fail instead of adding in binary. */
+static bool decimal_arithmetic(const m6502_t* cpu) {
+    const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
+
+    return (cpu->regs.p & 0x08U) != 0 && (op == M6502_OP_ADC || op == M6502_OP_SBC);
+}
+
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -711,16 +745,21 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
      * An opcode that is not implemented yet fails without touching the bus, rather than inventing
      * an access or silently fetching again.
      */
+    if (decimal_arithmetic(cpu)) {
+        return M6502_ERROR_INVALID_STATE;
+    }
     switch (cpu->opcode) {
         case 0x09:
         case 0x29:
         case 0x49:
+        case 0x69:
         case 0xA0:
         case 0xA2:
         case 0xA9:
         case 0xC0:
         case 0xC9:
         case 0xE0:
+        case 0xE9:
             *result_out = tick_immediate(cpu, cycle_out);
             break;
         case 0x05:
@@ -730,6 +769,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x26:
         case 0x45:
         case 0x46:
+        case 0x65:
         case 0x66:
         case 0x84:
         case 0x85:
@@ -741,6 +781,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xC5:
         case 0xC6:
         case 0xE4:
+        case 0xE5:
         case 0xE6:
             *result_out = tick_zeropage(cpu, cycle_out);
             break;
@@ -751,6 +792,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x2E:
         case 0x4D:
         case 0x4E:
+        case 0x6D:
         case 0x6E:
         case 0x8C:
         case 0x8D:
@@ -762,6 +804,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xCD:
         case 0xCE:
         case 0xEC:
+        case 0xED:
         case 0xEE:
             *result_out = tick_absolute(cpu, cycle_out);
             break;
@@ -771,6 +814,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x36:
         case 0x55:
         case 0x56:
+        case 0x75:
         case 0x76:
         case 0x94:
         case 0x95:
@@ -780,6 +824,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xB6:
         case 0xD5:
         case 0xD6:
+        case 0xF5:
         case 0xF6:
             *result_out = tick_zeropage_indexed(cpu, cycle_out);
             break;
@@ -792,6 +837,8 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x59:
         case 0x5D:
         case 0x5E:
+        case 0x79:
+        case 0x7D:
         case 0x7E:
         case 0x99:
         case 0x9D:
@@ -802,23 +849,29 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xD9:
         case 0xDD:
         case 0xDE:
+        case 0xF9:
+        case 0xFD:
         case 0xFE:
             *result_out = tick_absolute_indexed(cpu, cycle_out);
             break;
         case 0x01:
         case 0x21:
         case 0x41:
+        case 0x61:
         case 0x81:
         case 0xA1:
         case 0xC1:
+        case 0xE1:
             *result_out = tick_indexed_indirect(cpu, cycle_out);
             break;
         case 0x11:
         case 0x31:
         case 0x51:
+        case 0x71:
         case 0x91:
         case 0xB1:
         case 0xD1:
+        case 0xF1:
             *result_out = tick_indirect_indexed(cpu, cycle_out);
             break;
         case 0x10:

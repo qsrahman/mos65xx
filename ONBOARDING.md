@@ -643,6 +643,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `v_after_so`, `test_so_sets_v` | The first SO edge that leaves V set after each instruction that writes V |
 | `test_so_edge_only_and_no_extra_cycle` | Only the falling edge sets V, and it costs no cycle |
 | `test_interrupt_results_and_reset` | SYNC, step outcome, and reset dropping NMI |
+| `access_t`, `check_accesses`, `test_control_sequences_together` | Reset, stack, control flow, NMI, BRK and IRQ back to back with every bus access checked, then a reset in the middle of `JSR` |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

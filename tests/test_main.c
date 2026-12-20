@@ -2579,6 +2579,227 @@ static bool test_interrupt_results_and_reset(void) {
     return true;
 }
 
+/* One bus cycle of a trace: data is the byte written, or ANY_READ for a read. */
+typedef struct {
+    uint16_t addr;
+    int data;
+} access_t;
+
+#define ANY_READ (-1)
+
+static bool check_accesses(const m6502_test_bus_t* spy, size_t from, const access_t* expected,
+                           size_t count) {
+    size_t i;
+
+    CHECK(spy->trace_count == from + count);
+    for (i = 0; i < count; ++i) {
+        const m6502_test_bus_event_t* got = &spy->trace[from + i];
+
+        CHECK(got->addr == expected[i].addr);
+        CHECK(got->rw == (expected[i].data == ANY_READ ? M6502_BUS_READ : M6502_BUS_WRITE));
+        CHECK(expected[i].data == ANY_READ || got->data == expected[i].data);
+    }
+    return true;
+}
+
+/*
+ * Reset, stack, control flow and interrupts back to back in one program, one instruction or entry per
+ * step, so that each sequence starts in the state the one before it left.
+ */
+static bool test_control_sequences_together(void) {
+    static const uint8_t program[] = {
+        0xA2, 0xFF,       /* $8000 LDX #$FF */
+        0x9A,             /* TXS */
+        0x58,             /* CLI */
+        0x20, 0x10, 0x80, /* $8004 JSR $8010 */
+        0x08,             /* $8007 PHP */
+        0x28,             /* PLP */
+        0x00, 0xEA,       /* $8009 BRK */
+        0x4C, 0x0B, 0x80, /* $800B JMP $800B */
+        0xEA, 0xEA,       /*       padding */
+        0x48,             /* $8010 PHA */
+        0x68,             /* PLA */
+        0xF0, 0x00,       /* BEQ, taken */
+        0x60,             /* $8014 RTS */
+    };
+    static const struct {
+        bool irq, nmi;
+        unsigned cycles;
+        m6502_step_outcome_t outcome;
+        uint16_t pc;
+        uint8_t sp;
+    } steps[] = {
+#define DONE M6502_STEP_INSTRUCTION_COMPLETE
+#define ENTRY M6502_STEP_INTERRUPT_COMPLETE
+        { false, false, 7, ENTRY, 0x8000, 0xFD }, /* reset */
+        { false, false, 2, DONE, 0x8002, 0xFD },  /* LDX */
+        { false, false, 2, DONE, 0x8003, 0xFF },  /* TXS */
+        { false, false, 2, DONE, 0x8004, 0xFF },  /* CLI */
+        { false, false, 6, DONE, 0x8010, 0xFD },  /* JSR */
+        { false, false, 3, DONE, 0x8011, 0xFC },  /* PHA */
+        { false, false, 4, DONE, 0x8012, 0xFD },  /* PLA */
+        { false, false, 3, DONE, 0x8014, 0xFD },  /* BEQ */
+        { false, false, 6, DONE, 0x8007, 0xFF },  /* RTS */
+        { false, true, 3, DONE, 0x8008, 0xFE },   /* PHP, which sees the NMI */
+        { false, true, 7, ENTRY, 0xA000, 0xFB },  /* NMI */
+        { false, false, 6, DONE, 0x8008, 0xFE },  /* RTI */
+        { false, false, 4, DONE, 0x8009, 0xFF },  /* PLP */
+        { true, false, 7, DONE, 0x9000, 0xFC },   /* BRK, with IRQ arriving too late for it */
+        { true, false, 6, DONE, 0x800B, 0xFF },   /* RTI clears I */
+        { true, false, 7, ENTRY, 0x9000, 0xFC },  /* IRQ at once */
+        { false, false, 6, DONE, 0x800B, 0xFF },  /* RTI */
+        { false, false, 3, DONE, 0x800B, 0xFF },  /* JMP */
+#undef DONE
+#undef ENTRY
+    };
+    static const access_t expected[] = {
+        /* reset */
+        { 0x0000, ANY_READ },
+        { 0x0000, ANY_READ },
+        { 0x0100, ANY_READ },
+        { 0x01FF, ANY_READ },
+        { 0x01FE, ANY_READ },
+        { 0xFFFC, ANY_READ },
+        { 0xFFFD, ANY_READ },
+        /* LDX, TXS, CLI */
+        { 0x8000, ANY_READ },
+        { 0x8001, ANY_READ },
+        { 0x8002, ANY_READ },
+        { 0x8003, ANY_READ },
+        { 0x8003, ANY_READ },
+        { 0x8004, ANY_READ },
+        /* JSR */
+        { 0x8004, ANY_READ },
+        { 0x8005, ANY_READ },
+        { 0x01FF, ANY_READ },
+        { 0x01FF, 0x80 },
+        { 0x01FE, 0x06 },
+        { 0x8006, ANY_READ },
+        /* PHA, PLA, BEQ */
+        { 0x8010, ANY_READ },
+        { 0x8011, ANY_READ },
+        { 0x01FD, 0x00 },
+        { 0x8011, ANY_READ },
+        { 0x8012, ANY_READ },
+        { 0x01FC, ANY_READ },
+        { 0x01FD, ANY_READ },
+        { 0x8012, ANY_READ },
+        { 0x8013, ANY_READ },
+        { 0x8014, ANY_READ },
+        /* RTS */
+        { 0x8014, ANY_READ },
+        { 0x8015, ANY_READ },
+        { 0x01FD, ANY_READ },
+        { 0x01FE, ANY_READ },
+        { 0x01FF, ANY_READ },
+        { 0x8006, ANY_READ },
+        /* PHP */
+        { 0x8007, ANY_READ },
+        { 0x8008, ANY_READ },
+        { 0x01FF, 0x32 },
+        /* NMI */
+        { 0x8008, ANY_READ },
+        { 0x8008, ANY_READ },
+        { 0x01FE, 0x80 },
+        { 0x01FD, 0x08 },
+        { 0x01FC, 0x22 },
+        { 0xFFFA, ANY_READ },
+        { 0xFFFB, ANY_READ },
+        /* RTI */
+        { 0xA000, ANY_READ },
+        { 0xA001, ANY_READ },
+        { 0x01FB, ANY_READ },
+        { 0x01FC, ANY_READ },
+        { 0x01FD, ANY_READ },
+        { 0x01FE, ANY_READ },
+        /* PLP */
+        { 0x8008, ANY_READ },
+        { 0x8009, ANY_READ },
+        { 0x01FE, ANY_READ },
+        { 0x01FF, ANY_READ },
+        /* BRK */
+        { 0x8009, ANY_READ },
+        { 0x800A, ANY_READ },
+        { 0x01FF, 0x80 },
+        { 0x01FE, 0x0B },
+        { 0x01FD, 0x32 },
+        { 0xFFFE, ANY_READ },
+        { 0xFFFF, ANY_READ },
+        /* RTI */
+        { 0x9000, ANY_READ },
+        { 0x9001, ANY_READ },
+        { 0x01FC, ANY_READ },
+        { 0x01FD, ANY_READ },
+        { 0x01FE, ANY_READ },
+        { 0x01FF, ANY_READ },
+        /* IRQ */
+        { 0x800B, ANY_READ },
+        { 0x800B, ANY_READ },
+        { 0x01FF, 0x80 },
+        { 0x01FE, 0x0B },
+        { 0x01FD, 0x22 },
+        { 0xFFFE, ANY_READ },
+        { 0xFFFF, ANY_READ },
+        /* RTI, JMP */
+        { 0x9000, ANY_READ },
+        { 0x9001, ANY_READ },
+        { 0x01FC, ANY_READ },
+        { 0x01FD, ANY_READ },
+        { 0x01FE, ANY_READ },
+        { 0x01FF, ANY_READ },
+        { 0x800B, ANY_READ },
+        { 0x800C, ANY_READ },
+        { 0x800D, ANY_READ },
+    };
+    /* A reset in the middle of JSR, after its first push: three stack reads, no writes. */
+    static const access_t interrupted[] = {
+        { 0x8004, ANY_READ }, { 0x8005, ANY_READ }, { 0x01FF, ANY_READ }, { 0x01FF, 0x80 },
+        { 0x8006, ANY_READ }, { 0x8006, ANY_READ }, { 0x01FE, ANY_READ }, { 0x01FD, ANY_READ },
+        { 0x01FC, ANY_READ }, { 0xFFFC, ANY_READ }, { 0xFFFD, ANY_READ }, { 0x8000, ANY_READ },
+    };
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_event_t trace[128];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_step_result_t step;
+    m6502_tick_result_t result;
+    size_t before;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, COUNT(trace)));
+    bus = m6502_test_bus_callbacks(&spy);
+    memcpy(&spy.memory[0x8000], program, sizeof program);
+    spy.memory[0x9000] = 0x40; /* RTI */
+    spy.memory[0xA000] = 0x40;
+    spy.memory[0xFFFB] = 0xA0;
+    spy.memory[0xFFFD] = 0x80;
+    spy.memory[0xFFFF] = 0x90;
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    CHECK(m6502_reset(&cpu) == M6502_OK);
+    for (i = 0; i < COUNT(steps); ++i) {
+        CHECK(m6502_set_irq_line(&cpu, steps[i].irq) == M6502_OK);
+        CHECK(m6502_set_nmi_line(&cpu, steps[i].nmi) == M6502_OK);
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK);
+        CHECK(step.cycles == steps[i].cycles && step.outcome == steps[i].outcome);
+        CHECK(cpu.regs.pc == steps[i].pc && cpu.regs.sp == steps[i].sp);
+    }
+    CHECK(check_accesses(&spy, 0, expected, COUNT(expected)));
+
+    before = spy.trace_count;
+    cpu.regs.pc = 0x8004;
+    for (i = 0; i < 4; ++i) {
+        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    }
+    CHECK(m6502_reset(&cpu) == M6502_OK);
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 7);
+    CHECK(cpu.regs.pc == 0x8000 && cpu.regs.sp == 0xFB);
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    CHECK(check_accesses(&spy, before, interrupted, COUNT(interrupted)));
+    return true;
+}
+
+#undef ANY_READ
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -2739,7 +2960,7 @@ int main(void) {
         !test_subroutines() || !test_brk_and_rti() || !test_rdy_during_stack_sequences() ||
         !test_rdy_on_every_read_cycle() || !test_irq_entry_and_polling() || !test_nmi_entry() ||
         !test_branch_polling() || !test_nmi_during_an_interrupt_sequence() ||
-        !test_interrupts_with_rdy() || !test_so_sets_v() ||
+        !test_interrupts_with_rdy() || !test_so_sets_v() || !test_control_sequences_together() ||
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||

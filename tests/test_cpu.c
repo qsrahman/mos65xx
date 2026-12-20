@@ -174,7 +174,7 @@ bool test_opcode_table(void) {
  * A=$55, X=Y=$22, SP=$44, and $F0 wherever an addressing mode can reach, so that each operation
  * has one result whatever its mode. Every indexed address and every branch crosses a page.
  */
-typedef enum { NONE, READ, WRITE, MODIFY, SPECIAL } audit_class_t;
+typedef enum { NONE, READ, WRITE, MODIFY, MASKED, SPECIAL } audit_class_t;
 
 typedef struct {
     uint8_t opcode;
@@ -451,6 +451,8 @@ static const audit_t audit[] = {
       0x8002, 0x00 },
     { 0x8A, M6502_OP_TXA, M6502_ADDRESSING_IMPLIED, NONE, 0x24, 0x22, 0x22, 0x22, 0x44, 0x24,
       0x8001, 0x00 },
+    { 0x8B, M6502_OP_XAA, M6502_ADDRESSING_IMMEDIATE, READ, 0x24, 0x20, 0x22, 0x22, 0x44,
+      0x24, 0x8002, 0x00 },
     { 0x8C, M6502_OP_STY, M6502_ADDRESSING_ABSOLUTE, WRITE, 0x24, 0x55, 0x22, 0x22, 0x44, 0x24,
       0x8003, 0x22 },
     { 0x8D, M6502_OP_STA, M6502_ADDRESSING_ABSOLUTE, WRITE, 0x24, 0x55, 0x22, 0x22, 0x44, 0x24,
@@ -463,6 +465,8 @@ static const audit_t audit[] = {
       0x7FF2, 0x00 },
     { 0x91, M6502_OP_STA, M6502_ADDRESSING_INDIRECT_INDEXED, WRITE, 0x24, 0x55, 0x22, 0x22, 0x44,
       0x24, 0x8002, 0x55 },
+    { 0x93, M6502_OP_AHX, M6502_ADDRESSING_INDIRECT_INDEXED, MASKED, 0x24, 0x55, 0x22, 0x22, 0x44,
+      0x24, 0x8002, 0x00 },
     { 0x94, M6502_OP_STY, M6502_ADDRESSING_ZERO_PAGE_X, WRITE, 0x24, 0x55, 0x22, 0x22, 0x44, 0x24,
       0x8002, 0x22 },
     { 0x95, M6502_OP_STA, M6502_ADDRESSING_ZERO_PAGE_X, WRITE, 0x24, 0x55, 0x22, 0x22, 0x44, 0x24,
@@ -477,8 +481,16 @@ static const audit_t audit[] = {
       0x8003, 0x55 },
     { 0x9A, M6502_OP_TXS, M6502_ADDRESSING_IMPLIED, NONE, 0x24, 0x55, 0x22, 0x22, 0x22, 0x24,
       0x8001, 0x00 },
+    { 0x9B, M6502_OP_TAS, M6502_ADDRESSING_ABSOLUTE_Y, MASKED, 0x24, 0x55, 0x22, 0x22, 0x00,
+      0x24, 0x8003, 0x00 },
+    { 0x9C, M6502_OP_SHY, M6502_ADDRESSING_ABSOLUTE_X, MASKED, 0x24, 0x55, 0x22, 0x22, 0x44,
+      0x24, 0x8003, 0x02 },
     { 0x9D, M6502_OP_STA, M6502_ADDRESSING_ABSOLUTE_X, WRITE, 0x24, 0x55, 0x22, 0x22, 0x44, 0x24,
       0x8003, 0x55 },
+    { 0x9E, M6502_OP_SHX, M6502_ADDRESSING_ABSOLUTE_Y, MASKED, 0x24, 0x55, 0x22, 0x22, 0x44,
+      0x24, 0x8003, 0x02 },
+    { 0x9F, M6502_OP_AHX, M6502_ADDRESSING_ABSOLUTE_Y, MASKED, 0x24, 0x55, 0x22, 0x22, 0x44,
+      0x24, 0x8003, 0x00 },
     { 0xA0, M6502_OP_LDY, M6502_ADDRESSING_IMMEDIATE, READ, 0x24, 0x55, 0x22, 0xF0, 0x44, 0xA4,
       0x8002, 0x00 },
     { 0xA1, M6502_OP_LDA, M6502_ADDRESSING_INDEXED_INDIRECT, READ, 0x24, 0xF0, 0x22, 0x22, 0x44,
@@ -501,6 +513,8 @@ static const audit_t audit[] = {
       0x8002, 0x00 },
     { 0xAA, M6502_OP_TAX, M6502_ADDRESSING_IMPLIED, NONE, 0x24, 0x55, 0x55, 0x22, 0x44, 0x24,
       0x8001, 0x00 },
+    { 0xAB, M6502_OP_LXA, M6502_ADDRESSING_IMMEDIATE, READ, 0x24, 0xF0, 0xF0, 0x22, 0x44,
+      0xA4, 0x8002, 0x00 },
     { 0xAC, M6502_OP_LDY, M6502_ADDRESSING_ABSOLUTE, READ, 0x24, 0x55, 0x22, 0xF0, 0x44, 0xA4,
       0x8003, 0x00 },
     { 0xAD, M6502_OP_LDA, M6502_ADDRESSING_ABSOLUTE, READ, 0x24, 0xF0, 0x22, 0x22, 0x44, 0xA4,
@@ -529,6 +543,8 @@ static const audit_t audit[] = {
       0x8003, 0x00 },
     { 0xBA, M6502_OP_TSX, M6502_ADDRESSING_IMPLIED, NONE, 0x24, 0x55, 0x44, 0x22, 0x44, 0x24,
       0x8001, 0x00 },
+    { 0xBB, M6502_OP_LAS, M6502_ADDRESSING_ABSOLUTE_Y, READ, 0x24, 0x40, 0x40, 0x22, 0x40,
+      0x24, 0x8003, 0x00 },
     { 0xBC, M6502_OP_LDY, M6502_ADDRESSING_ABSOLUTE_X, READ, 0x24, 0x55, 0x22, 0xF0, 0x44, 0xA4,
       0x8003, 0x00 },
     { 0xBD, M6502_OP_LDA, M6502_ADDRESSING_ABSOLUTE_X, READ, 0x24, 0xF0, 0x22, 0x22, 0x44, 0xA4,
@@ -709,6 +725,12 @@ static size_t addressed_cycles(const audit_t* row, cycle_t* out) {
     for (i = 0; i < addressing[m].count; ++i) {
         out[n++] = (cycle_t){ addressing[m].before[i], -1 };
     }
+    if (row->kind == MASKED) {
+        /* Every row here crosses a page, so the stored byte is also the address's high byte. */
+        out[n++] = (cycle_t){ (uint16_t)((row->stored << 8) | (addressing[m].effective & 0x00FF)),
+                              row->stored };
+        return n;
+    }
     out[n++] = (cycle_t){ addressing[m].effective, row->kind == WRITE ? row->stored : -1 };
     if (row->kind == MODIFY) {
         out[n++] = (cycle_t){ addressing[m].effective, 0xF0 };
@@ -799,7 +821,7 @@ static bool check_encoding(const audit_t* row) {
     cpu.regs = (m6502_registers_t){
         .a = 0x55, .x = 0x22, .y = 0x22, .sp = 0x44, .p = row->p_in, .pc = 0x8000
     };
-    if (info->op != row->op || info->mode != row->mode || !m6502_test_implemented(row->opcode) ||
+    if (info->op != row->op || info->mode != row->mode || info->op == M6502_OP_KIL ||
         m6502_step_instruction(&cpu, &step) != M6502_OK ||
         step.outcome != M6502_STEP_INSTRUCTION_COMPLETE || step.cycles != count ||
         spy.trace_count != count || spy.overflow) {
@@ -817,7 +839,7 @@ static bool check_encoding(const audit_t* row) {
            cpu.regs.sp == row->sp && cpu.regs.p == row->p && cpu.regs.pc == row->pc;
 }
 
-/* Each implemented encoding has a row, and each row passes. */
+/* Each encoding but the JAMs, which never complete, has a row, and each row passes. */
 bool test_documented_opcodes(void) {
     bool seen[256] = { false };
     bool passed = true;
@@ -833,7 +855,7 @@ bool test_documented_opcodes(void) {
         }
     }
     for (opcode = 0; opcode < 256; ++opcode) {
-        if (seen[opcode] != m6502_test_implemented((uint8_t)opcode)) {
+        if (seen[opcode] == (m6502_get_opcode_info((uint8_t)opcode)->op == M6502_OP_KIL)) {
             fprintf(stderr, "opcode $%02X: audit and table disagree\n", (unsigned)opcode);
             passed = false;
         }

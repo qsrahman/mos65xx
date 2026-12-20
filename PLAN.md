@@ -198,21 +198,22 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 ### 9. Unstable instructions and JAM
 
-- [ ] **9.1 — Configurable immediate instability:** Apply the `unstable_magic` setting from step 1.2 in the canonical XAA/LXA formulas.
+- [x] **9.1 — Configurable immediate instability:** Apply the `unstable_magic` setting from step 1.2 in the canonical XAA/LXA formulas.
   **Gate:** Test `$EE`, `$00`, `$FF`, and an intermediate value for both immediate opcodes.
-  - [ ] **9.1.1** XAA (`$8B`).
-  - [ ] **9.1.2** LXA (`$AB`).
-- [ ] **9.2 — Silicon-sensitive LAS:** Implement `$BB` LAS using `A = X = SP = memory_value & old_SP`, setting N/Z and preserving other flags.
+  - [x] **9.1.1** XAA (`$8B`). Matches SingleStepTests with `$EE`, and perfect6502 with `$00`.
+  - [x] **9.1.2** LXA (`$AB`). Matches SingleStepTests with `$EE`, and perfect6502 with `$00`.
+- [x] **9.2 — Silicon-sensitive LAS:** Implement `$BB` LAS using `A = X = SP = memory_value & old_SP`, setting N/Z and preserving other flags.
   **Gate:** Verify the exact bus trace, result and flag behavior; report that physical parts may differ.
-- [ ] **9.3 — High-byte-masked stores:** Implement AHX/TAS/SHX/SHY data masking and page-cross address corruption using the specified latches.
+  **Result:** matches SingleStepTests. perfect6502 `09fc542` leaves SP unchanged for `LAS`, so it is not compared there.
+- [x] **9.3 — High-byte-masked stores:** Implement AHX/TAS/SHX/SHY data masking and page-cross address corruption using the specified latches.
   **Gate:** Each encoding has crossing and non-crossing bus/data tests.
-  - [ ] **9.3.1** SHX and SHY (`$9E $9C`).
-  - [ ] **9.3.2** AHX (`$9F $93`).
-  - [ ] **9.3.3** TAS (`$9B`).
-- [ ] **9.4 — JAM state:** Implement all 12 JAM/KIL bytes; each locked tick follows the `SPECS.md` §10.7 read sequence through the bus callback and reports JAM access metadata. Implement reset recovery and IRQ/NMI immunity.
+  - [x] **9.3.1** SHX and SHY (`$9E $9C`). Match SingleStepTests, and perfect6502 with RDY high.
+  - [x] **9.3.2** AHX (`$9F $93`). Match SingleStepTests, and perfect6502 with RDY high.
+  - [x] **9.3.3** TAS (`$9B`). Matches SingleStepTests, and perfect6502 with RDY high.
+- [x] **9.4 — JAM state:** Implement all 12 JAM/KIL bytes; each locked tick follows the `SPECS.md` §10.7 read sequence through the bus callback and reports JAM access metadata. Implement reset recovery and IRQ/NMI immunity.
   **Gate:** Test each opcode and every state-transition requirement.
-  - [ ] **9.4.1** Entering JAM and the locked reads (`$02 $12 $22 $32 $42 $52 $62 $72 $92 $B2 $D2 $F2`).
-  - [ ] **9.4.2** Reset recovery, interrupt immunity and wrapper behavior while jammed.
+  - [x] **9.4.1** Entering JAM and the locked reads (`$02 $12 $22 $32 $42 $52 $62 $72 $92 $B2 $D2 $F2`). Match SingleStepTests and perfect6502.
+  - [x] **9.4.2** Reset recovery, interrupt immunity and wrapper behavior while jammed.
 
 ### 10. Exhaustive compatibility validation
 

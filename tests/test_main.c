@@ -305,13 +305,6 @@ static bool test_fetch_starts_an_instruction(void) {
     CHECK(result == M6502_TICK_PROGRESS);
     CHECK(cpu.regs.pc == UINT16_C(0x8001) && cpu.opcode == UINT8_C(0x8B) && cpu.step == 1);
 
-    /* $8B (XAA) is not implemented, but it is in progress: the CPU must not fetch again. */
-    cycle.cycle = 91;
-    result = M6502_TICK_JAMMED;
-    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_ERROR_INVALID_STATE);
-    CHECK(spy.trace_count == 1 && cpu.cycles == 1 && cpu.regs.pc == UINT16_C(0x8001));
-    CHECK(cycle.cycle == 91 && result == M6502_TICK_JAMMED);
-
     /* Reset abandons the instruction, and a fetch follows the seven reset cycles. */
     CHECK(m6502_reset(&cpu) == M6502_OK);
     for (i = 0; i < 8; ++i) {
@@ -509,7 +502,6 @@ static bool test_wrapper_errors_leave_outputs(void) {
 
     CHECK(m6502_test_bus_init(&spy, NULL, 0));
     bus = m6502_test_bus_callbacks(&spy);
-    spy.memory[0] = UINT8_C(0x8B);
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     CHECK(m6502_step_instruction(NULL, &step) == M6502_ERROR_NULL_ARGUMENT);
     CHECK(m6502_step_instruction(&cpu, NULL) == M6502_ERROR_NULL_ARGUMENT);
@@ -519,11 +511,13 @@ static bool test_wrapper_errors_leave_outputs(void) {
     CHECK(m6502_run(&empty, 0, &cycles) == M6502_ERROR_NOT_INITIALIZED);
     CHECK(cpu.cycles == 0);
 
-    /* $8B is not implemented: the error passes through after the fetch. */
+    /* A corrupted step is the one failure inside a tick; the wrappers pass it through. */
+    cpu.reset_pending = true;
+    cpu.step = 7;
     CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
     CHECK(m6502_run(&cpu, 1, &cycles) == M6502_ERROR_INVALID_STATE);
     CHECK(step.cycles == 91 && step.outcome == M6502_STEP_JAMMED && cycles == 91);
-    CHECK(cpu.cycles == 1);
+    CHECK(cpu.cycles == 0);
     return true;
 }
 
@@ -1748,6 +1742,198 @@ static bool test_unofficial_nops(void) {
     return true;
 }
 
+/* XAA and LXA under several magic values, and LAS on both sides of a page. */
+static bool test_unstable_reads(void) {
+    static const uint8_t magics[] = { 0xEE, 0x00, 0xFF, 0x11 };
+    static const struct {
+        uint8_t a, x, operand;
+    } inputs[] = { { 0x00, 0xFF, 0xFF }, { 0x55, 0x3C, 0xF0 }, { 0x80, 0x81, 0x00 } };
+    size_t m;
+    size_t i;
+    unsigned opcode;
+    unsigned side;
+
+    for (m = 0; m < sizeof magics / sizeof magics[0]; ++m) {
+        for (i = 0; i < sizeof inputs / sizeof inputs[0]; ++i) {
+            for (opcode = 0x8B; opcode <= 0xAB; opcode += 0x20) { /* XAA, then LXA */
+                const m6502_config_t config = { .unstable_magic = magics[m] };
+                const m6502_registers_t start = { .a = inputs[i].a, .x = inputs[i].x, .y = 0x33,
+                                                  .sp = 0x44, .p = 0x65, .pc = 0x8000 };
+                uint8_t want = (uint8_t)((inputs[i].a | magics[m]) & inputs[i].operand);
+                static m6502_test_bus_t spy;
+                m6502_bus_t bus;
+                m6502_t cpu;
+                m6502_step_result_t step;
+
+                if (opcode == 0x8B) {
+                    want &= inputs[i].x;
+                }
+                CHECK(m6502_test_bus_init(&spy, NULL, 0));
+                bus = m6502_test_bus_callbacks(&spy);
+                spy.memory[0x8000] = (uint8_t)opcode;
+                spy.memory[0x8001] = inputs[i].operand;
+                CHECK(m6502_init(&cpu, &bus, &config) == M6502_OK);
+                cpu.regs = start;
+                CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 2);
+                CHECK(cpu.regs.a == want);
+                CHECK(cpu.regs.x == (opcode == 0x8B ? inputs[i].x : want));
+                CHECK(cpu.regs.y == start.y && cpu.regs.sp == start.sp && cpu.regs.pc == 0x8002);
+                /* N and Z from the result; C, V, D and I kept. */
+                CHECK(cpu.regs.p == (uint8_t)(0x65 | (want & 0x80) | (want == 0 ? 0x02 : 0)));
+            }
+        }
+    }
+
+    for (side = 0; side < 2; ++side) {
+        const uint16_t far = (uint16_t)(0x12FFU + side);
+        const m6502_registers_t start = immediate_start(0x65);
+        m6502_registers_t want = start;
+
+        want.a = want.x = want.sp = 0x40; /* $C3 & SP ($44) */
+        want.p = 0x65;
+        CHECK(check_read(0xBB, (uint16_t)(far - start.y), far, 0xC3, start, want));
+        want.a = want.x = want.sp = 0x00;
+        want.p = 0x67;
+        CHECK(check_read(0xBB, (uint16_t)(far - start.y), far, 0x22, start, want));
+    }
+    return true;
+}
+
+/* One SHX, SHY, AHX or TAS: the whole bus trace and the registers. */
+static bool check_masked(uint8_t opcode, uint16_t base, uint8_t index, uint8_t a, uint8_t x,
+                         uint8_t y, uint16_t address, uint8_t stored) {
+    const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
+    const bool indirect = info->mode == M6502_ADDRESSING_INDIRECT_INDEXED;
+    const uint16_t effective = (uint16_t)(base + index);
+    const uint16_t provisional = (uint16_t)((base & 0xFF00U) | (effective & 0x00FFU));
+    m6502_registers_t start = { .a = a, .x = x, .y = y, .sp = 0x44, .p = 0xE7, .pc = 0x8000 };
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_event_t trace[8];
+    uint16_t reads[5] = { 0x8000, 0x8001, 0x8002 };
+    const size_t count = indirect ? 5 : 4; /* reads before the write */
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_step_result_t step;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 8));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[0x8000] = opcode;
+    if (indirect) {
+        spy.memory[0x8001] = 0x40;
+        spy.memory[0x0040] = (uint8_t)base;
+        spy.memory[0x0041] = (uint8_t)(base >> 8);
+        reads[2] = 0x0040;
+        reads[3] = 0x0041;
+    } else {
+        spy.memory[0x8001] = (uint8_t)base;
+        spy.memory[0x8002] = (uint8_t)(base >> 8);
+    }
+    reads[count - 1] = provisional;
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs = start;
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == count + 1);
+    CHECK(spy.trace_count == count + 1 && !spy.overflow);
+    for (i = 0; i < count; ++i) {
+        CHECK(trace[i].addr == reads[i] && trace[i].rw == M6502_BUS_READ);
+    }
+    CHECK(trace[count - 1].access == M6502_ACCESS_DUMMY);
+    CHECK(trace[count].addr == address && trace[count].data == stored);
+    CHECK(trace[count].rw == M6502_BUS_WRITE && trace[count].access == M6502_ACCESS_DATA);
+    CHECK(cpu.regs.a == a && cpu.regs.x == x && cpu.regs.y == y && cpu.regs.p == start.p);
+    CHECK(cpu.regs.sp == (info->op == M6502_OP_TAS ? (uint8_t)(a & x) : start.sp));
+    return true;
+}
+
+static bool test_masked_stores(void) {
+    /* Inside a page: the value is the register AND the base's high byte plus one. */
+    CHECK(check_masked(0x9E, 0x1210, 0x05, 0x00, 0xF5, 0x05, 0x1215, 0x11)); /* SHX abs,Y */
+    CHECK(check_masked(0x9C, 0x1210, 0x05, 0x00, 0x05, 0x37, 0x1215, 0x13)); /* SHY abs,X */
+    CHECK(check_masked(0x9F, 0x1210, 0x05, 0x57, 0xF5, 0x05, 0x1215, 0x11)); /* AHX abs,Y */
+    CHECK(check_masked(0x93, 0x1210, 0x05, 0x57, 0xF5, 0x05, 0x1215, 0x11)); /* AHX (zp),Y */
+    CHECK(check_masked(0x9B, 0x1210, 0x05, 0x57, 0xF5, 0x05, 0x1215, 0x11)); /* TAS abs,Y */
+    /* Across a page: the value also becomes the address's high byte. */
+    CHECK(check_masked(0x9E, 0x12F0, 0x20, 0x00, 0xF5, 0x20, 0x1110, 0x11));
+    CHECK(check_masked(0x9C, 0x12F0, 0x20, 0x00, 0x20, 0x25, 0x0110, 0x01));
+    CHECK(check_masked(0x9F, 0x12F0, 0x20, 0x57, 0xF5, 0x20, 0x1110, 0x11));
+    CHECK(check_masked(0x93, 0x12F0, 0x20, 0x57, 0xF5, 0x20, 0x1110, 0x11));
+    CHECK(check_masked(0x9B, 0x12F0, 0x20, 0x57, 0xF5, 0x20, 0x1110, 0x11));
+    /* A high byte of $FF leaves a mask of zero. */
+    CHECK(check_masked(0x9E, 0xFF10, 0x05, 0x00, 0xFF, 0x05, 0xFF15, 0x00));
+    return true;
+}
+
+/* The twelve JAM bytes: the locked reads, what cannot end them, and reset, which can. */
+static bool test_jam(void) {
+    static const uint16_t reads[] = { 0x8001, 0xFFFF, 0xFFFE, 0xFFFE, 0xFFFF, 0xFFFF, 0xFFFF };
+    unsigned count = 0;
+    unsigned opcode;
+
+    for (opcode = 0; opcode <= 0xFF; ++opcode) {
+        static m6502_test_bus_t spy;
+        static m6502_test_bus_event_t trace[32];
+        m6502_bus_t bus;
+        m6502_t cpu;
+        m6502_registers_t locked;
+        m6502_step_result_t step;
+        m6502_tick_result_t result;
+        uint64_t cycles = 0;
+        bool jammed = false;
+        size_t i;
+
+        if (m6502_get_opcode_info((uint8_t)opcode)->op != M6502_OP_KIL) {
+            continue;
+        }
+        ++count;
+        CHECK(m6502_test_bus_init(&spy, trace, 32));
+        bus = m6502_test_bus_callbacks(&spy);
+        spy.memory[0x8000] = (uint8_t)opcode;
+        spy.memory[0x9000] = 0xEA;
+        spy.memory[0xFFFD] = 0x90;
+        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+        cpu.regs = immediate_start(0x20); /* I clear, so that IRQ would otherwise be taken */
+
+        /* The fetch already reports the jam. */
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK);
+        CHECK(step.cycles == 1 && step.outcome == M6502_STEP_JAMMED);
+        CHECK(m6502_is_jammed(&cpu, &jammed) == M6502_OK && jammed);
+        locked = cpu.regs;
+        CHECK(locked.pc == 0x8001);
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK);
+        CHECK(step.cycles == 0 && step.outcome == M6502_STEP_JAMMED && spy.trace_count == 1);
+
+        CHECK(m6502_set_irq_line(&cpu, true) == M6502_OK);
+        CHECK(m6502_set_nmi_line(&cpu, true) == M6502_OK);
+        /* RDY holds the third read once, which repeats it. */
+        for (i = 0; i < sizeof reads / sizeof reads[0]; ++i) {
+            const int times = i == 2 ? 2 : 1;
+            int time;
+
+            for (time = 0; time < times; ++time) {
+                CHECK(m6502_set_rdy_line(&cpu, time + 1 == times) == M6502_OK);
+                CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+                CHECK(result == M6502_TICK_JAMMED);
+                CHECK(trace[spy.trace_count - 1].addr == reads[i]);
+                CHECK(trace[spy.trace_count - 1].access == M6502_ACCESS_JAM);
+                CHECK(trace[spy.trace_count - 1].rw == M6502_BUS_READ);
+                CHECK(!trace[spy.trace_count - 1].sync);
+            }
+        }
+        CHECK(spy.trace_count == 9 && memcmp(&cpu.regs, &locked, sizeof locked) == 0);
+        CHECK(m6502_run(&cpu, 5, &cycles) == M6502_OK && cycles == 5 && spy.trace_count == 14);
+
+        /* Reset frees the CPU, and the NMI latched meanwhile is gone. */
+        CHECK(m6502_set_irq_line(&cpu, false) == M6502_OK);
+        CHECK(m6502_reset(&cpu) == M6502_OK);
+        CHECK(m6502_is_jammed(&cpu, &jammed) == M6502_OK && !jammed);
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 7);
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 2);
+        CHECK(step.outcome == M6502_STEP_INSTRUCTION_COMPLETE && cpu.regs.pc == 0x9001);
+    }
+    CHECK(count == 12);
+    return true;
+}
+
 static bool test_accumulator_modify(void) {
     size_t i;
 
@@ -2357,7 +2543,7 @@ static bool run_held(rdy_run_t* run, uint8_t opcode, bool forward, uint8_t p, si
 }
 
 /*
- * RDY low before each read cycle of every implemented opcode, for one and two ticks. A held read is
+ * RDY low before each read cycle of every opcode but the JAMs, for one and two ticks. A held read is
  * repeated and nothing else changes. The exception is a read made before a carry reaches the high
  * byte of the address, whose repeats use the fixed address. RDY low in a write cycle changes
  * nothing.
@@ -2373,7 +2559,7 @@ static bool test_rdy_on_every_read_cycle(void) {
     for (opcode = 0; opcode < 256; ++opcode) {
         size_t s;
 
-        if (!m6502_test_implemented((uint8_t)opcode)) {
+        if (m6502_get_opcode_info((uint8_t)opcode)->op == M6502_OP_KIL) {
             continue;
         }
         for (s = 0; s < 4; ++s) {
@@ -2386,10 +2572,20 @@ static bool test_rdy_on_every_read_cycle(void) {
             cycles = plain.bus.trace_count;
             for (k = 0; k < cycles; ++k) {
                 const m6502_test_bus_event_t* at = &plain.trace[k];
-                const uint16_t next = k + 1 < cycles ? plain.trace[k + 1].addr : plain.regs.pc;
-                const bool unfixed =
-                    at->access == M6502_ACCESS_DUMMY && (uint16_t)(next - at->addr) == 0x100U;
+                uint16_t next = k + 1 < cycles ? plain.trace[k + 1].addr : plain.regs.pc;
+                bool unfixed;
                 unsigned holds;
+
+                /*
+                 * The one write of a masked store goes to a corrupted address. A held read before
+                 * it moves to the ordinary fixed address, so compare with that one.
+                 */
+                if (m6502_get_opcode_info((uint8_t)opcode)->unstable && k + 2 == cycles &&
+                    at->access == M6502_ACCESS_DUMMY && next != at->addr) {
+                    next = (uint16_t)(at->addr + 0x100U);
+                }
+                unfixed =
+                    at->access == M6502_ACCESS_DUMMY && (uint16_t)(next - at->addr) == 0x100U;
 
                 if (at->rw != M6502_BUS_READ) {
                     size_t i;
@@ -3123,7 +3319,8 @@ int main(void) {
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_accumulator_modify() ||
+        !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_unstable_reads() || !test_masked_stores() ||
+        !test_jam() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

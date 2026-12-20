@@ -15,6 +15,7 @@ No function runs a whole instruction in one go. Between ticks, everything the CP
 ```text
 m6502_tick
   ├─ reset pending?   → tick_reset           (7 cycles)
+  ├─ jammed?          → tick_jam             (one read per tick, until reset)
   ├─ step == 0?       → tick_fetch           (cycle 1 of every instruction)
   │                    (an IRQ or NMI that is due starts the BRK sequence here)
   └─ otherwise, by the opcode table's operation and addressing mode:
@@ -32,7 +33,6 @@ m6502_tick
         JSR                  → tick_jsr              (cycles 2 to 6)
         RTS RTI              → tick_return           (cycles 2 to 6)
         BRK                  → tick_brk              (cycles 2 to 7)
-        unstable, JAM → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
                                   and writes through write_cycle
   then, outside reset   → poll_interrupts
@@ -49,7 +49,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `tests/test_main.c` | API and bus-trace tests, and the test program's `main` |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
-| `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every implemented opcode |
+| `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every opcode but the JAMs |
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
 | `tests/test_klaus.c` | Optional runner for Klaus Dormann's test programs |
@@ -73,7 +73,7 @@ What every API call returns. It says whether the **call** worked, not what the C
 | `M6502_ERROR_NULL_ARGUMENT` | A required pointer was null |
 | `M6502_ERROR_INVALID_BUS` | `read` or `write` callback missing |
 | `M6502_ERROR_NOT_INITIALIZED` | `m6502_init` has not been run on this struct |
-| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; today this means an unstable opcode or JAM, not implemented yet |
+| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; only a corrupted `step` causes this |
 | `M6502_ERROR_NO_PEEK` | The call needs the bus's `peek` callback and it is null |
 | `M6502_ERROR_BUFFER_TOO_SMALL` | The text does not fit the caller's buffer |
 
@@ -117,7 +117,7 @@ A report of the one bus access a tick made: the running `cycle` number, `addr`, 
 
 ### `m6502_tick_result_t`
 
-What the CPU did on that tick: `PROGRESS` (mid-sequence), `INSTRUCTION_COMPLETE`, `RESET_COMPLETE`, `INTERRUPT_COMPLETE` (the last cycle of an IRQ or NMI entry) or `JAMMED`. Nothing produces `JAMMED` yet.
+What the CPU did on that tick: `PROGRESS` (mid-sequence), `INSTRUCTION_COMPLETE`, `RESET_COMPLETE`, `INTERRUPT_COMPLETE` (the last cycle of an IRQ or NMI entry) or `JAMMED`. `JAMMED` comes from a JAM opcode, on its fetch and on every tick after it.
 
 ### `m6502_step_outcome_t` and `m6502_step_result_t`
 
@@ -150,7 +150,7 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `base` | The unindexed address of an indexed sequence |
 | `data` | A byte carried between ticks: a branch offset, or the value being modified |
 | `initialized` | Set by `m6502_init` |
-| `jammed` | The CPU has locked up; nothing sets it yet |
+| `jammed` | The CPU has locked up on a JAM opcode; only reset clears it |
 | `high_fixed` | RDY held the read before an indexed address was fixed, so later reads use the fixed address |
 | `reset_pending` | A reset sequence is scheduled or running |
 | `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
@@ -220,7 +220,11 @@ I is set even if RDY holds the first cycle. PC changes only once both vector byt
 
 ### `tick_fetch`
 
-The first cycle of every instruction: reads the opcode at PC. If not held, it remembers the opcode, advances PC and sets `step = 1`. It does not decode anything; the next tick does.
+The first cycle of every instruction: reads the opcode at PC. If not held, it remembers the opcode, advances PC and sets `step = 1`. It decodes nothing but JAM, which sets `jammed` there and then; the next tick does the rest.
+
+### `tick_jam`
+
+A jammed CPU only reads: the byte after the opcode, then `$FFFF`, `$FFFE` twice and `$FFFF` from then on. `step` counts up to the last of these and stays. RDY repeats a read as usual, and IRQ and NMI are ignored.
 
 ### `set_nz`
 
@@ -279,7 +283,7 @@ D = 1, A = $99, ADC $01, C = 0:  A = $00, C set, N set, Z clear
 
 ### `execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, `ADC` in `add`, and `SBC` (with its alias at `$EB`) in `subtract_with_carry`; all three return without the common `set_nz`. Of the undocumented reads, `LAX` loads A and X; `ANC` is `AND` with C copied from N; `ALR` is `AND` then a shift right of A; `ARR` goes to `and_rotate`; and `AXS` uses `compare` on `A & X` and keeps the difference in X. An unofficial `NOP` with an operand makes the reads of its addressing mode and ignores the byte. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, `ADC` in `add`, and `SBC` (with its alias at `$EB`) in `subtract_with_carry`; all three return without the common `set_nz`. Of the undocumented reads, `LAX` loads A and X; `ANC` is `AND` with C copied from N; `ALR` is `AND` then a shift right of A; `ARR` goes to `and_rotate`; and `AXS` uses `compare` on `A & X` and keeps the difference in X. Of the unstable reads, `XAA` is `(A | magic) & X & operand` into A, `LXA` is `(A | magic) & operand` into A and X, and `LAS` puts the operand ANDed with SP into A, X and SP. An unofficial `NOP` with an operand makes the reads of its addressing mode and ignores the byte. It does no bus access, so later addressing modes can use it unchanged.
 
 ### `fetch_operand`
 
@@ -331,9 +335,13 @@ $1234: 80   tick 4: data read, A = $80, N set → complete
 
 The write counterpart of `read_cycle`: calls your `write`, counts the cycle and fills the cycle info. RDY does not stall it.
 
+### `write_masked`
+
+The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one. If indexing crossed a page, the result also replaces the high byte of the write address. `TAS` loads SP with `A & X` first.
+
 ### `store_value`, `execute_modify`, `shift_left`, `shift_right`
 
-`store_value` picks what a store writes: A, X, Y, or `A & X` for `SAX`. `execute_modify` turns an old value into a new one for `ASL`, `LSR`, `ROL`, `ROR`, `INC`, `DEC`, `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC`, setting the flags. The last six also use A: `SLO` shifts left and ORs the result into A, `RLA` rotates left and ANDs it into A, `SRE` shifts right and exclusive-ORs it into A, and N and Z follow A. `RRA` rotates right and then adds the result to A with `add`, taking the bit rotated out as the carry. `DCP` decrements and then compares A with the result, leaving A alone; `ISC` increments and then subtracts the result from A with `subtract_with_carry`. The shifts and rotates go through `shift_left` or `shift_right`, which put the outgoing bit into C.
+`store_value` picks what a store writes: A, X, Y, or `A & X` for `SAX`, `AHX` and `TAS`; `write_masked` masks it for the unstable four. `execute_modify` turns an old value into a new one for `ASL`, `LSR`, `ROL`, `ROR`, `INC`, `DEC`, `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC`, setting the flags. The last six also use A: `SLO` shifts left and ORs the result into A, `RLA` rotates left and ANDs it into A, `SRE` shifts right and exclusive-ORs it into A, and N and Z follow A. `RRA` rotates right and then adds the result to A with `add`, taking the bit rotated out as the carry. `DCP` decrements and then compares A with the result, leaving A alone; `ISC` increments and then subtracts the result from A with `subtract_with_carry`. The shifts and rotates go through `shift_left` or `shift_right`, which put the outgoing bit into C.
 
 ### `operation_class` and `operation_class_t`
 
@@ -346,7 +354,7 @@ The cycles at the effective address in `addr`; the caller says which `step` is t
 | Class | Cycles |
 |---|---|
 | Read | one read, then `execute_read` |
-| Write | one write of `store_value` |
+| Write | one write of `store_value`, through `write_masked` for `SHX`, `SHY`, `AHX` and `TAS` |
 | Read-modify-write | read into `data`; write it back unchanged (a dummy write); write the result of `execute_modify` |
 
 ```text
@@ -508,10 +516,11 @@ The engine. Everything else that runs the CPU goes through it.
 
 1. Validates the arguments.
 2. If a reset is pending, runs `tick_reset`. A `step` above 6 would mean corrupted state.
-3. Else if `step == 0`, runs `tick_fetch`.
-4. Else looks the stored opcode up in the table and picks the function: `BRK`, `JSR`, `RTI`, `RTS`, `JMP` and the pushes and pulls by operation, everything else by addressing mode.
+3. Else if jammed, runs `tick_jam`.
+4. Else if `step == 0`, runs `tick_fetch`.
+5. Else looks the stored opcode up in the table and picks the function: `BRK`, `JSR`, `RTI`, `RTS`, `JMP` and the pushes and pulls by operation, everything else by addressing mode.
 
-An unstable opcode or a JAM returns `M6502_ERROR_INVALID_STATE` **without** touching the bus. It keeps doing so until you reset. On any error, your output variables are left unchanged.
+On any error, your output variables are left unchanged.
 
 ### `m6502_step_instruction`
 
@@ -591,7 +600,6 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `bus_read`, `bus_write` | Callbacks that access memory and record it |
 | `bus_peek` | Reads memory without recording, since it is not a bus cycle |
 | `m6502_test_bus_init` | Clears memory and attaches the trace buffer |
-| `m6502_test_implemented` | Whether the core runs an opcode: all but the unstable opcodes and JAM |
 | `m6502_test_bus_callbacks` | Returns an `m6502_bus_t` wired to the spy |
 
 ### `tests/test_cpu.c`: the opcode table check and audit
@@ -606,7 +614,7 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `audit_t`, `audit` | One hand-written row per documented encoding: the expected registers, PC and stored byte |
 | `cycle_t`, `addressed_cycles`, `special_cycles` | The expected bus cycles, by addressing mode, or listed per stack and control-flow instruction |
 | `check_encoding` | Runs one encoding and compares metadata, every bus cycle and the state afterwards |
-| `test_documented_opcodes` | Every implemented opcode has a row and passes it |
+| `test_documented_opcodes` | Every opcode but the JAMs has a row and passes it |
 | `disassembles` | Places bytes in memory and compares the text and length |
 | `test_disassembly` | Every addressing form, the labels, all 256 opcodes, small buffers, missing `peek`, and that `read` is never called |
 | `test_trace_formatting` | The fields of a line, the bounds, and that the CPU is left as it was |
@@ -624,7 +632,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_bus_spy_records_accesses` | The spy itself records correctly |
 | `test_reset_sequence` | All seven reset cycles, then the first fetch |
 | `test_rdy_holds_reads` | RDY on each reset read and on the fetch |
-| `test_fetch_starts_an_instruction` | State after a fetch; an unimplemented opcode errors; reset recovers |
+| `test_fetch_starts_an_instruction` | State after a fetch; reset abandons the instruction |
 | `test_nop_completes_in_two_cycles` | Full `NOP` trace, including PC wrapping from `$FFFF` |
 | `test_rdy_holds_the_nop_dummy_read` | RDY on `NOP`'s second cycle |
 | `same_trace` | Helper: two spies recorded identical accesses |
@@ -655,6 +663,9 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_modify_and_combine` | The `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC` opcodes on both sides of a page: both writes, A and the flags |
 | `test_combined_register_opcodes` | `ANC`, `ALR`, `ARR` in both modes, `AXS`, `$EB`, and the unindexed `LAX` forms |
 | `test_unofficial_nops` | All 27 unofficial `NOP`s are counted; those that do not index have their reads checked |
+| `test_unstable_reads` | `XAA` and `LXA` under four magic values, and `LAS` on both sides of a page |
+| `check_masked`, `test_masked_stores` | `SHX`, `SHY`, `AHX` and `TAS` with and without a page crossing, with the full trace |
+| `test_jam` | All 12 JAMs: the locked reads, RDY, IRQ and NMI, the wrappers and reset |
 | `test_accumulator_modify` | The four shifts and rotates on A |
 | `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
 | `test_implied_instructions` | Trace, registers and flags for the 18 implied opcodes |
@@ -670,7 +681,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_brk_and_rti` | `BRK` entry and `RTI` return |
 | `test_rdy_during_stack_sequences` | RDY before every cycle of `JSR`, `RTS`, `BRK` and `RTI` |
 | `rdy_run_t`, `run_held` | Helpers: one instruction with RDY low before a chosen cycle |
-| `test_rdy_on_every_read_cycle` | Every read cycle of every implemented opcode held once and twice, including the fixed-address case, and RDY low in every write cycle |
+| `test_rdy_on_every_read_cycle` | Every read cycle of every opcode but the JAMs held once and twice, including the fixed-address case, and RDY low in every write cycle |
 | `cycles_t`, `lines_t`, `during` | When IRQ, NMI and RDY change in a run |
 | `check_lines`, `CHECK_LINES`, `at_8000` | Helpers: run with those changes and check every address |
 | `test_irq_entry_and_polling`, `test_nmi_entry`, `test_branch_polling` | Entry sequences, masking, CLI, SEI, PLP, RTI and branch polls |
@@ -714,7 +725,7 @@ Each dataset case gives a starting state, the expected final state and every bus
 | `run_case` | Loads the state, ticks once per listed cycle, compares everything, and requires an opcode fetch and SYNC on the first cycle only; returns what differed or `NULL` |
 | `read_file` | Loads a whole file into memory |
 | `run_file` | Runs every case for one opcode and prints the totals |
-| `main` | `m6502_singlestep DIRECTORY OPCODE...` |
+| `main` | `m6502_singlestep DIRECTORY [OPCODE...]`; with no opcode, all 256 |
 
 The parser accepts only the dataset's exact layout, so a format change fails loudly instead of being skipped.
 
@@ -748,10 +759,11 @@ Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memo
 | `find_landing` | Run the core alone to find where an instruction goes next |
 | `overlaps_dump` | Whether a register dump would overwrite a range |
 | `build_case` | Random memory and registers, one instruction, and a register dump where it goes |
-| `compare_opcodes` | 16 programs per implemented opcode, half of them with RDY dropping. `ANC`, `ALR` and `ARR` always get `#$FF`, because the netlist loses their AND |
+| `compare_opcodes` | 16 programs per opcode, half of them with RDY dropping, except `LAS` (the netlist gets it wrong) and the JAMs. `ANC`, `ALR` and `ARR` always get `#$FF`, because the netlist loses their AND, and the masked stores run with RDY high, because it drops their mask |
+| `compare_jams` | All 12 JAMs with IRQ, NMI and RDY changing |
 | `compare_reset_line` | RES held during a program |
 | `SNIPPETS`, `compare_interrupts` | Random programs with IRQ, NMI, SO and RDY changing at random |
 | `compare_input_lines` | IRQ, NMI, RDY and SO changes; cases the core cannot match yet name their plan step |
 
-The chip pushes P, A, X and Y after the instruction (`DUMP`), which is how registers are compared without reading them out. `chip_cycle` changes RDY between the two clock phases, so that it means what `m6502_set_rdy_line` before a tick means.
+The chip pushes P, A, X and Y after the instruction (`DUMP`), which is how registers are compared without reading them out. `chip_cycle` changes RDY between the two clock phases, so that it means what `m6502_set_rdy_line` before a tick means. The core runs with `unstable_magic` 0, which is what the netlist's `XAA` and `LXA` behave as.
 

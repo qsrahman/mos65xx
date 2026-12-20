@@ -1,6 +1,8 @@
 # mos65xx
 
-A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, opcode metadata for all 256 bytes and all 151 documented opcodes, including NMOS decimal mode, and IRQ and NMI entry, polling and vector takeover, RDY, and the SO pin. The stable undocumented opcodes, including the unofficial NOPs, are implemented. After fetching an unstable opcode or a JAM, the next tick returns `M6502_ERROR_INVALID_STATE` until that instruction is implemented. `m6502_step_instruction` and `m6502_run` wrap `m6502_tick` for stepping one instruction and for running an exact cycle budget. `m6502_disassemble` turns the instruction at an address into text through the optional `peek` callback, and `m6502_get_trace` and `m6502_format_trace` record and format single cycles. The unstable opcodes and JAM are still in progress.
+A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, opcode metadata for all 256 bytes and all 151 documented opcodes, including NMOS decimal mode, and IRQ and NMI entry, polling and vector takeover, RDY, and the SO pin. All 105 undocumented opcodes are implemented, including the unstable ones and JAM. `m6502_step_instruction` and `m6502_run` wrap `m6502_tick` for stepping one instruction and for running an exact cycle budget. `m6502_disassemble` turns the instruction at an address into text through the optional `peek` callback, and `m6502_get_trace` and `m6502_format_trace` record and format single cycles.
+
+Real chips do not agree on the unstable opcodes. This library gives them one fixed behavior (`SPECS.md` §4.5): `XAA` and `LXA` mix in `m6502_config_t.unstable_magic` (default `$EE`), `LAS` loads A, X and SP with the operand ANDed with SP, and `SHX`, `SHY`, `AHX` and `TAS` always mask with the address's high byte plus one, even when RDY stalls them, where real chips can lose the mask. Do not rely on any of them matching a particular chip.
 
 ## Build and test
 
@@ -20,7 +22,7 @@ cmake --build build-check --parallel
 ctest --test-dir build-check --output-on-failure
 ```
 
-The optional [SingleStepTests 65x02](https://github.com/SingleStepTests/65x02) runner checks registers, memory and every bus cycle of the implemented opcodes. The data (MIT, dataset `6502/v1`, commit `2f6980a2d95757486c7bee24355c360e40e2a224`) is not included; point CMake at a local copy of that directory:
+The optional [SingleStepTests 65x02](https://github.com/SingleStepTests/65x02) runner checks registers, memory and every bus cycle of all 256 opcodes. The data (MIT, dataset `6502/v1`, commit `2f6980a2d95757486c7bee24355c360e40e2a224`) is not included; point CMake at a local copy of that directory:
 
 ```sh
 cmake -S . -B build -DM6502_SINGLESTEP_DIR=/path/to/65x02/6502/v1

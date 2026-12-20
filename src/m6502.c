@@ -161,6 +161,22 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 }
 
 /* cpu->step counts the completed cycles of the instruction in progress; 0 means fetch next. */
+/*
+ * A jammed CPU only reads, until reset: the byte after the opcode, then $FFFF, $FFFE twice and
+ * $FFFF from then on (SPECS.md 10.7). step stops at the last of these.
+ */
+static m6502_tick_result_t tick_jam(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    const uint16_t addr = cpu->step == 1                      ? cpu->regs.pc
+                          : cpu->step == 3 || cpu->step == 4 ? UINT16_C(0xFFFE)
+                                                             : UINT16_C(0xFFFF);
+    uint8_t discarded;
+
+    if (read_cycle(cpu, addr, M6502_ACCESS_JAM, cycle_out, &discarded) && cpu->step < 5) {
+        cpu->step = (uint8_t)(cpu->step + 1U);
+    }
+    return M6502_TICK_JAMMED;
+}
+
 static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t opcode;
 
@@ -175,6 +191,10 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         cpu->opcode = opcode;
         cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
         cpu->step = 1;
+        if (m6502_get_opcode_info(opcode)->op == M6502_OP_KIL) {
+            cpu->jammed = true;
+            return M6502_TICK_JAMMED;
+        }
     }
     return M6502_TICK_PROGRESS;
 }
@@ -398,6 +418,22 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
             value = compare(cpu, cpu->regs.a & cpu->regs.x, value);
             cpu->regs.x = value;
             break;
+        /* The unstable reads follow the canonical profile of SPECS.md 4.5. */
+        case M6502_OP_XAA:
+            value &= (uint8_t)((cpu->regs.a | cpu->config.unstable_magic) & cpu->regs.x);
+            cpu->regs.a = value;
+            break;
+        case M6502_OP_LXA:
+            value &= (uint8_t)(cpu->regs.a | cpu->config.unstable_magic);
+            cpu->regs.a = value;
+            cpu->regs.x = value;
+            break;
+        case M6502_OP_LAS:
+            value &= cpu->regs.sp;
+            cpu->regs.a = value;
+            cpu->regs.x = value;
+            cpu->regs.sp = value;
+            break;
         default:
             return;
     }
@@ -407,10 +443,14 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
 static uint8_t store_value(const m6502_t* cpu) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
         case M6502_OP_STX:
+        case M6502_OP_SHX:
             return cpu->regs.x;
         case M6502_OP_STY:
+        case M6502_OP_SHY:
             return cpu->regs.y;
         case M6502_OP_SAX:
+        case M6502_OP_AHX:
+        case M6502_OP_TAS:
             return (uint8_t)(cpu->regs.a & cpu->regs.x);
         default:
             return cpu->regs.a; /* STA */
@@ -483,6 +523,10 @@ static operation_class_t operation_class(uint8_t opcode) {
         case M6502_OP_STX:
         case M6502_OP_STY:
         case M6502_OP_SAX:
+        case M6502_OP_SHX:
+        case M6502_OP_SHY:
+        case M6502_OP_AHX:
+        case M6502_OP_TAS:
             return OPERATION_WRITE;
         case M6502_OP_ASL:
         case M6502_OP_LSR:
@@ -507,12 +551,32 @@ static operation_class_t operation_class(uint8_t opcode) {
  * A read or a store takes one. A read-modify-write takes three: it reads the value, writes the same
  * value back while computing the new one, then writes that.
  */
+/*
+ * The write of SHX, SHY, AHX and TAS (SPECS.md 4.5). The register is ANDed with the unindexed
+ * address's high byte plus one, and if indexing crossed a page, that result also replaces the high
+ * byte of the address. TAS first loads SP with A & X.
+ */
+static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value = store_value(cpu);
+
+    if (m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_TAS) {
+        cpu->regs.sp = value;
+    }
+    value &= (uint8_t)((cpu->base >> 8) + 1U);
+    if (((cpu->base ^ cpu->addr) & 0xFF00U) != 0) {
+        cpu->addr = (uint16_t)(((unsigned)value << 8) | (cpu->addr & 0x00FFU));
+    }
+    write_cycle(cpu, cpu->addr, value, M6502_ACCESS_DATA, cycle_out);
+}
+
 static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                        uint8_t first_step) {
     const operation_class_t kind = operation_class(cpu->opcode);
     uint8_t value;
 
-    if (kind == OPERATION_WRITE) {
+    if (kind == OPERATION_WRITE && m6502_get_opcode_info(cpu->opcode)->unstable) {
+        write_masked(cpu, cycle_out);
+    } else if (kind == OPERATION_WRITE) {
         write_cycle(cpu, cpu->addr, store_value(cpu), M6502_ACCESS_DATA, cycle_out);
     } else if (cpu->step == first_step) {
         if (!read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
@@ -1233,6 +1297,11 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         return M6502_OK;
     }
 
+    if (cpu->jammed) {
+        *result_out = tick_jam(cpu, cycle_out);
+        return M6502_OK;
+    }
+
     if (cpu->step == 0) {
         *result_out = tick_fetch(cpu, cycle_out);
         return M6502_OK;
@@ -1241,14 +1310,9 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     const m6502_opcode_info_t* info = m6502_get_opcode_info(cpu->opcode);
 
     /*
-     * The unstable opcodes and JAM are not implemented yet. They fail without touching the bus,
-     * rather than inventing an access or silently fetching again. The stack and control-flow
-     * operations have sequences of their own; every other operation follows from its addressing
-     * mode.
+     * The stack and control-flow operations have sequences of their own; every other operation
+     * follows from its addressing mode.
      */
-    if (info->unstable || info->op == M6502_OP_KIL) {
-        return M6502_ERROR_INVALID_STATE;
-    }
     switch (info->op) {
         case M6502_OP_BRK:
             *result_out = tick_brk(cpu, cycle_out);

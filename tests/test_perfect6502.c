@@ -8,7 +8,6 @@
 #include <string.h>
 
 #include "perfect6502_chip.h"
-#include "test_bus.h"
 
 #define RUNS_PER_OPCODE 16
 #define INTERRUPT_RUNS 1000
@@ -85,7 +84,10 @@ static void put(uint8_t* memory, uint16_t at, const uint8_t* bytes, size_t count
 static bool start_core(m6502_t* cpu, machine_t* machine) {
     const m6502_bus_t bus = { .context = machine, .read = read_memory, .write = write_memory };
 
-    if (m6502_init(cpu, &bus, NULL) != M6502_OK) {
+    /* The netlist's XAA and LXA behave as if the magic value were zero. */
+    const m6502_config_t config = { .unstable_magic = 0x00 };
+
+    if (m6502_init(cpu, &bus, &config) != M6502_OK) {
         return false;
     }
     cpu->regs.pc = UINT16_C(0x00FF);
@@ -255,7 +257,7 @@ static unsigned build_case(uint8_t* image, uint8_t opcode) {
     return 0;
 }
 
-/* Every implemented opcode, first with RDY high and then with it dropping at random. */
+/* Every opcode but LAS and the JAMs, with RDY high and, in every other run, dropping at random. */
 static unsigned compare_opcodes(void) {
     static uint8_t image[65536];
     unsigned failed = 0;
@@ -263,16 +265,27 @@ static unsigned compare_opcodes(void) {
     unsigned opcode;
 
     for (opcode = 0; opcode < 256; ++opcode) {
+        const m6502_operation_t op = m6502_get_opcode_info((uint8_t)opcode)->op;
+        /*
+         * The netlist, like real chips, loses the mask of SHX, SHY, AHX and TAS when RDY holds the
+         * read before their write. The canonical profile does not, so they run with RDY high.
+         */
+        const bool masked = op == M6502_OP_SHX || op == M6502_OP_SHY || op == M6502_OP_AHX ||
+                            op == M6502_OP_TAS;
         int run;
 
-        if (!m6502_test_implemented((uint8_t)opcode)) {
+        /*
+         * JAM never reaches the dump that build_case adds; compare_jams covers it. The netlist's
+         * LAS leaves SP alone and gives A and X different values, so it cannot check that one.
+         */
+        if (op == M6502_OP_KIL || op == M6502_OP_LAS) {
             continue;
         }
         for (run = 0; run < RUNS_PER_OPCODE; ++run) {
             inputs_t inputs = { 0 };
             const unsigned cycles = build_case(image, (uint8_t)opcode);
 
-            if (run % 2 != 0) {
+            if (run % 2 != 0 && !masked) {
                 inputs.rdy_seed = next_random(&random_state) | 1U;
             }
             ++programs;
@@ -359,6 +372,45 @@ static unsigned compare_reset_line(void) {
         failed += same ? 0U : 1U;
     }
     printf("RES during a program: %d runs, %u differ\n", RUNS_PER_OPCODE, failed);
+    return failed;
+}
+
+/* The twelve JAMs, each reached with IRQ and NMI arriving, without and with RDY dropping. */
+static unsigned compare_jams(void) {
+    static uint8_t image[65536];
+    unsigned failed = 0;
+    unsigned programs = 0;
+    unsigned opcode;
+
+    for (opcode = 0; opcode < 256; ++opcode) {
+        const uint8_t program[] = { 0xA9, 0x55, 0x58, (uint8_t)opcode };
+        const uint8_t vector[] = { (uint8_t)PROGRAM, (uint8_t)(PROGRAM >> 8) };
+        int run;
+
+        if (m6502_get_opcode_info((uint8_t)opcode)->op != M6502_OP_KIL) {
+            continue;
+        }
+        for (run = 0; run < RUNS_PER_OPCODE; ++run) {
+            inputs_t inputs = { .irq = { 40, 50 }, .nmi = { 42, 50 } };
+            size_t i;
+
+            for (i = 0; i < 65536; ++i) {
+                image[i] = random_byte();
+            }
+            put(image, PROGRAM, program, sizeof program);
+            put(image, UINT16_C(0xFFFC), vector, sizeof vector);
+            if (run % 2 != 0) {
+                inputs.rdy_seed = next_random(&random_state) | 1U;
+            }
+            ++programs;
+            if (!compare(image, 60, inputs, true)) {
+                printf("$%02X run %d failed\n", opcode, run);
+                ++failed;
+                break;
+            }
+        }
+    }
+    printf("JAM: %u programs, %u opcodes differ\n", programs, failed);
     return failed;
 }
 
@@ -497,6 +549,7 @@ static unsigned compare_input_lines(void) {
 int main(void) {
     unsigned failed = compare_opcodes();
 
+    failed += compare_jams();
     failed += compare_reset_line();
     failed += compare_input_lines();
     failed += compare_interrupts();

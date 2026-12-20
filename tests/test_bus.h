@@ -32,11 +32,4 @@ bool m6502_test_bus_init(m6502_test_bus_t* spy, m6502_test_bus_event_t* trace,
                          size_t trace_capacity);
 m6502_bus_t m6502_test_bus_callbacks(m6502_test_bus_t* spy);
 
-/* What the core runs so far: everything but the unstable opcodes and JAM. */
-static inline bool m6502_test_implemented(uint8_t opcode) {
-    const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
-
-    return !info->unstable && info->op != M6502_OP_KIL;
-}
-
 #endif

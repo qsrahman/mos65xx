@@ -224,6 +224,10 @@ static const char* run_case(machine_t* machine, const case_t* test) {
     /* The public API has no register setter, so write the state directly. */
     cpu.regs = test->initial.regs;
 
+    /* A JAM never completes: every tick, its fetch included, reports the jammed state. */
+    const bool jam =
+        m6502_get_opcode_info(machine->memory[test->initial.regs.pc])->op == M6502_OP_KIL;
+
     for (i = 0; i < test->cycle_count; ++i) {
         const access_t* expected = &test->cycles[i];
         m6502_cycle_info_t cycle;
@@ -245,8 +249,9 @@ static const char* run_case(machine_t* machine, const case_t* test) {
             cycle.sync != (i == 0)) {
             return "opcode fetch or SYNC differs";
         }
-        if (result !=
-            (i + 1 == test->cycle_count ? M6502_TICK_INSTRUCTION_COMPLETE : M6502_TICK_PROGRESS)) {
+        if (result != (jam                         ? M6502_TICK_JAMMED
+                       : i + 1 == test->cycle_count ? M6502_TICK_INSTRUCTION_COMPLETE
+                                                    : M6502_TICK_PROGRESS)) {
             return "instruction boundary differs";
         }
     }
@@ -332,18 +337,19 @@ int main(int argc, char** argv) {
     bool passed = true;
     int i;
 
-    if (argc < 3) {
-        fprintf(stderr, "usage: m6502_singlestep DIRECTORY OPCODE...\n");
+    if (argc < 2) {
+        fprintf(stderr, "usage: m6502_singlestep DIRECTORY [OPCODE...]\n");
         return EXIT_FAILURE;
     }
-    for (i = 2; i < argc; ++i) {
+    /* With no opcode named, run all 256. */
+    for (i = 0; i < (argc == 2 ? 256 : argc - 2); ++i) {
         char path[1024];
-        char* end;
-        unsigned long opcode = strtoul(argv[i], &end, 16);
+        char* end = NULL;
+        unsigned long opcode = argc == 2 ? (unsigned long)i : strtoul(argv[i + 2], &end, 16);
         int length;
 
-        if (end == argv[i] || *end != '\0' || opcode > 0xFF) {
-            fprintf(stderr, "not an opcode: %s\n", argv[i]);
+        if (argc > 2 && (end == argv[i + 2] || *end != '\0' || opcode > 0xFF)) {
+            fprintf(stderr, "not an opcode: %s\n", argv[i + 2]);
             return EXIT_FAILURE;
         }
         length = snprintf(path, sizeof path, "%s/%02lx.json", argv[1], opcode);

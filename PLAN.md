@@ -58,11 +58,11 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **3.2.4** AND, ORA and EOR, zero page and absolute (`$25 $05 $45 $2D $0D $4D`).
   - [x] **3.2.5** CMP, CPX and CPY, zero page and absolute (`$C5 $E4 $C4 $CD $EC $CC`).
   - [x] **3.2.6** BIT, zero page and absolute (`$24 $2C`).
-- [ ] **3.3 — Zero-page indexed reads:** Add zero-page indexed read sequencing, including the base-page dummy read and 8-bit address wrap.
+- [x] **3.3 — Zero-page indexed reads:** Add zero-page indexed read sequencing, including the base-page dummy read and 8-bit address wrap.
   **Gate:** Test both index registers where applicable, `$FF` wrap, and exact bus order.
-  - [ ] **3.3.1** Zero-page,X sequence with its dummy read and wrap, using LDA only (`$B5`).
-  - [ ] **3.3.2** Zero-page,Y with LDX, and LDY zero page,X (`$B6 $B4`).
-  - [ ] **3.3.3** AND, ORA, EOR and CMP zero page,X (`$35 $15 $55 $D5`).
+  - [x] **3.3.1** Zero-page,X sequence with its dummy read and wrap, using LDA only (`$B5`).
+  - [x] **3.3.2** Zero-page,Y with LDX, and LDY zero page,X (`$B6 $B4`).
+  - [x] **3.3.3** AND, ORA, EOR and CMP zero page,X (`$35 $15 $55 $D5`).
 - [ ] **3.4 — Absolute indexed reads:** Add absolute,X and absolute,Y provisional-address sequencing, initially testing no-cross and cross cases with a representative load.
   **Gate:** Assert the extra read only on a crossing and the correct address on every cycle.
   - [ ] **3.4.1** Absolute,X sequence with and without a page crossing, using LDA only (`$BD`).

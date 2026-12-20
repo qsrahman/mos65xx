@@ -278,6 +278,32 @@ static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle
     return M6502_TICK_PROGRESS;
 }
 
+/*
+ * Cycle 2 fetches the base address. Cycle 3 reads and discards the byte at that unindexed address
+ * while the index is added, and cycle 4 reads the result, which wraps within page zero.
+ */
+static m6502_tick_result_t tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step == 3) {
+        return tick_data_read(cpu, cycle_out);
+    }
+    if (cpu->step == 1) {
+        if (fetch_operand(cpu, cycle_out, &value)) {
+            cpu->addr = value;
+            cpu->step = 2;
+        }
+    } else if (read_cycle(cpu, cpu->addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+        const uint8_t index =
+            m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ZERO_PAGE_X ? cpu->regs.x
+                                                                                     : cpu->regs.y;
+
+        cpu->addr = (uint8_t)(cpu->addr + index);
+        cpu->step = 3;
+    }
+    return M6502_TICK_PROGRESS;
+}
+
 /* Cycles 2 and 3 fetch the address, low byte first; cycle 4 reads it. */
 static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -351,6 +377,15 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xCD:
         case 0xEC:
             *result_out = tick_absolute(cpu, cycle_out);
+            break;
+        case 0x15:
+        case 0x35:
+        case 0x55:
+        case 0xB4:
+        case 0xB5:
+        case 0xB6:
+        case 0xD5:
+            *result_out = tick_zeropage_indexed(cpu, cycle_out);
             break;
         case 0xEA:
             *result_out = tick_nop(cpu, cycle_out);

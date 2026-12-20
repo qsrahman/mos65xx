@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page indexed reads, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -26,6 +26,8 @@ m6502_tick
         $0D $2C $2D $4D
         $AC $AD $AE
         $CC $CD $EC   → tick_absolute        (cycles 2 to 4)
+        $15 $35 $55 $D5
+        $B4 $B5 $B6   → tick_zeropage_indexed (cycles 2 to 4)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -260,6 +262,18 @@ $8001: 10   tick 2: operand read, addr = $0010, PC → $8002
 $0010: 80   tick 3: data read, A = $80, N set → complete
 ```
 
+### `tick_zeropage_indexed`
+
+Cycles 2 to 4 of a zero page,X or zero page,Y read. `step` 1 fetches the base address into `addr`. `step` 2 reads that unindexed address as a dummy read and then adds X or Y, chosen by the opcode table's addressing mode, dropping any carry. `step` 3 is `tick_data_read`.
+
+```text
+X = $22
+$8000: B5   tick 1: fetch, PC → $8001
+$8001: F0   tick 2: operand read, addr = $00F0, PC → $8002
+$00F0: ..   tick 3: dummy read, addr = $0012 ($F0 + $22 wraps)
+$0012: 80   tick 4: data read, A = $80, N set → complete
+```
+
 ### `tick_absolute`
 
 Cycles 2 to 4 of an absolute read. `step` 1 fetches the low address byte into `addr`, `step` 2 adds the high byte, and `step` 3 is `tick_data_read`.
@@ -387,13 +401,16 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `immediate_start`, `check_immediate` | Helpers: starting registers, and one immediate instruction with its full trace |
 | `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
 | `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
-| `check_memory_read` | Helper: one zero-page or absolute read with its full trace |
+| `check_read` | Helper: one memory read with its full trace, including the dummy read when indexed |
+| `check_memory_read` | Helper: `check_read` for zero page and absolute |
 | `test_memory_loads` | `LDA`, `LDX` and `LDY` from three zero-page and three absolute addresses |
-| `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page and absolute modes |
-| `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes |
+| `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page, absolute and zero page,X modes |
+| `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes, and `CMP` zero page,X |
 | `test_bit` | Trace, N, V, Z and untouched registers for `BIT` in zero page and absolute |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
+| `test_zeropage_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without wrap |
+| `test_rdy_holds_the_zeropage_indexed_reads` | RDY on cycles 2 to 4 of `LDA` zero page,X |
 | `main` | Runs every test; exit status 1 on the first failure |
 
 ### `tests/test_singlestep.c`: the dataset runner

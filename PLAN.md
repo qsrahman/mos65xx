@@ -175,7 +175,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 - [ ] **8.1 — Composite RMW group:** Implement `SLO`, `RLA`, `SRE`, and `RRA` atop verified RMW cycles.
   **Gate:** Every encoding is tested; bus trace includes both writes and semantic operation order.
   - [x] **8.1.1** SLO (`$07 $17 $0F $1F $1B $03 $13`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
-  - [ ] **8.1.2** RLA (`$27 $37 $2F $3F $3B $23 $33`).
+  - [x] **8.1.2** RLA (`$27 $37 $2F $3F $3B $23 $33`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
   - [ ] **8.1.3** SRE (`$47 $57 $4F $5F $5B $43 $53`).
   - [ ] **8.1.4** RRA (`$67 $77 $6F $7F $7B $63 $73`).
 - [ ] **8.2 — Compare/increment RMW group:** Implement `DCP` and `ISC`/`ISB`.

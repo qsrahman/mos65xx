@@ -68,6 +68,6 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     if(M6502_SINGLESTEP_DIR)
         # Add each opcode here as it is implemented.
         add_test(NAME m6502_singlestep
-            COMMAND m6502_singlestep "${M6502_SINGLESTEP_DIR}" 05 09 0d 25 29 2d 45 49 4d a0 a2 a4 a5 a6 a9 ac ad ae c0 c9 e0 ea)
+            COMMAND m6502_singlestep "${M6502_SINGLESTEP_DIR}" 05 09 0d 25 29 2d 45 49 4d a0 a2 a4 a5 a6 a9 ac ad ae c0 c4 c5 c9 cc cd e0 e4 ec ea)
     endif()
 endif()

@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads and logic operations, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -21,9 +21,11 @@ m6502_tick
         $A0 $A2 $A9
         $C0 $C9 $E0   → tick_immediate       (cycle 2)
         $05 $25 $45
-        $A4 $A5 $A6   → tick_zeropage        (cycles 2 and 3)
+        $A4 $A5 $A6
+        $C4 $C5 $E4   → tick_zeropage        (cycles 2 and 3)
         $0D $2D $4D
-        $AC $AD $AE   → tick_absolute        (cycles 2 to 4)
+        $AC $AD $AE
+        $CC $CD $EC   → tick_absolute        (cycles 2 to 4)
         $EA           → tick_nop             (cycle 2)
         anything else → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
@@ -376,11 +378,11 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
 | `immediate_start`, `check_immediate` | Helpers: starting registers, and one immediate instruction with its full trace |
 | `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
-| `test_immediate_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` |
 | `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
 | `check_memory_read` | Helper: one zero-page or absolute read with its full trace |
 | `test_memory_loads` | `LDA`, `LDX` and `LDY` from three zero-page and three absolute addresses |
 | `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page and absolute modes |
+| `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `main` | Runs every test; exit status 1 on the first failure |

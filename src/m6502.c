@@ -321,6 +321,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xA4:
         case 0xA5:
         case 0xA6:
+        case 0xC4:
+        case 0xC5:
+        case 0xE4:
             *result_out = tick_zeropage(cpu, cycle_out);
             break;
         case 0x0D:
@@ -329,6 +332,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xAC:
         case 0xAD:
         case 0xAE:
+        case 0xCC:
+        case 0xCD:
+        case 0xEC:
             *result_out = tick_absolute(cpu, cycle_out);
             break;
         case 0xEA:

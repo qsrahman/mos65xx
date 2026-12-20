@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, `ADC` and `SBC`, and the stack, jump, subroutine, `BRK` and `RTI` sequences (all the documented opcodes), and IRQ and NMI. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, `ADC` and `SBC`, and the stack, jump, subroutine, `BRK` and `RTI` sequences (all the documented opcodes), and IRQ, NMI, RDY and SO. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -17,7 +17,7 @@ m6502_tick
   ├─ reset pending?   → tick_reset           (7 cycles)
   ├─ step == 0?       → tick_fetch           (cycle 1 of every instruction)
   │                    (an IRQ or NMI that is due starts the BRK sequence here)
-  └─ otherwise, by opcode, one function per addressing mode:
+  └─ otherwise, by the opcode table's operation and addressing mode:
         immediate            → tick_immediate        (cycle 2)
         zero page            → tick_zeropage         (from cycle 2)
         absolute             → tick_absolute         (from cycle 2)
@@ -49,7 +49,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `tests/test_main.c` | API and bus-trace tests, and the test program's `main` |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
-| `tests/test_cpu.c` | Checks the opcode table against a second copy |
+| `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every documented opcode |
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
 | `tests/perfect6502_chip.h` and `.c` | The interface to that simulation |
@@ -493,7 +493,7 @@ The engine. Everything else that runs the CPU goes through it.
 1. Validates the arguments.
 2. If a reset is pending, runs `tick_reset`. A `step` above 6 would mean corrupted state.
 3. Else if `step == 0`, runs `tick_fetch`.
-4. Else switches on the stored opcode.
+4. Else looks the stored opcode up in the table and picks the function: `BRK`, `JSR`, `RTI`, `RTS`, `JMP` and the pushes and pulls by operation, everything else by addressing mode.
 
 An undocumented opcode returns `M6502_ERROR_INVALID_STATE` **without** touching the bus. It keeps doing so until you reset. On any error, your output variables are left unchanged.
 
@@ -509,7 +509,7 @@ Calls `m6502_tick` exactly `budget` times, stopping mid-instruction if necessary
 
 ### `m6502_set_irq_line`
 
-Stores the IRQ level (`true` = asserted); `poll_interrupts` reads it.
+Stores the IRQ level (`true` = asserted); `poll_interrupts` reads it. Like the other line setters, it is meant to be called between ticks; from a bus callback, the change counts for the cycle in progress.
 
 ### `m6502_set_nmi_line`
 
@@ -568,7 +568,7 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `m6502_test_bus_init` | Clears memory and attaches the trace buffer |
 | `m6502_test_bus_callbacks` | Returns an `m6502_bus_t` wired to the spy |
 
-### `tests/test_cpu.c`: the opcode table check
+### `tests/test_cpu.c`: the opcode table check and audit
 
 | Name | What it does |
 |---|---|

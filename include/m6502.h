@@ -256,7 +256,11 @@ m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result);
 /* Runs exactly cycle_budget cycles on success; never overshoots the budget. */
 m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
 
-/* IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. */
+/*
+ * IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. Change them
+ * between ticks. A call made from a bus callback is seen by the cycle in progress, so the line then
+ * counts for that cycle rather than the next.
+ */
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted);
 m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);
 m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready);

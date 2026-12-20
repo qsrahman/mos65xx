@@ -130,20 +130,20 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 ### 7. Control flow, stack, interrupts, and pins
 
-- [ ] **7.1 — Stack push/pull:** Implement `PHA`, `PHP`, `PLA`, and `PLP` with stack-page dummy accesses and correct B/U handling.
+- [x] **7.1 — Stack push/pull:** Implement `PHA`, `PHP`, `PLA`, and `PLP` with stack-page dummy accesses and correct B/U handling.
   **Gate:** Exact traces and pushed/pulled status-image tests pass.
-  - [ ] **7.1.1** PHA and PHP (`$48 $08`).
-  - [ ] **7.1.2** PLA and PLP (`$68 $28`).
-- [ ] **7.2 — Jumps and subroutines:** Implement `JMP` absolute/indirect, the NMOS indirect-page wrap, `JSR`, and `RTS`.
+  - [x] **7.1.1** PHA and PHP (`$48 $08`).
+  - [x] **7.1.2** PLA and PLP (`$68 $28`).
+- [x] **7.2 — Jumps and subroutines:** Implement `JMP` absolute/indirect, the NMOS indirect-page wrap, `JSR`, and `RTS`.
   **Gate:** Assert every bus cycle, stack ordering, and return address.
-  - [ ] **7.2.1** JMP absolute (`$4C`).
-  - [ ] **7.2.2** JMP indirect with the page wrap (`$6C`).
-  - [ ] **7.2.3** JSR (`$20`).
-  - [ ] **7.2.4** RTS (`$60`).
-- [ ] **7.3 — BRK and RTI:** Implement software interrupt entry and return distinctly from hardware interrupts.
+  - [x] **7.2.1** JMP absolute (`$4C`).
+  - [x] **7.2.2** JMP indirect with the page wrap (`$6C`).
+  - [x] **7.2.3** JSR (`$20`).
+  - [x] **7.2.4** RTS (`$60`).
+- [x] **7.3 — BRK and RTI:** Implement software interrupt entry and return distinctly from hardware interrupts.
   **Gate:** Verify stack contents, status image, vectors, and full cycle traces.
-  - [ ] **7.3.1** BRK (`$00`).
-  - [ ] **7.3.2** RTI (`$40`).
+  - [x] **7.3.1** BRK (`$00`).
+  - [x] **7.3.2** RTI (`$40`).
 - [ ] **7.3a — Optional netlist comparison:** Add an opt-in harness that runs the same program and input-line changes on [perfect6502](https://github.com/mist64/perfect6502) and on this core, and compares every bus cycle. It can change IRQ, NMI, RDY, SO and RESET at chosen cycles. Keep perfect6502 outside the repository: its netlist data is CC BY-NC-SA 3.0 (non-commercial), so none of it is vendored or linked into the library; default builds neither require nor download it.
   **Gate:** Reset and documented-instruction traces match, or each difference is explained and recorded; default configure/build/CTest still works offline without it. Record the upstream commit.
   - [ ] **7.3a.1** Build the harness and compare the reset sequence.

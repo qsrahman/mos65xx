@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, and `ADC` and `SBC`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, `ADC` and `SBC`, and the stack, jump, subroutine, `BRK` and `RTI` sequences: all the documented opcodes. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -26,7 +26,12 @@ m6502_tick
         (zero page),Y        → tick_indirect_indexed (from cycle 2)
         branches             → tick_branch           (cycles 2 to 4)
         implied, shifts on A → tick_implied          (cycle 2)
-        anything else        → M6502_ERROR_INVALID_STATE
+        PHA PHP / PLA PLP    → tick_push / tick_pull (cycles 2 to 3 or 4)
+        JMP                  → tick_jump             (cycles 2 to 3 or 5)
+        JSR                  → tick_jsr              (cycles 2 to 6)
+        RTS RTI              → tick_return           (cycles 2 to 6)
+        BRK                  → tick_brk              (cycles 2 to 7)
+        undocumented         → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
                                   and writes through write_cycle
 ```
@@ -61,7 +66,7 @@ What every API call returns. It says whether the **call** worked, not what the C
 | `M6502_ERROR_NULL_ARGUMENT` | A required pointer was null |
 | `M6502_ERROR_INVALID_BUS` | `read` or `write` callback missing |
 | `M6502_ERROR_NOT_INITIALIZED` | `m6502_init` has not been run on this struct |
-| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; today this means an unimplemented opcode |
+| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; today this means an undocumented opcode, not implemented yet |
 
 ### `m6502_access_kind_t`
 
@@ -399,6 +404,47 @@ $8002: ..   tick 3: dummy read, target $7F82, PC → $8082
 $8082: ..   tick 4: dummy read, PC → $7F82 → complete
 ```
 
+### `push`, `pull`, `dummy_read`, `stack_dummy_read`
+
+`push` writes at `$0100 | SP` and moves SP down. `pull` reads one above SP and moves SP up, only if the read was not held. The dummy reads are the discarded cycles of the stack sequences.
+
+### `finish` and `advance`
+
+The two ways a cycle of these sequences ends: `finish` completes the instruction; `advance` moves to the next `step` unless the cycle was held.
+
+### `pushed_status`
+
+P as `PHP` and `BRK` push it, with B and U set.
+
+### `tick_push` and `tick_pull`
+
+`PHA`/`PHP`: dummy read at PC, then the push. `PLA`/`PLP`: dummy read at PC, dummy read of the stack, then the pull. `PLA` sets N and Z; `PLP` takes P with U forced on and B off.
+
+### `tick_jump`
+
+`JMP` absolute takes PC from the two operand bytes. `JMP` indirect reads the target from the address they form, without carrying into its high byte, so `($10FF)` reads `$10FF` and `$1000`.
+
+### `tick_jsr`
+
+```text
+$8000: 20   tick 1: fetch
+$8001: 34   tick 2: target low into data, PC → $8002
+$01SP: ..   tick 3: dummy stack read
+$01SP: 80   tick 4: push PCH
+$01SP: 02   tick 5: push PCL
+$8002: 12   tick 6: target high, PC → $1234 → complete
+```
+
+The pushed address is that of the `JSR`'s last byte.
+
+### `tick_return`
+
+`RTS` and `RTI` begin with a dummy read at PC and one of the stack. `RTI` then pulls P, PCL and PCH. `RTS` pulls PCL and PCH, reads the byte at that address and moves PC past it.
+
+### `tick_brk`
+
+Skips the byte after the opcode, pushes PCH, PCL and P (B set), then reads the target from `$FFFE`/`$FFFF`, setting I on the first of those reads. D is not cleared. An NMI cannot take over the sequence yet.
+
 ### `m6502_tick`
 
 The engine. Everything else that runs the CPU goes through it.
@@ -408,7 +454,7 @@ The engine. Everything else that runs the CPU goes through it.
 3. Else if `step == 0`, runs `tick_fetch`.
 4. Else switches on the stored opcode.
 
-An unimplemented opcode returns `M6502_ERROR_INVALID_STATE` **without** touching the bus. It keeps doing so until you reset. On any error, your output variables are left unchanged.
+An undocumented opcode returns `M6502_ERROR_INVALID_STATE` **without** touching the bus. It keeps doing so until you reset. On any error, your output variables are left unchanged.
 
 ### `m6502_step_instruction`
 
@@ -539,6 +585,13 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_decimal_arithmetic` | NMOS decimal results and flags, including invalid BCD digits |
 | `run_immediate`, `signed_high` | Helpers for the exhaustive decimal test |
 | `test_decimal_arithmetic_exhaustively` | Every A, operand and carry against Bruce Clark's Appendix A model |
+| `poke_t`, `R`, `W`, `COUNT` | A byte to preload, shorthands for expected read and stack-write cycles, and an array length |
+| `check_sequence` | Helper: one instruction over preloaded memory, with its full trace and registers |
+| `test_stack_push`, `test_stack_pull` | `PHA`, `PHP`, `PLA`, `PLP`, SP wrap and the B and U bits |
+| `test_jumps` | `JMP` absolute and indirect, including the page wrap |
+| `test_subroutines` | `JSR` and `RTS` |
+| `test_brk_and_rti` | `BRK` entry and `RTI` return |
+| `test_rdy_during_stack_sequences` | RDY before every cycle of `JSR`, `RTS`, `BRK` and `RTI` |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

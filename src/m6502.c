@@ -771,6 +771,258 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/* Push writes at SP and then moves it down. RDY cannot stall it, so there is nothing to report. */
+static void push(m6502_t* cpu, uint8_t value, m6502_cycle_info_t* cycle_out) {
+    write_cycle(cpu, (uint16_t)(0x0100U | cpu->regs.sp), value, M6502_ACCESS_STACK, cycle_out);
+    cpu->regs.sp = (uint8_t)(cpu->regs.sp - 1U);
+}
+
+/* Pull moves SP up and reads there. SP moves only when the read is not held. */
+static bool pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value) {
+    const uint8_t sp = (uint8_t)(cpu->regs.sp + 1U);
+
+    if (!read_cycle(cpu, (uint16_t)(0x0100U | sp), M6502_ACCESS_STACK, cycle_out, value)) {
+        return false;
+    }
+    cpu->regs.sp = sp;
+    return true;
+}
+
+/* The discarded reads of the stack sequences: of the next instruction byte, or of the stack. */
+static bool dummy_read(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
+                       m6502_cycle_info_t* cycle_out) {
+    uint8_t discarded;
+
+    return read_cycle(cpu, addr, access, cycle_out, &discarded);
+}
+
+static bool stack_dummy_read(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    return dummy_read(cpu, (uint16_t)(0x0100U | cpu->regs.sp), M6502_ACCESS_STACK, cycle_out);
+}
+
+/* The result of a cycle that ends an instruction. */
+static m6502_tick_result_t finish(m6502_t* cpu) {
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
+/* The result of any other cycle: move on only if it was not held. */
+static m6502_tick_result_t advance(m6502_t* cpu, bool done) {
+    if (done) {
+        cpu->step = (uint8_t)(cpu->step + 1U);
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/* The status byte as PHP and BRK push it: B and U, which are not real flags, read as 1. */
+static uint8_t pushed_status(const m6502_t* cpu) {
+    return (uint8_t)(cpu->regs.p | 0x30U);
+}
+
+/* PHA and PHP: a dummy read of the next byte, then the write. */
+static m6502_tick_result_t tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    if (cpu->step == 1) {
+        return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
+    }
+    push(cpu,
+         m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_PHA ? cpu->regs.a : pushed_status(cpu),
+         cycle_out);
+    return finish(cpu);
+}
+
+/* PLA and PLP: dummy reads of the next byte and of the stack while SP moves, then the pull. */
+static m6502_tick_result_t tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step == 1) {
+        return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
+    }
+    if (cpu->step == 2) {
+        return advance(cpu, stack_dummy_read(cpu, cycle_out));
+    }
+    if (!pull(cpu, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
+    }
+    if (m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_PLA) {
+        cpu->regs.a = value;
+        set_nz(cpu, value);
+    } else {
+        cpu->regs.p = normalized_status(value);
+    }
+    return finish(cpu);
+}
+
+/*
+ * JMP absolute ends with the second address byte. JMP indirect uses that address as a pointer, and
+ * the NMOS part does not carry into the pointer's high byte: ($10FF) reads $10FF and $1000.
+ */
+static m6502_tick_result_t tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    switch (cpu->step) {
+        case 1:
+            if (fetch_operand(cpu, cycle_out, &value)) {
+                cpu->addr = value;
+                cpu->step = 2;
+            }
+            break;
+        case 2:
+            if (!fetch_operand(cpu, cycle_out, &value)) {
+                break;
+            }
+            cpu->addr = (uint16_t)(cpu->addr | ((uint16_t)value << 8));
+            if (m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ABSOLUTE) {
+                cpu->regs.pc = cpu->addr;
+                return finish(cpu);
+            }
+            cpu->step = 3;
+            break;
+        case 3:
+            if (read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->data = value;
+                cpu->step = 4;
+            }
+            break;
+        default: {
+            const uint16_t high = (uint16_t)((cpu->addr & 0xFF00U) | ((cpu->addr + 1U) & 0x00FFU));
+
+            if (!read_cycle(cpu, high, M6502_ACCESS_DATA, cycle_out, &value)) {
+                break;
+            }
+            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+            return finish(cpu);
+        }
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/*
+ * JSR fetches the target's high byte only after pushing PC, so the pushed address is that of the
+ * JSR's last byte. RTS adds the one back.
+ */
+static m6502_tick_result_t tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    switch (cpu->step) {
+        case 1:
+            if (fetch_operand(cpu, cycle_out, &value)) {
+                cpu->data = value;
+                cpu->step = 2;
+            }
+            break;
+        case 2:
+            return advance(cpu, stack_dummy_read(cpu, cycle_out));
+        case 3:
+            push(cpu, (uint8_t)(cpu->regs.pc >> 8), cycle_out);
+            cpu->step = 4;
+            break;
+        case 4:
+            push(cpu, (uint8_t)cpu->regs.pc, cycle_out);
+            cpu->step = 5;
+            break;
+        default:
+            if (!fetch_operand(cpu, cycle_out, &value)) {
+                break;
+            }
+            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+            return finish(cpu);
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/*
+ * RTS and RTI start like a pull. RTI then pulls P and PC. RTS pulls PC, reads the byte there and
+ * steps past it.
+ */
+static m6502_tick_result_t tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    const bool rti = m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_RTI;
+    uint8_t value;
+
+    switch (cpu->step) {
+        case 1:
+            return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
+        case 2:
+            return advance(cpu, stack_dummy_read(cpu, cycle_out));
+        case 3:
+            if (pull(cpu, cycle_out, &value)) {
+                if (rti) {
+                    cpu->regs.p = normalized_status(value);
+                } else {
+                    cpu->data = value;
+                }
+                cpu->step = 4;
+            }
+            break;
+        case 4:
+            if (pull(cpu, cycle_out, &value)) {
+                if (rti) {
+                    cpu->data = value;
+                } else {
+                    cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+                }
+                cpu->step = 5;
+            }
+            break;
+        default:
+            if (rti) {
+                if (!pull(cpu, cycle_out, &value)) {
+                    break;
+                }
+                cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+            } else {
+                if (!dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
+                    break;
+                }
+                cpu->regs.pc = (uint16_t)(cpu->regs.pc + 1U);
+            }
+            return finish(cpu);
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/*
+ * BRK skips the byte after it, pushes PC and then P with B set, and jumps through $FFFE with I set.
+ * D is left alone. NMI taking over this sequence is plan step 7.4.5.
+ */
+static m6502_tick_result_t tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    switch (cpu->step) {
+        case 1:
+            if (dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
+                cpu->regs.pc = (uint16_t)(cpu->regs.pc + 1U);
+                cpu->step = 2;
+            }
+            break;
+        case 2:
+            push(cpu, (uint8_t)(cpu->regs.pc >> 8), cycle_out);
+            cpu->step = 3;
+            break;
+        case 3:
+            push(cpu, (uint8_t)cpu->regs.pc, cycle_out);
+            cpu->step = 4;
+            break;
+        case 4:
+            push(cpu, pushed_status(cpu), cycle_out);
+            cpu->step = 5;
+            break;
+        case 5:
+            if (read_cycle(cpu, UINT16_C(0xFFFE), M6502_ACCESS_VECTOR, cycle_out, &value)) {
+                cpu->data = value;
+                cpu->regs.p |= 0x04U;
+                cpu->step = 6;
+            }
+            break;
+        default:
+            if (!read_cycle(cpu, UINT16_C(0xFFFF), M6502_ACCESS_VECTOR, cycle_out, &value)) {
+                break;
+            }
+            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+            return finish(cpu);
+    }
+    return M6502_TICK_PROGRESS;
+}
+
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -792,8 +1044,8 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     }
 
     /*
-     * An opcode that is not implemented yet fails without touching the bus, rather than inventing
-     * an access or silently fetching again.
+     * Every documented opcode is here. An undocumented one is not implemented yet and fails without
+     * touching the bus, rather than inventing an access or silently fetching again.
      */
     switch (cpu->opcode) {
         case 0x09:
@@ -954,6 +1206,28 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xEA:
         case 0xF8:
             *result_out = tick_implied(cpu, cycle_out);
+            break;
+        case 0x08:
+        case 0x48:
+            *result_out = tick_push(cpu, cycle_out);
+            break;
+        case 0x28:
+        case 0x68:
+            *result_out = tick_pull(cpu, cycle_out);
+            break;
+        case 0x4C:
+        case 0x6C:
+            *result_out = tick_jump(cpu, cycle_out);
+            break;
+        case 0x20:
+            *result_out = tick_jsr(cpu, cycle_out);
+            break;
+        case 0x40:
+        case 0x60:
+            *result_out = tick_return(cpu, cycle_out);
+            break;
+        case 0x00:
+            *result_out = tick_brk(cpu, cycle_out);
             break;
         default:
             return M6502_ERROR_INVALID_STATE;

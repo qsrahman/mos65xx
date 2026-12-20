@@ -290,19 +290,19 @@ static bool test_fetch_starts_an_instruction(void) {
 
     CHECK(m6502_test_bus_init(&spy, trace, 16));
     bus = m6502_test_bus_callbacks(&spy);
-    spy.memory[UINT16_C(0x8000)] = UINT8_C(0x00);
+    spy.memory[UINT16_C(0x8000)] = UINT8_C(0xA7);
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     cpu.regs.pc = UINT16_C(0x8000);
 
     CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
     CHECK(spy.trace_count == 1 && spy.cycles == 1 && cpu.cycles == 1);
-    CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == UINT8_C(0x00));
+    CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == UINT8_C(0xA7));
     CHECK(trace[0].rw == M6502_BUS_READ && trace[0].sync);
     CHECK(trace[0].access == M6502_ACCESS_OPCODE_FETCH && cycle.sync);
     CHECK(result == M6502_TICK_PROGRESS);
-    CHECK(cpu.regs.pc == UINT16_C(0x8001) && cpu.opcode == UINT8_C(0x00) && cpu.step == 1);
+    CHECK(cpu.regs.pc == UINT16_C(0x8001) && cpu.opcode == UINT8_C(0xA7) && cpu.step == 1);
 
-    /* BRK is not implemented, but it is in progress: the CPU must not fetch again. */
+    /* $A7 (LAX) is not implemented, but it is in progress: the CPU must not fetch again. */
     cycle.cycle = 91;
     result = M6502_TICK_JAMMED;
     CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_ERROR_INVALID_STATE);
@@ -497,12 +497,16 @@ static bool test_step_stops_at_boundaries(void) {
 }
 
 static bool test_wrapper_errors_leave_outputs(void) {
-    m6502_bus_t bus = { .read = test_read, .write = test_write };
+    static m6502_test_bus_t spy;
+    m6502_bus_t bus;
     m6502_t cpu;
     m6502_t empty = { 0 };
     m6502_step_result_t step = { .cycles = 91, .outcome = M6502_STEP_JAMMED };
     uint64_t cycles = 91;
 
+    CHECK(m6502_test_bus_init(&spy, NULL, 0));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[0] = UINT8_C(0xA7);
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     CHECK(m6502_step_instruction(NULL, &step) == M6502_ERROR_NULL_ARGUMENT);
     CHECK(m6502_step_instruction(&cpu, NULL) == M6502_ERROR_NULL_ARGUMENT);
@@ -512,7 +516,7 @@ static bool test_wrapper_errors_leave_outputs(void) {
     CHECK(m6502_run(&empty, 0, &cycles) == M6502_ERROR_NOT_INITIALIZED);
     CHECK(cpu.cycles == 0);
 
-    /* The stub bus reads BRK, which is not implemented: the error passes through after the fetch. */
+    /* $A7 is not implemented: the error passes through after the fetch. */
     CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
     CHECK(m6502_run(&cpu, 1, &cycles) == M6502_ERROR_INVALID_STATE);
     CHECK(step.cycles == 91 && step.outcome == M6502_STEP_JAMMED && cycles == 91);
@@ -1903,6 +1907,256 @@ static bool test_decimal_arithmetic_exhaustively(void) {
     return true;
 }
 
+typedef struct {
+    uint16_t addr;
+    uint8_t value;
+} poke_t;
+
+#define R(address, byte, kind) \
+    { .addr = (address), .data = (byte), .rw = M6502_BUS_READ, .access = M6502_ACCESS_##kind }
+#define W(address, byte) \
+    { .addr = (address), .data = (byte), .rw = M6502_BUS_WRITE, .access = M6502_ACCESS_STACK }
+
+/*
+ * Runs one instruction from start.pc over the poked memory and checks every bus cycle and then
+ * every register, PC included.
+ */
+static bool check_sequence(const poke_t* pokes, size_t poke_count, m6502_registers_t start,
+                           const m6502_test_bus_event_t* expected, size_t cycles,
+                           m6502_registers_t want) {
+    static m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[8];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_step_result_t step;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 8));
+    bus = m6502_test_bus_callbacks(&spy);
+    for (i = 0; i < poke_count; ++i) {
+        spy.memory[pokes[i].addr] = pokes[i].value;
+    }
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs = start;
+
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK);
+    CHECK(step.outcome == M6502_STEP_INSTRUCTION_COMPLETE && step.cycles == cycles);
+    CHECK(spy.trace_count == cycles && !spy.overflow);
+    for (i = 0; i < cycles; ++i) {
+        CHECK(trace[i].addr == expected[i].addr && trace[i].data == expected[i].data);
+        CHECK(trace[i].rw == expected[i].rw && trace[i].access == expected[i].access);
+        CHECK(trace[i].sync == (i == 0));
+    }
+    CHECK(cpu.regs.a == want.a && cpu.regs.x == want.x && cpu.regs.y == want.y);
+    CHECK(cpu.regs.sp == want.sp && cpu.regs.p == want.p && cpu.regs.pc == want.pc);
+    return true;
+}
+
+#define COUNT(array) (sizeof(array) / sizeof((array)[0]))
+
+static bool test_stack_push(void) {
+    /* PHA from SP $00, which wraps to $FF. PHP shows B set in the pushed byte only. */
+    const poke_t pha[] = { { 0x8000, 0x48 } };
+    const poke_t php[] = { { 0x8000, 0x08 } };
+    const m6502_test_bus_event_t pha_bus[] = { R(0x8000, 0x48, OPCODE_FETCH),
+                                               R(0x8001, 0x00, DUMMY), W(0x0100, 0x55) };
+    const m6502_test_bus_event_t php_bus[] = { R(0x8000, 0x08, OPCODE_FETCH),
+                                               R(0x8001, 0x00, DUMMY), W(0x0144, 0xF5) };
+    m6502_registers_t start = immediate_start(UINT8_C(0xE5));
+    m6502_registers_t want;
+
+    want = start;
+    want.sp = 0x43;
+    want.pc = 0x8001;
+    CHECK(check_sequence(php, COUNT(php), start, php_bus, COUNT(php_bus), want));
+
+    start.sp = 0x00;
+    want = start;
+    want.sp = 0xFF;
+    want.pc = 0x8001;
+    CHECK(check_sequence(pha, COUNT(pha), start, pha_bus, COUNT(pha_bus), want));
+    return true;
+}
+
+static bool test_stack_pull(void) {
+    /* The pulled byte, and A and P after PLA. PLA from SP $FF wraps to $0100. */
+    const struct {
+        uint8_t opcode, sp, byte, p_before, a_after, p_after;
+    } cases[] = {
+        { 0x68, 0x44, 0x80, 0x26, 0x80, 0xA4 },
+        { 0x68, 0xFF, 0x00, 0xA4, 0x00, 0x26 },
+        /* PLP keeps U set and drops B, whatever the stacked byte says. */
+        { 0x28, 0x44, 0xFF, 0x24, 0x55, 0xEF },
+        { 0x28, 0xFF, 0x00, 0xEF, 0x55, 0x20 },
+    };
+    size_t i;
+
+    for (i = 0; i < COUNT(cases); ++i) {
+        const uint16_t at = (uint16_t)(0x0100U | (uint8_t)(cases[i].sp + 1U));
+        const poke_t pokes[] = { { 0x8000, cases[i].opcode },
+                                 { (uint16_t)(0x0100U | cases[i].sp), 0x99 },
+                                 { at, cases[i].byte } };
+        const m6502_test_bus_event_t bus[] = { R(0x8000, cases[i].opcode, OPCODE_FETCH),
+                                               R(0x8001, 0x00, DUMMY),
+                                               R((uint16_t)(0x0100U | cases[i].sp), 0x99, STACK),
+                                               R(at, cases[i].byte, STACK) };
+        m6502_registers_t start = immediate_start(cases[i].p_before);
+        m6502_registers_t want;
+
+        start.sp = cases[i].sp;
+        want = start;
+        want.sp = (uint8_t)(cases[i].sp + 1U);
+        want.a = cases[i].a_after;
+        want.p = cases[i].p_after;
+        want.pc = 0x8001;
+        CHECK(check_sequence(pokes, COUNT(pokes), start, bus, COUNT(bus), want));
+    }
+    return true;
+}
+
+static bool test_jumps(void) {
+    const poke_t absolute[] = { { 0x8000, 0x4C }, { 0x8001, 0x34 }, { 0x8002, 0x12 } };
+    const m6502_test_bus_event_t absolute_bus[] = { R(0x8000, 0x4C, OPCODE_FETCH),
+                                                    R(0x8001, 0x34, OPERAND_FETCH),
+                                                    R(0x8002, 0x12, OPERAND_FETCH) };
+    const poke_t indirect[] = {
+        { 0x8000, 0x6C }, { 0x8001, 0x20 }, { 0x8002, 0x10 }, { 0x1020, 0x78 }, { 0x1021, 0x56 }
+    };
+    const m6502_test_bus_event_t indirect_bus[] = { R(0x8000, 0x6C, OPCODE_FETCH),
+                                                    R(0x8001, 0x20, OPERAND_FETCH),
+                                                    R(0x8002, 0x10, OPERAND_FETCH),
+                                                    R(0x1020, 0x78, DATA), R(0x1021, 0x56, DATA) };
+    /* The NMOS page wrap: the high byte comes from $1000, not $1100. */
+    const poke_t wrapped[] = { { 0x8000, 0x6C }, { 0x8001, 0xFF }, { 0x8002, 0x10 },
+                               { 0x10FF, 0x78 }, { 0x1000, 0x56 }, { 0x1100, 0xEE } };
+    const m6502_test_bus_event_t wrapped_bus[] = { R(0x8000, 0x6C, OPCODE_FETCH),
+                                                   R(0x8001, 0xFF, OPERAND_FETCH),
+                                                   R(0x8002, 0x10, OPERAND_FETCH),
+                                                   R(0x10FF, 0x78, DATA), R(0x1000, 0x56, DATA) };
+    const m6502_registers_t start = immediate_start(UINT8_C(0xE5));
+    m6502_registers_t want = start;
+
+    want.pc = 0x1234;
+    CHECK(
+        check_sequence(absolute, COUNT(absolute), start, absolute_bus, COUNT(absolute_bus), want));
+    want.pc = 0x5678;
+    CHECK(
+        check_sequence(indirect, COUNT(indirect), start, indirect_bus, COUNT(indirect_bus), want));
+    CHECK(check_sequence(wrapped, COUNT(wrapped), start, wrapped_bus, COUNT(wrapped_bus), want));
+    return true;
+}
+
+static bool test_subroutines(void) {
+    /* JSR $1234 with SP $00: the pushes wrap, and the address pushed is that of its last byte. */
+    const poke_t jsr[] = { { 0x8000, 0x20 }, { 0x8001, 0x34 }, { 0x8002, 0x12 } };
+    const m6502_test_bus_event_t jsr_bus[] = { R(0x8000, 0x20, OPCODE_FETCH),
+                                               R(0x8001, 0x34, OPERAND_FETCH),
+                                               R(0x0100, 0x00, STACK),
+                                               W(0x0100, 0x80),
+                                               W(0x01FF, 0x02),
+                                               R(0x8002, 0x12, OPERAND_FETCH) };
+    /* RTS from there lands one past the pulled address. */
+    const poke_t rts[] = { { 0x1234, 0x60 }, { 0x0100, 0x80 }, { 0x01FF, 0x02 } };
+    const m6502_test_bus_event_t rts_bus[] = {
+        R(0x1234, 0x60, OPCODE_FETCH), R(0x1235, 0x00, DUMMY), R(0x01FE, 0x00, STACK),
+        R(0x01FF, 0x02, STACK),        R(0x0100, 0x80, STACK), R(0x8002, 0x00, DUMMY)
+    };
+    m6502_registers_t start = immediate_start(UINT8_C(0xE5));
+    m6502_registers_t want;
+
+    start.sp = 0x00;
+    want = start;
+    want.sp = 0xFE;
+    want.pc = 0x1234;
+    CHECK(check_sequence(jsr, COUNT(jsr), start, jsr_bus, COUNT(jsr_bus), want));
+
+    start = want;
+    want.sp = 0x00;
+    want.pc = 0x8003;
+    CHECK(check_sequence(rts, COUNT(rts), start, rts_bus, COUNT(rts_bus), want));
+    return true;
+}
+
+static bool test_brk_and_rti(void) {
+    const poke_t brk[] = { { 0x8000, 0x00 }, { 0x8001, 0xEA }, { 0xFFFE, 0x00 }, { 0xFFFF, 0x90 } };
+    /* D stays set; the pushed P has B set and still has I clear. */
+    const m6502_test_bus_event_t brk_bus[] = { R(0x8000, 0x00, OPCODE_FETCH),
+                                               R(0x8001, 0xEA, DUMMY),
+                                               W(0x0144, 0x80),
+                                               W(0x0143, 0x02),
+                                               W(0x0142, 0xF9),
+                                               R(0xFFFE, 0x00, VECTOR),
+                                               R(0xFFFF, 0x90, VECTOR) };
+    const poke_t rti[] = { { 0x9000, 0x40 }, { 0x0142, 0xF9 }, { 0x0143, 0x02 }, { 0x0144, 0x80 } };
+    /* RTI does not add one to the pulled PC, and drops B from P. */
+    const m6502_test_bus_event_t rti_bus[] = {
+        R(0x9000, 0x40, OPCODE_FETCH), R(0x9001, 0x00, DUMMY), R(0x0141, 0x00, STACK),
+        R(0x0142, 0xF9, STACK),        R(0x0143, 0x02, STACK), R(0x0144, 0x80, STACK)
+    };
+    m6502_registers_t start = immediate_start(UINT8_C(0xE9));
+    m6502_registers_t want = start;
+
+    want.sp = 0x41;
+    want.p = 0xED;
+    want.pc = 0x9000;
+    CHECK(check_sequence(brk, COUNT(brk), start, brk_bus, COUNT(brk_bus), want));
+
+    start = want;
+    want.sp = 0x44;
+    want.p = 0xE9;
+    want.pc = 0x8002;
+    CHECK(check_sequence(rti, COUNT(rti), start, rti_bus, COUNT(rti_bus), want));
+    return true;
+}
+
+/* JSR, RTS, BRK and RTI with RDY low before every cycle: reads wait, writes go through. */
+static bool test_rdy_during_stack_sequences(void) {
+    const uint8_t opcodes[] = { 0x20, 0x60, 0x00, 0x40 };
+    const unsigned cycles[] = { 6, 6, 7, 6 };
+    const unsigned writes[] = { 2, 0, 3, 0 };
+    static m6502_test_bus_t spy;
+    size_t i;
+
+    for (i = 0; i < COUNT(opcodes); ++i) {
+        m6502_bus_t bus;
+        m6502_t cpu;
+        m6502_cycle_info_t cycle;
+        m6502_tick_result_t result = M6502_TICK_PROGRESS;
+        unsigned held = 0;
+        unsigned done = 0;
+
+        CHECK(m6502_test_bus_init(&spy, NULL, 0));
+        bus = m6502_test_bus_callbacks(&spy);
+        spy.memory[UINT16_C(0x8000)] = opcodes[i];
+        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+        cpu.regs.pc = UINT16_C(0x8000);
+        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+        done = 1;
+
+        while (result == M6502_TICK_PROGRESS) {
+            const m6502_registers_t before = cpu.regs;
+
+            CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
+            CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+            if (cycle.held) {
+                /* Nothing moves on a held read. */
+                CHECK(result == M6502_TICK_PROGRESS && cpu.regs.sp == before.sp);
+                CHECK(cpu.regs.pc == before.pc && cpu.regs.p == before.p);
+                ++held;
+                CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
+                CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+                CHECK(!cycle.held && cycle.rw == M6502_BUS_READ);
+            } else {
+                CHECK(cycle.rw == M6502_BUS_WRITE);
+            }
+            ++done;
+            CHECK(done <= cycles[i]);
+        }
+        CHECK(done == cycles[i] && held == cycles[i] - 1 - writes[i]);
+    }
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -2056,7 +2310,9 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_binary_arithmetic() || !test_decimal_arithmetic() ||
+        !test_compares() || !test_stack_push() || !test_stack_pull() || !test_jumps() ||
+        !test_subroutines() || !test_brk_and_rti() || !test_rdy_during_stack_sequences() ||
+        !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
         !test_memory_modify() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||

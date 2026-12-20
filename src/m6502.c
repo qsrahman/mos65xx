@@ -85,6 +85,23 @@ static bool read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
     return cpu->rdy;
 }
 
+/* RDY does not stall writes: an NMOS 6502 only waits on a read. */
+static void write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_kind_t access,
+                        m6502_cycle_info_t* cycle_out) {
+    cpu->bus.write(cpu->bus.context, addr, data, access);
+
+    cpu->cycles += UINT64_C(1);
+    if (cycle_out != NULL) {
+        *cycle_out = (m6502_cycle_info_t){
+            .cycle = cpu->cycles,
+            .addr = addr,
+            .data = data,
+            .rw = M6502_BUS_WRITE,
+            .access = access,
+        };
+    }
+}
+
 /*
  * NMOS RESET is the interrupt entry sequence with writes suppressed, which is why it reads the
  * stack and still moves SP down by three.
@@ -231,6 +248,47 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
     set_nz(cpu, value);
 }
 
+static uint8_t store_value(const m6502_t* cpu) {
+    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+        case M6502_OP_STX:
+            return cpu->regs.x;
+        case M6502_OP_STY:
+            return cpu->regs.y;
+        default:
+            return cpu->regs.a; /* STA */
+    }
+}
+
+/* What an instruction does at its effective address, whichever way it got the address. */
+typedef enum { OPERATION_READ, OPERATION_WRITE } operation_class_t;
+
+static operation_class_t operation_class(uint8_t opcode) {
+    switch (m6502_get_opcode_info(opcode)->op) {
+        case M6502_OP_STA:
+        case M6502_OP_STX:
+        case M6502_OP_STY:
+            return OPERATION_WRITE;
+        default:
+            return OPERATION_READ;
+    }
+}
+
+/* The cycle at the effective address in cpu->addr, which ends the instruction. */
+static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (operation_class(cpu->opcode) == OPERATION_WRITE) {
+        write_cycle(cpu, cpu->addr, store_value(cpu), M6502_ACCESS_DATA, cycle_out);
+    } else {
+        if (!read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+            return M6502_TICK_PROGRESS;
+        }
+        execute_read(cpu, value);
+    }
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
 /* Reads the next instruction byte. PC moves past it only when the cycle is not held. */
 static bool fetch_operand(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value) {
     if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, value)) {
@@ -252,24 +310,12 @@ static m6502_tick_result_t tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycl
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
-/* The last cycle of a memory read, once cpu->addr holds the effective address. */
-static m6502_tick_result_t tick_data_read(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
-    uint8_t value;
-
-    if (!read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
-        return M6502_TICK_PROGRESS;
-    }
-    execute_read(cpu, value);
-    cpu->step = 0;
-    return M6502_TICK_INSTRUCTION_COMPLETE;
-}
-
-/* Cycle 2 fetches the address, cycle 3 reads it; the high byte of a zero-page address is 0. */
+/* Cycle 2 fetches the address; the high byte of a zero-page address is 0. */
 static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
     if (cpu->step != 1) {
-        return tick_data_read(cpu, cycle_out);
+        return tick_access(cpu, cycle_out);
     }
     if (fetch_operand(cpu, cycle_out, &value)) {
         cpu->addr = value;
@@ -280,13 +326,13 @@ static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle
 
 /*
  * Cycle 2 fetches the base address. Cycle 3 reads and discards the byte at that unindexed address
- * while the index is added, and cycle 4 reads the result, which wraps within page zero.
+ * while the index is added. The result wraps within page zero and is accessed from cycle 4.
  */
 static m6502_tick_result_t tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step == 3) {
-        return tick_data_read(cpu, cycle_out);
+    if (cpu->step >= 3) {
+        return tick_access(cpu, cycle_out);
     }
     if (cpu->step == 1) {
         if (fetch_operand(cpu, cycle_out, &value)) {
@@ -304,12 +350,12 @@ static m6502_tick_result_t tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_
     return M6502_TICK_PROGRESS;
 }
 
-/* Cycles 2 and 3 fetch the address, low byte first; cycle 4 reads it. */
+/* Cycles 2 and 3 fetch the address, low byte first. */
 static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step == 3) {
-        return tick_data_read(cpu, cycle_out);
+    if (cpu->step >= 3) {
+        return tick_access(cpu, cycle_out);
     }
     if (fetch_operand(cpu, cycle_out, &value)) {
         cpu->addr = cpu->step == 1 ? value : (uint16_t)(cpu->addr | ((uint16_t)value << 8));
@@ -319,27 +365,30 @@ static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle
 }
 
 /*
- * The end of an indexed read, with cpu->base the unindexed address and cpu->addr the indexed one.
- * The chip first has the index added to the low byte only, so on the cycle numbered by
- * provisional_step it reads from the base page. If there was no carry that is the answer;
- * otherwise the read is discarded and the next cycle reads the corrected address.
+ * The end of an indexed sequence, with cpu->base the unindexed address and cpu->addr the indexed
+ * one. The chip first has the index added to the low byte only, so on the cycle numbered by
+ * provisional_step it is looking at the base page. With no carry the read is done right there.
+ * Otherwise that cycle is a discarded read and the access follows it.
  */
-static m6502_tick_result_t tick_indexed_data_read(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
-                                                  uint8_t provisional_step) {
+static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                                               uint8_t provisional_step) {
     const uint16_t provisional = (uint16_t)((cpu->base & 0xFF00U) | (cpu->addr & 0x00FFU));
     uint8_t discarded;
 
-    if (cpu->step == provisional_step && provisional != cpu->addr) {
-        if (read_cycle(cpu, provisional, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
-            cpu->step = (uint8_t)(provisional_step + 1U);
-        }
-        return M6502_TICK_PROGRESS;
+    if (cpu->step != provisional_step) {
+        return tick_access(cpu, cycle_out);
     }
-    return tick_data_read(cpu, cycle_out);
+    if (provisional == cpu->addr) {
+        return tick_access(cpu, cycle_out);
+    }
+    if (read_cycle(cpu, provisional, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
+        cpu->step = (uint8_t)(provisional_step + 1U);
+    }
+    return M6502_TICK_PROGRESS;
 }
 
 /*
- * Cycles 2 and 3 fetch the base address. Cycle 4, and 5 across a page, are the indexed data read.
+ * Cycles 2 and 3 fetch the base address; tick_indexed_access does the rest from cycle 4.
  */
 static m6502_tick_result_t tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -363,12 +412,12 @@ static m6502_tick_result_t tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_
         return M6502_TICK_PROGRESS;
     }
 
-    return tick_indexed_data_read(cpu, cycle_out, 3);
+    return tick_indexed_access(cpu, cycle_out, 3);
 }
 
 /*
  * (zp,X): cycle 3 discards a read of the unindexed pointer while X is added. Cycles 4 and 5 read
- * the pointer, both bytes from page zero, and cycle 6 reads the data.
+ * the pointer, both bytes from page zero. The access starts on cycle 6.
  */
 static m6502_tick_result_t tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -399,14 +448,14 @@ static m6502_tick_result_t tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_
             }
             break;
         default:
-            return tick_data_read(cpu, cycle_out);
+            return tick_access(cpu, cycle_out);
     }
     return M6502_TICK_PROGRESS;
 }
 
 /*
- * (zp),Y: cycles 3 and 4 read the pointer from page zero, then Y is added to it. Cycle 5, and 6
- * across a page, are the indexed data read.
+ * (zp),Y: cycles 3 and 4 read the pointer from page zero, then Y is added to it.
+ * tick_indexed_access does the rest from cycle 5.
  */
 static m6502_tick_result_t tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -432,7 +481,7 @@ static m6502_tick_result_t tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_
             }
             break;
         default:
-            return tick_indexed_data_read(cpu, cycle_out, 4);
+            return tick_indexed_access(cpu, cycle_out, 4);
     }
     return M6502_TICK_PROGRESS;
 }
@@ -546,6 +595,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x24:
         case 0x25:
         case 0x45:
+        case 0x84:
+        case 0x85:
+        case 0x86:
         case 0xA4:
         case 0xA5:
         case 0xA6:
@@ -558,6 +610,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0x2C:
         case 0x2D:
         case 0x4D:
+        case 0x8C:
+        case 0x8D:
+        case 0x8E:
         case 0xAC:
         case 0xAD:
         case 0xAE:

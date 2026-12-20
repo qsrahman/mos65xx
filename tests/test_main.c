@@ -1145,8 +1145,7 @@ static bool test_bit(void) {
 }
 
 /*
- * Every documented load, logic, bit-test and compare encoding must run, in the table's minimum
- * cycles with no page crossing and its maximum with one.
+ * Every documented load, logic, bit-test and compare encoding must run, in the table's minimum cycles with no page crossing and its maximum with one.
  */
 static bool test_documented_reads_are_complete(void) {
     /*
@@ -1183,12 +1182,12 @@ static bool test_documented_reads_are_complete(void) {
 
         for (i = 0; i < 2; ++i) {
             m6502_test_bus_t spy;
-            m6502_test_bus_event_t trace[6];
+            m6502_test_bus_event_t trace[7];
             m6502_bus_t bus;
             m6502_t cpu;
             m6502_step_result_t step;
 
-            CHECK(m6502_test_bus_init(&spy, trace, 6));
+            CHECK(m6502_test_bus_init(&spy, trace, 7));
             bus = m6502_test_bus_callbacks(&spy);
             memset(spy.memory, fills[i], sizeof spy.memory);
             spy.memory[UINT16_C(0x8000)] = (uint8_t)opcode;
@@ -1361,6 +1360,183 @@ static bool test_rdy_holds_the_branch_reads(void) {
     return true;
 }
 
+/* Appends one expected bus cycle. */
+static void expect_cycle(m6502_test_bus_event_t* trace, size_t* count, uint16_t addr, uint8_t data,
+                         m6502_bus_direction_t rw, m6502_access_kind_t access) {
+    trace[(*count)++] =
+        (m6502_test_bus_event_t){ .addr = addr, .data = data, .rw = rw, .access = access };
+}
+
+/*
+ * Runs one store or memory read-modify-write at $8000 and checks its whole trace. side 0 keeps an
+ * indexed address just inside its page and side 1 steps over. old is what the target held and
+ * written what must end up there. want names every register but PC.
+ */
+static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t written,
+                        m6502_registers_t start, m6502_registers_t want) {
+    const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
+    const bool modify =
+        info->op != M6502_OP_STA && info->op != M6502_OP_STX && info->op != M6502_OP_STY;
+    const uint16_t far = (uint16_t)(0x12FFU + side);
+    const uint8_t near = (uint8_t)(0xFFU + side);
+    uint8_t operand[2] = { 0, 0 };
+    uint8_t pointer_at = 0;
+    uint16_t base = 0; /* The unindexed address of the abs,X, abs,Y and (zp),Y forms. */
+    uint16_t effective = 0;
+    uint16_t provisional;
+    bool fixes_page = false;
+    m6502_test_bus_event_t expected[8];
+    m6502_test_bus_event_t trace[8];
+    size_t cycles = 0;
+    m6502_test_bus_t spy;
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_step_result_t step;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 8));
+    bus = m6502_test_bus_callbacks(&spy);
+
+    switch (info->mode) {
+        case M6502_ADDRESSING_ZERO_PAGE:
+            operand[0] = UINT8_C(0x80);
+            effective = UINT16_C(0x0080);
+            break;
+        case M6502_ADDRESSING_ZERO_PAGE_X:
+            operand[0] = (uint8_t)(near - start.x);
+            effective = near;
+            break;
+        case M6502_ADDRESSING_ZERO_PAGE_Y:
+            operand[0] = (uint8_t)(near - start.y);
+            effective = near;
+            break;
+        case M6502_ADDRESSING_ABSOLUTE:
+            effective = UINT16_C(0x1234);
+            base = effective;
+            break;
+        case M6502_ADDRESSING_ABSOLUTE_X:
+        case M6502_ADDRESSING_ABSOLUTE_Y:
+            effective = far;
+            base =
+                (uint16_t)(far - (info->mode == M6502_ADDRESSING_ABSOLUTE_X ? start.x : start.y));
+            fixes_page = true;
+            break;
+        case M6502_ADDRESSING_INDEXED_INDIRECT:
+            operand[0] = (uint8_t)(near - start.x);
+            pointer_at = near;
+            effective = UINT16_C(0x1234);
+            spy.memory[pointer_at] = (uint8_t)effective;
+            spy.memory[(uint8_t)(pointer_at + 1U)] = (uint8_t)(effective >> 8);
+            break;
+        case M6502_ADDRESSING_INDIRECT_INDEXED:
+            operand[0] = UINT8_C(0x10);
+            pointer_at = UINT8_C(0x10);
+            effective = far;
+            base = (uint16_t)(far - start.y);
+            fixes_page = true;
+            spy.memory[pointer_at] = (uint8_t)base;
+            spy.memory[(uint8_t)(pointer_at + 1U)] = (uint8_t)(base >> 8);
+            break;
+        default:
+            return false;
+    }
+    if (info->length == 3) {
+        operand[0] = (uint8_t)base;
+        operand[1] = (uint8_t)(base >> 8);
+    }
+    provisional = (uint16_t)((base & 0xFF00U) | (effective & 0x00FFU));
+
+    spy.memory[UINT16_C(0x8000)] = opcode;
+    for (i = 0; i + 1 < info->length; ++i) {
+        spy.memory[0x8001 + i] = operand[i];
+    }
+    spy.memory[effective] = old;
+    if (fixes_page && provisional != effective) {
+        spy.memory[provisional] = (uint8_t)~old;
+    }
+
+    expect_cycle(expected, &cycles, UINT16_C(0x8000), opcode, M6502_BUS_READ,
+                 M6502_ACCESS_OPCODE_FETCH);
+    for (i = 0; i + 1 < info->length; ++i) {
+        expect_cycle(expected, &cycles, (uint16_t)(0x8001 + i), operand[i], M6502_BUS_READ,
+                     M6502_ACCESS_OPERAND_FETCH);
+    }
+    if (info->mode == M6502_ADDRESSING_ZERO_PAGE_X || info->mode == M6502_ADDRESSING_ZERO_PAGE_Y ||
+        info->mode == M6502_ADDRESSING_INDEXED_INDIRECT) {
+        expect_cycle(expected, &cycles, operand[0], spy.memory[operand[0]], M6502_BUS_READ,
+                     M6502_ACCESS_DUMMY);
+    }
+    if (info->mode == M6502_ADDRESSING_INDEXED_INDIRECT ||
+        info->mode == M6502_ADDRESSING_INDIRECT_INDEXED) {
+        const uint8_t high_at = (uint8_t)(pointer_at + 1U);
+
+        expect_cycle(expected, &cycles, pointer_at, spy.memory[pointer_at], M6502_BUS_READ,
+                     M6502_ACCESS_DATA);
+        expect_cycle(expected, &cycles, high_at, spy.memory[high_at], M6502_BUS_READ,
+                     M6502_ACCESS_DATA);
+    }
+    /* A write never uses the uncorrected address, so this read happens with or without a carry. */
+    if (fixes_page) {
+        expect_cycle(expected, &cycles, provisional, spy.memory[provisional], M6502_BUS_READ,
+                     M6502_ACCESS_DUMMY);
+    }
+    if (modify) {
+        expect_cycle(expected, &cycles, effective, old, M6502_BUS_READ, M6502_ACCESS_DATA);
+        expect_cycle(expected, &cycles, effective, old, M6502_BUS_WRITE, M6502_ACCESS_DUMMY);
+    }
+    expect_cycle(expected, &cycles, effective, written, M6502_BUS_WRITE, M6502_ACCESS_DATA);
+
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs = start;
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK);
+    CHECK(step.outcome == M6502_STEP_INSTRUCTION_COMPLETE && step.cycles == cycles);
+
+    CHECK(spy.trace_count == cycles && !spy.overflow);
+    for (i = 0; i < cycles; ++i) {
+        CHECK(trace[i].addr == expected[i].addr && trace[i].data == expected[i].data);
+        CHECK(trace[i].rw == expected[i].rw && trace[i].access == expected[i].access);
+        CHECK(trace[i].sync == (i == 0));
+    }
+    CHECK(spy.memory[effective] == written);
+    CHECK(cpu.regs.a == want.a && cpu.regs.x == want.x && cpu.regs.y == want.y);
+    CHECK(cpu.regs.sp == want.sp && cpu.regs.p == want.p);
+    CHECK(cpu.regs.pc == 0x8000 + info->length);
+    return true;
+}
+
+static bool test_stores(void) {
+    /* Each register differs, and P has N and Z set so that a store touching flags shows. */
+    const m6502_registers_t start = immediate_start(UINT8_C(0xE7));
+    unsigned count = 0;
+    unsigned opcode;
+    unsigned side;
+
+    for (opcode = 0; opcode <= 0xFF; ++opcode) {
+        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
+        uint8_t value;
+
+        if (info->undocumented ||
+            (info->mode != M6502_ADDRESSING_ZERO_PAGE && info->mode != M6502_ADDRESSING_ABSOLUTE)) {
+            continue;
+        }
+        if (info->op == M6502_OP_STA) {
+            value = start.a;
+        } else if (info->op == M6502_OP_STX) {
+            value = start.x;
+        } else if (info->op == M6502_OP_STY) {
+            value = start.y;
+        } else {
+            continue;
+        }
+        ++count;
+        for (side = 0; side < 2; ++side) {
+            CHECK(check_write((uint8_t)opcode, side, UINT8_C(0xEE), value, start, start));
+        }
+    }
+    CHECK(count == 6);
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -1514,7 +1690,7 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_branch_conditions() || !test_branch_offsets() ||
+        !test_compares() || !test_stores() || !test_branch_conditions() || !test_branch_offsets() ||
         !test_rdy_holds_the_branch_reads() || !test_branch_page_crossing() ||
         !test_documented_reads_are_complete() || !test_bit() ||
         !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads() ||

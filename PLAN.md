@@ -90,10 +90,10 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 ### 5. Stores and read-modify-write
 
-- [ ] **5.1 — Basic stores:** Implement zero-page and absolute stores for `STA`, `STX`, and `STY`.
+- [x] **5.1 — Basic stores:** Implement zero-page and absolute stores for `STA`, `STX`, and `STY`.
   **Gate:** Test exact writes, flags/register preservation, and bus trace for every encoding.
-  - [ ] **5.1.1** The write cycle, using STA zero page and absolute (`$85 $8D`).
-  - [ ] **5.1.2** STX and STY, zero page and absolute (`$86 $84 $8E $8C`).
+  - [x] **5.1.1** The write cycle, using STA zero page and absolute (`$85 $8D`).
+  - [x] **5.1.2** STX and STY, zero page and absolute (`$86 $84 $8E $8C`).
 - [ ] **5.2 — Indexed stores:** Add indexed zero-page, absolute-indexed, indexed-indirect, and indirect-indexed store sequences with required provisional reads.
   **Gate:** Verify fixed cycles and dummy reads both with and without page crossing.
   - [ ] **5.2.1** Zero-page indexed stores (`$95 $96 $94`).

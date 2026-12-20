@@ -144,11 +144,13 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Verify stack contents, status image, vectors, and full cycle traces.
   - [x] **7.3.1** BRK (`$00`).
   - [x] **7.3.2** RTI (`$40`).
-- [ ] **7.3a — Optional netlist comparison:** Add an opt-in harness that runs the same program and input-line changes on [perfect6502](https://github.com/mist64/perfect6502) and on this core, and compares every bus cycle. It can change IRQ, NMI, RDY, SO and RESET at chosen cycles. Keep perfect6502 outside the repository: its netlist data is CC BY-NC-SA 3.0 (non-commercial), so none of it is vendored or linked into the library; default builds neither require nor download it.
+- [x] **7.3a — Optional netlist comparison:** Add an opt-in harness that runs the same program and input-line changes on [perfect6502](https://github.com/mist64/perfect6502) and on this core, and compares every bus cycle. It can change IRQ, NMI, RDY, SO and RESET at chosen cycles. Keep perfect6502 outside the repository: its netlist data is CC BY-NC-SA 3.0 (non-commercial), so none of it is vendored or linked into the library; default builds neither require nor download it.
   **Gate:** Reset and documented-instruction traces match, or each difference is explained and recorded; default configure/build/CTest still works offline without it. Record the upstream commit.
-  - [ ] **7.3a.1** Build the harness and compare the reset sequence.
-  - [ ] **7.3a.2** Compare documented-instruction traces.
-  - [ ] **7.3a.3** Change input lines at chosen cycles.
+  - [x] **7.3a.1** Build the harness and compare the reset sequence.
+  - [x] **7.3a.2** Compare documented-instruction traces.
+  - [x] **7.3a.3** Change input lines at chosen cycles.
+
+  Result (perfect6502 `09fc542`, `tests/test_perfect6502.c`): the reset sequence, RES during a program, 16 programs for each documented opcode and a masked IRQ match on every bus cycle, with one recorded difference. Open for 7.5.1: when RDY holds the read made before an indexed or branch address has its high byte fixed, the netlist's repeated cycle reads the corrected address (`LDA $12F0,X` with X = `$20`: `$1210`, then `$1310` twice), while the core and `SPECS.md` §11.5 repeat `$1210`. Unmasked IRQ and NMI differ until 7.4, and SO until 7.5.3. RDY must change between the netlist's two clock phases to mean what `m6502_set_rdy_line` means before a tick.
 
   Steps 7.4, 7.5 and 10.3 also compare their interrupt, RDY and SO cases with this harness when it is available, and record unavailability otherwise. One netlist does not settle unstable-opcode behavior, which varies between chips.
 - [ ] **7.4 — IRQ/NMI sequencing:** Implement hardware entry, NMI edge latch/priority, IRQ level behavior, polling points, and documented vector selection/hijack behavior.

@@ -49,6 +49,9 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
 | `tests/test_cpu.c` | Checks the opcode table against a second copy |
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
+| `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
+| `tests/perfect6502_chip.h` and `.c` | The interface to that simulation |
+| `tests/perfect6502_sim.c` | Compiles its simulator with zeroed memory, working around an upstream uninitialised field |
 
 ## Public types (`include/m6502.h`)
 
@@ -629,3 +632,26 @@ Each dataset case gives a starting state, the expected final state and every bus
 | `main` | `m6502_singlestep DIRECTORY OPCODE...` |
 
 The parser accepts only the dataset's exact layout, so a format change fails loudly instead of being skipped.
+
+### `tests/test_perfect6502.c`: the netlist comparison
+
+Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memory image with the same input lines, and address, data and direction must match on every cycle.
+
+| Name | What it does |
+| --- | --- |
+| `chip_start`, `chip_stop`, `chip_cycle` | Start a chip on cleared memory, free it, run one CPU cycle with the given pins |
+| `chip_sync`, `chip_registers` | SYNC and the chip's registers, used to line up a reset in mid-program |
+| `chip_pins_t`, `chip_bus_t`, `span_t`, `inputs_t`, `machine_t` | Pins, one bus cycle, a range of cycles, a run's input changes, the core's memory |
+| `read_memory`, `write_memory`, `print_access` | The core's bus callbacks and the mismatch report |
+| `next_random`, `random_byte`, `active`, `put` | Repeatable random bytes, span test, copy into memory |
+| `start_core` | Put the core where the chip is after power-on and request reset |
+| `compare` | Run both and compare each cycle, with the one known RDY exception |
+| `find_landing` | Run the core alone to find where an instruction goes next |
+| `overlaps_dump` | Whether a register dump would overwrite a range |
+| `build_case` | Random memory and registers, one instruction, and a register dump where it goes |
+| `compare_opcodes` | 16 programs per documented opcode, half of them with RDY dropping |
+| `compare_reset_line` | RES held during a program |
+| `compare_input_lines` | IRQ, NMI, RDY and SO changes; cases the core cannot match yet name their plan step |
+
+The chip pushes P, A, X and Y after the instruction (`DUMP`), which is how registers are compared without reading them out. `chip_cycle` changes RDY between the two clock phases, so that it means what `m6502_set_rdy_line` before a tick means.
+

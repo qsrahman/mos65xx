@@ -182,13 +182,13 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   **Gate:** Every encoding has state/flag tests and exact RMW trace.
   - [x] **8.2.1** DCP (`$C7 $D7 $CF $DF $DB $C3 $D3`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
   - [x] **8.2.2** ISC (`$E7 $F7 $EF $FF $FB $E3 $F3`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
-- [ ] **8.3 — Combined register and immediate group:** Implement stable `LAX`, `SAX`, `ANC`, `ALR`, `ARR`, `AXS`, and `$EB` SBC alias. Defer silicon-sensitive LAS (`$BB`) to step 9.2.
+- [x] **8.3 — Combined register and immediate group:** Implement stable `LAX`, `SAX`, `ANC`, `ALR`, `ARR`, `AXS`, and `$EB` SBC alias. Defer silicon-sensitive LAS (`$BB`) to step 9.2.
   **Gate:** Test every stable encoding and semantic alias; cover ARR's NMOS decimal behavior as specified.
-  - [ ] **8.3.1** LAX (`$A7 $B7 $AF $BF $A3 $B3`).
-  - [ ] **8.3.2** SAX (`$87 $97 $8F $83`).
-  - [ ] **8.3.3** ANC and ALR (`$0B $2B $4B`).
-  - [ ] **8.3.4** ARR, binary and decimal (`$6B`).
-  - [ ] **8.3.5** AXS and the SBC alias (`$CB $EB`).
+  - [x] **8.3.1** LAX (`$A7 $B7 $AF $BF $A3 $B3`). Matches SingleStepTests and perfect6502.
+  - [x] **8.3.2** SAX (`$87 $97 $8F $83`). Matches SingleStepTests and perfect6502.
+  - [x] **8.3.3** ANC and ALR (`$0B $2B $4B`). Match SingleStepTests. perfect6502 loses the AND, so it is compared with `#$FF` only.
+  - [x] **8.3.4** ARR, binary and decimal (`$6B`). Matches SingleStepTests; perfect6502, with `#$FF` only, confirms the decimal correction and SO timing.
+  - [x] **8.3.5** AXS and the SBC alias (`$CB $EB`). Match SingleStepTests and perfect6502.
 - [ ] **8.4 — Unofficial NOPs:** Implement each unofficial NOP encoding according to its addressing form and bus accesses.
   **Gate:** Every byte is covered; operand and dummy reads are verified rather than replaced by PC skips.
   - [ ] **8.4.1** Implied NOPs (`$1A $3A $5A $7A $DA $FA`).

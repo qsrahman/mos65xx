@@ -32,7 +32,7 @@ m6502_tick
         JSR                  → tick_jsr              (cycles 2 to 6)
         RTS RTI              → tick_return           (cycles 2 to 6)
         BRK                  → tick_brk              (cycles 2 to 7)
-        undocumented, not a combined RMW → M6502_ERROR_INVALID_STATE
+        unofficial NOP, unstable, JAM → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
                                   and writes through write_cycle
   then, outside reset   → poll_interrupts
@@ -73,7 +73,7 @@ What every API call returns. It says whether the **call** worked, not what the C
 | `M6502_ERROR_NULL_ARGUMENT` | A required pointer was null |
 | `M6502_ERROR_INVALID_BUS` | `read` or `write` callback missing |
 | `M6502_ERROR_NOT_INITIALIZED` | `m6502_init` has not been run on this struct |
-| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; today this means an undocumented opcode other than the combined read-modify-write ones, not implemented yet |
+| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; today this means an unofficial NOP, an unstable opcode or JAM, not implemented yet |
 | `M6502_ERROR_NO_PEEK` | The call needs the bus's `peek` callback and it is null |
 | `M6502_ERROR_BUFFER_TOO_SMALL` | The text does not fit the caller's buffer |
 
@@ -273,9 +273,13 @@ D = 1, A = $99, ADC $01, C = 0:  A = $00, C set, N set, Z clear
 
 `ADC` in whichever mode D selects: `add_decimal` or `add_with_carry`. `ADC` and `RRA` use it.
 
+### `and_rotate`
+
+`ARR`: ANDs A with the operand and rotates the result right, then takes C and V from the adder's side of the chip. In binary mode C is bit 6 of the result and V is bit 6 exclusive-or bit 5. In decimal mode each digit of the result is corrected according to the value before the rotate.
+
 ### `execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, `ADC` in `add`, and `SBC` in `subtract_with_carry`; all three return without the common `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, `ADC` in `add`, and `SBC` (with its alias at `$EB`) in `subtract_with_carry`; all three return without the common `set_nz`. Of the undocumented reads, `LAX` loads A and X; `ANC` is `AND` with C copied from N; `ALR` is `AND` then a shift right of A; `ARR` goes to `and_rotate`; and `AXS` uses `compare` on `A & X` and keeps the difference in X. It does no bus access, so later addressing modes can use it unchanged.
 
 ### `fetch_operand`
 
@@ -329,7 +333,7 @@ The write counterpart of `read_cycle`: calls your `write`, counts the cycle and 
 
 ### `store_value`, `execute_modify`, `shift_left`, `shift_right`
 
-`store_value` picks the register a store writes: A, X or Y. `execute_modify` turns an old value into a new one for `ASL`, `LSR`, `ROL`, `ROR`, `INC`, `DEC`, `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC`, setting the flags. The last six also use A: `SLO` shifts left and ORs the result into A, `RLA` rotates left and ANDs it into A, `SRE` shifts right and exclusive-ORs it into A, and N and Z follow A. `RRA` rotates right and then adds the result to A with `add`, taking the bit rotated out as the carry. `DCP` decrements and then compares A with the result, leaving A alone; `ISC` increments and then subtracts the result from A with `subtract_with_carry`. The shifts and rotates go through `shift_left` or `shift_right`, which put the outgoing bit into C.
+`store_value` picks what a store writes: A, X, Y, or `A & X` for `SAX`. `execute_modify` turns an old value into a new one for `ASL`, `LSR`, `ROL`, `ROR`, `INC`, `DEC`, `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC`, setting the flags. The last six also use A: `SLO` shifts left and ORs the result into A, `RLA` rotates left and ANDs it into A, `SRE` shifts right and exclusive-ORs it into A, and N and Z follow A. `RRA` rotates right and then adds the result to A with `add`, taking the bit rotated out as the carry. `DCP` decrements and then compares A with the result, leaving A alone; `ISC` increments and then subtracts the result from A with `subtract_with_carry`. The shifts and rotates go through `shift_left` or `shift_right`, which put the outgoing bit into C.
 
 ### `operation_class` and `operation_class_t`
 
@@ -496,7 +500,7 @@ The body of a tick: reset, fetch, or the step of the current opcode. `m6502_tick
 
 ### `apply_so`
 
-Runs after every cycle, including reset. It sets V for a noted SO edge, so the following cycle is the first that can see it. An instruction writing V in this cycle wins over the edge. `ADC`, `SBC`, `CLV`, `RRA` and `ISC` also win in the next cycle, the fetch, and `CLV` for as long as RDY holds that fetch and in the cycle completing it. `RRA` and `ISC` also overwrite an edge in their first write cycle: the chip adds or subtracts later than the core does, so `tick_access` drops that edge.
+Runs after every cycle, including reset. It sets V for a noted SO edge, so the following cycle is the first that can see it. An instruction writing V in this cycle wins over the edge. `ADC`, `SBC` (and `$EB`), `CLV`, `ARR`, `RRA` and `ISC` also win in the next cycle, the fetch, and `CLV` for as long as RDY holds that fetch and in the cycle completing it. `RRA` and `ISC` also overwrite an edge in their first write cycle: the chip adds or subtracts later than the core does, so `tick_access` drops that edge.
 
 ### `m6502_tick`
 
@@ -507,7 +511,7 @@ The engine. Everything else that runs the CPU goes through it.
 3. Else if `step == 0`, runs `tick_fetch`.
 4. Else looks the stored opcode up in the table and picks the function: `BRK`, `JSR`, `RTI`, `RTS`, `JMP` and the pushes and pulls by operation, everything else by addressing mode.
 
-An undocumented opcode other than the combined read-modify-write ones (`SLO`, `RLA`, `SRE`, `RRA`, `DCP`, `ISC`) returns `M6502_ERROR_INVALID_STATE` **without** touching the bus. It keeps doing so until you reset. On any error, your output variables are left unchanged.
+An unofficial `NOP`, an unstable opcode or a JAM returns `M6502_ERROR_INVALID_STATE` **without** touching the bus. It keeps doing so until you reset. On any error, your output variables are left unchanged.
 
 ### `m6502_step_instruction`
 
@@ -587,7 +591,7 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `bus_read`, `bus_write` | Callbacks that access memory and record it |
 | `bus_peek` | Reads memory without recording, since it is not a bus cycle |
 | `m6502_test_bus_init` | Clears memory and attaches the trace buffer |
-| `m6502_test_implemented` | Whether the core runs an opcode: the documented ones and the combined read-modify-write ones |
+| `m6502_test_implemented` | Whether the core runs an opcode: all but the unofficial `NOP`s, the unstable opcodes and JAM |
 | `m6502_test_bus_callbacks` | Returns an `m6502_bus_t` wired to the spy |
 
 ### `tests/test_cpu.c`: the opcode table check and audit
@@ -645,10 +649,11 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_branch_page_crossing` | Forward and backward crossings, `$FFFF` wrap both ways |
 | `expect_cycle` | Helper: append one expected bus cycle |
 | `check_write` | Helper: one store or memory read-modify-write with its full trace |
-| `test_stores` | All 13 stores on both sides of their boundary |
+| `test_stores` | All 13 documented stores and the four of `SAX` on both sides of their boundary |
 | `modify_cases` | Old value, result and flags, two per operation |
 | `test_memory_modify` | All 24 memory read-modify-write opcodes, including both writes |
 | `test_modify_and_combine` | The `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC` opcodes on both sides of a page: both writes, A and the flags |
+| `test_combined_register_opcodes` | `ANC`, `ALR`, `ARR` in both modes, `AXS`, `$EB`, and the unindexed `LAX` forms |
 | `test_accumulator_modify` | The four shifts and rotates on A |
 | `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
 | `test_implied_instructions` | Trace, registers and flags for the 18 implied opcodes |
@@ -678,7 +683,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |
 | `check_indirect_read` | Helper: one `(zero-page,X)` or `(zero-page),Y` read with its full trace |
-| `test_indexed_reads_at_page_boundaries` | All 29 documented indexed reads on both sides of their page or zero-page boundary |
+| `test_indexed_reads_at_page_boundaries` | All 29 documented indexed reads and the four of `LAX` on both sides of their page or zero-page boundary |
 | `check_indirect` | Helper: both indirect forms of one operation |
 | `test_indirect_lda` | `LDA` in both indirect modes, with pointer wrap and page crossing |
 | `check_absolute_indexed` | Helper: the absolute,X and absolute,Y forms of one operation |
@@ -742,7 +747,7 @@ Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memo
 | `find_landing` | Run the core alone to find where an instruction goes next |
 | `overlaps_dump` | Whether a register dump would overwrite a range |
 | `build_case` | Random memory and registers, one instruction, and a register dump where it goes |
-| `compare_opcodes` | 16 programs per implemented opcode, half of them with RDY dropping |
+| `compare_opcodes` | 16 programs per implemented opcode, half of them with RDY dropping. `ANC`, `ALR` and `ARR` always get `#$FF`, because the netlist loses their AND |
 | `compare_reset_line` | RES held during a program |
 | `SNIPPETS`, `compare_interrupts` | Random programs with IRQ, NMI, SO and RDY changing at random |
 | `compare_input_lines` | IRQ, NMI, RDY and SO changes; cases the core cannot match yet name their plan step |

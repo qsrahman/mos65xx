@@ -294,6 +294,47 @@ static void add(m6502_t* cpu, uint8_t value) {
     }
 }
 
+/* Shifts and rotates put the bit that falls off into C; N and Z come from the result. */
+static uint8_t shift_left(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
+    const uint8_t result = (uint8_t)((value << 1) | carry_in);
+
+    cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value >> 7));
+    set_nz(cpu, result);
+    return result;
+}
+
+static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
+    const uint8_t result = (uint8_t)((value >> 1) | (carry_in << 7));
+
+    cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value & 0x01U));
+    set_nz(cpu, result);
+    return result;
+}
+
+/* ARR ($6B): AND, then ROR on A, with C and V taken from the adder rather than from the shift. */
+static void and_rotate(m6502_t* cpu, uint8_t value) {
+    const uint8_t anded = (uint8_t)(cpu->regs.a & value);
+    uint8_t result = shift_right(cpu, anded, cpu->regs.p & 0x01U); /* N and Z are final here */
+    uint8_t p = (uint8_t)(cpu->regs.p & 0xBEU);
+
+    if ((p & 0x08U) == 0) {
+        p |= (uint8_t)((result >> 6) & 0x01U);         /* C is bit 6 */
+        p |= (uint8_t)((result ^ ((unsigned)result << 1)) & 0x40U); /* V is bit 6 xor bit 5 */
+    } else {
+        /* Decimal mode corrects each digit by looking at the value before the rotate. */
+        p |= (uint8_t)((anded ^ result) & 0x40U);
+        if ((anded & 0x0FU) + (anded & 0x01U) > 5U) {
+            result = (uint8_t)((result & 0xF0U) | ((result + 6U) & 0x0FU));
+        }
+        if ((anded & 0xF0U) + (anded & 0x10U) > 0x50U) {
+            p |= 0x01U;
+            result = (uint8_t)(result + 0x60U);
+        }
+    }
+    cpu->regs.p = p;
+    cpu->regs.a = result;
+}
+
 /* What an instruction does with the value it has read. The addressing sequence is separate. */
 static void execute_read(m6502_t* cpu, uint8_t value) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
@@ -334,8 +375,29 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
             add(cpu, value);
             return;
         case M6502_OP_SBC:
+        case M6502_OP_USBC:
             subtract_with_carry(cpu, value);
             return;
+        case M6502_OP_LAX:
+            cpu->regs.a = value;
+            cpu->regs.x = value;
+            break;
+        case M6502_OP_ANC:
+            value &= cpu->regs.a;
+            cpu->regs.a = value;
+            cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value >> 7)); /* C copies N */
+            break;
+        case M6502_OP_ALR:
+            cpu->regs.a = shift_right(cpu, cpu->regs.a & value, 0);
+            return;
+        case M6502_OP_ARR:
+            and_rotate(cpu, value);
+            return;
+        case M6502_OP_AXS:
+            /* A compare of A & X that keeps the difference. */
+            value = compare(cpu, cpu->regs.a & cpu->regs.x, value);
+            cpu->regs.x = value;
+            break;
         default:
             return;
     }
@@ -348,26 +410,11 @@ static uint8_t store_value(const m6502_t* cpu) {
             return cpu->regs.x;
         case M6502_OP_STY:
             return cpu->regs.y;
+        case M6502_OP_SAX:
+            return (uint8_t)(cpu->regs.a & cpu->regs.x);
         default:
             return cpu->regs.a; /* STA */
     }
-}
-
-/* Shifts and rotates put the bit that falls off into C; N and Z come from the result. */
-static uint8_t shift_left(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
-    const uint8_t result = (uint8_t)((value << 1) | carry_in);
-
-    cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value >> 7));
-    set_nz(cpu, result);
-    return result;
-}
-
-static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
-    const uint8_t result = (uint8_t)((value >> 1) | (carry_in << 7));
-
-    cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value & 0x01U));
-    set_nz(cpu, result);
-    return result;
 }
 
 /* What a read-modify-write instruction makes of the old value. */
@@ -435,6 +482,7 @@ static operation_class_t operation_class(uint8_t opcode) {
         case M6502_OP_STA:
         case M6502_OP_STX:
         case M6502_OP_STY:
+        case M6502_OP_SAX:
             return OPERATION_WRITE;
         case M6502_OP_ASL:
         case M6502_OP_LSR:
@@ -1193,12 +1241,13 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     const m6502_opcode_info_t* info = m6502_get_opcode_info(cpu->opcode);
 
     /*
-     * Of the undocumented opcodes only the combined read-modify-write ones are implemented yet. The
-     * others fail without touching the bus, rather than inventing an access or silently fetching
-     * again. The stack and control-flow operations have sequences of their own; every other
-     * operation follows from its addressing mode.
+     * The unofficial NOPs, the unstable opcodes and JAM are not implemented yet. They fail without
+     * touching the bus, rather than inventing an access or silently fetching again. The stack and
+     * control-flow operations have sequences of their own; every other operation follows from its
+     * addressing mode.
      */
-    if (info->undocumented && operation_class(cpu->opcode) != OPERATION_MODIFY) {
+    if (info->unstable || info->op == M6502_OP_KIL ||
+        (info->undocumented && info->op == M6502_OP_NOP)) {
         return M6502_ERROR_INVALID_STATE;
     }
     switch (info->op) {
@@ -1274,7 +1323,8 @@ static void apply_so(m6502_t* cpu) {
     const bool done = !cpu->held && cpu->step == 0;
     const bool arithmetic =
         done && (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV ||
-                 op == M6502_OP_RRA || op == M6502_OP_ISC);
+                 op == M6502_OP_RRA || op == M6502_OP_ISC ||
+                 op == M6502_OP_USBC || op == M6502_OP_ARR);
     const bool wrote = arithmetic || (done && (op == M6502_OP_BIT || op == M6502_OP_PLP)) ||
                        (!cpu->held && cpu->step == 4 && op == M6502_OP_RTI);
 

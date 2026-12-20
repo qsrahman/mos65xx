@@ -218,13 +218,20 @@ static unsigned build_case(uint8_t* image, uint8_t opcode) {
             0xA0,          random_byte(), 0x28,              /* LDY #y; PLP */
             0x4C,          (uint8_t)at,   (uint8_t)(at >> 8) /* JMP at */
         };
-        const uint8_t instruction[] = { opcode, random_byte(), random_byte() };
+        uint8_t instruction[] = { opcode, random_byte(), random_byte() };
         const uint8_t reset_vector[] = { (uint8_t)PROGRAM, (uint8_t)(PROGRAM >> 8) };
         unsigned cycles;
         unsigned confirmed;
         long landing;
         size_t i;
 
+        /*
+         * The netlist loses the AND of ANC, ALR and ARR, a bus conflict it cannot settle, and uses
+         * A as it was. Only with $FF, where the AND changes nothing, can the two be compared.
+         */
+        if (opcode == 0x0B || opcode == 0x2B || opcode == 0x4B || opcode == 0x6B) {
+            instruction[1] = 0xFF;
+        }
         for (i = 0; i < 65536; ++i) {
             image[i] = random_byte();
         }
@@ -380,6 +387,8 @@ static const struct {
     { 2, { 0x69, 0x7F } },                         /* ADC */
     { 2, { 0x67, 0x10 } },                         /* RRA, which adds */
     { 2, { 0xE7, 0x10 } },                         /* ISC, which subtracts */
+    { 2, { 0x6B, 0xFF } },                         /* ARR, which sets V */
+    { 2, { 0xEB, 0x01 } },                         /* the SBC alias */
     { 3, { 0xED, 0xF0, 0x12 } },                   /* SBC abs */
     { 2, { 0x24, 0x10 } },                         /* BIT zp */
     { 3, { 0x2C, 0xF0, 0x12 } },                   /* BIT abs */

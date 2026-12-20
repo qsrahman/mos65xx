@@ -293,19 +293,19 @@ static bool test_fetch_starts_an_instruction(void) {
 
     CHECK(m6502_test_bus_init(&spy, trace, 16));
     bus = m6502_test_bus_callbacks(&spy);
-    spy.memory[UINT16_C(0x8000)] = UINT8_C(0xA7);
+    spy.memory[UINT16_C(0x8000)] = UINT8_C(0x8B);
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     cpu.regs.pc = UINT16_C(0x8000);
 
     CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
     CHECK(spy.trace_count == 1 && spy.cycles == 1 && cpu.cycles == 1);
-    CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == UINT8_C(0xA7));
+    CHECK(trace[0].addr == UINT16_C(0x8000) && trace[0].data == UINT8_C(0x8B));
     CHECK(trace[0].rw == M6502_BUS_READ && trace[0].sync);
     CHECK(trace[0].access == M6502_ACCESS_OPCODE_FETCH && cycle.sync);
     CHECK(result == M6502_TICK_PROGRESS);
-    CHECK(cpu.regs.pc == UINT16_C(0x8001) && cpu.opcode == UINT8_C(0xA7) && cpu.step == 1);
+    CHECK(cpu.regs.pc == UINT16_C(0x8001) && cpu.opcode == UINT8_C(0x8B) && cpu.step == 1);
 
-    /* $A7 (LAX) is not implemented, but it is in progress: the CPU must not fetch again. */
+    /* $8B (XAA) is not implemented, but it is in progress: the CPU must not fetch again. */
     cycle.cycle = 91;
     result = M6502_TICK_JAMMED;
     CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_ERROR_INVALID_STATE);
@@ -509,7 +509,7 @@ static bool test_wrapper_errors_leave_outputs(void) {
 
     CHECK(m6502_test_bus_init(&spy, NULL, 0));
     bus = m6502_test_bus_callbacks(&spy);
-    spy.memory[0] = UINT8_C(0xA7);
+    spy.memory[0] = UINT8_C(0x8B);
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     CHECK(m6502_step_instruction(NULL, &step) == M6502_ERROR_NULL_ARGUMENT);
     CHECK(m6502_step_instruction(&cpu, NULL) == M6502_ERROR_NULL_ARGUMENT);
@@ -519,7 +519,7 @@ static bool test_wrapper_errors_leave_outputs(void) {
     CHECK(m6502_run(&empty, 0, &cycles) == M6502_ERROR_NOT_INITIALIZED);
     CHECK(cpu.cycles == 0);
 
-    /* $A7 is not implemented: the error passes through after the fetch. */
+    /* $8B is not implemented: the error passes through after the fetch. */
     CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
     CHECK(m6502_run(&cpu, 1, &cycles) == M6502_ERROR_INVALID_STATE);
     CHECK(step.cycles == 91 && step.outcome == M6502_STEP_JAMMED && cycles == 91);
@@ -900,7 +900,7 @@ static bool test_indexed_reads_at_page_boundaries(void) {
         { M6502_OP_LDA, 0xC3, 0x22, 0x33, 0xA4 }, { M6502_OP_LDX, 0x55, 0xC3, 0x33, 0xA4 },
         { M6502_OP_LDY, 0x55, 0x22, 0xC3, 0xA4 }, { M6502_OP_AND, 0x41, 0x22, 0x33, 0x24 },
         { M6502_OP_ORA, 0xD7, 0x22, 0x33, 0xA4 }, { M6502_OP_EOR, 0x96, 0x22, 0x33, 0xA4 },
-        { M6502_OP_CMP, 0x55, 0x22, 0x33, 0xA4 },
+        { M6502_OP_CMP, 0x55, 0x22, 0x33, 0xA4 }, { M6502_OP_LAX, 0xC3, 0xC3, 0x33, 0xA4 },
     };
     const uint8_t value = UINT8_C(0xC3);
     const m6502_registers_t start = immediate_start(UINT8_C(0x24));
@@ -919,7 +919,7 @@ static bool test_indexed_reads_at_page_boundaries(void) {
                 break;
             }
         }
-        if (info->undocumented || i == sizeof outcomes / sizeof outcomes[0]) {
+        if (i == sizeof outcomes / sizeof outcomes[0]) {
             continue;
         }
         want.a = outcomes[i].a;
@@ -961,7 +961,7 @@ static bool test_indexed_reads_at_page_boundaries(void) {
             count += side;
         }
     }
-    CHECK(count == 29);
+    CHECK(count == 33);
     return true;
 }
 
@@ -1393,7 +1393,8 @@ static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t writ
                         m6502_registers_t start, m6502_registers_t want) {
     const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
     const bool modify =
-        info->op != M6502_OP_STA && info->op != M6502_OP_STX && info->op != M6502_OP_STY;
+        info->op != M6502_OP_STA && info->op != M6502_OP_STX && info->op != M6502_OP_STY &&
+        info->op != M6502_OP_SAX;
     const uint16_t far = (uint16_t)(0x12FFU + side);
     const uint8_t near = (uint8_t)(0xFFU + side);
     uint8_t operand[2] = { 0, 0 };
@@ -1532,15 +1533,14 @@ static bool test_stores(void) {
         const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         uint8_t value;
 
-        if (info->undocumented) {
-            continue;
-        }
         if (info->op == M6502_OP_STA) {
             value = start.a;
         } else if (info->op == M6502_OP_STX) {
             value = start.x;
         } else if (info->op == M6502_OP_STY) {
             value = start.y;
+        } else if (info->op == M6502_OP_SAX) {
+            value = (uint8_t)(start.a & start.x);
         } else {
             continue;
         }
@@ -1549,7 +1549,7 @@ static bool test_stores(void) {
             CHECK(check_write((uint8_t)opcode, side, UINT8_C(0xEE), value, start, start));
         }
     }
-    CHECK(count == 13);
+    CHECK(count == 17);
     return true;
 }
 
@@ -1647,6 +1647,56 @@ static bool test_modify_and_combine(void) {
         }
     }
     CHECK(count == 42 * 3); /* seven encodings of each, three cases */
+    return true;
+}
+
+/* The combined immediate opcodes and the SBC alias, then the unindexed forms of LAX. */
+static bool test_combined_register_opcodes(void) {
+    static const struct {
+        uint8_t opcode, operand, a, x, p_before, a_after, x_after, p_after;
+    } cases[] = {
+        { 0x0B, 0x90, 0xF0, 0x22, 0x24, 0x90, 0x22, 0xA5 }, /* ANC: C copies N */
+        { 0x2B, 0xF0, 0x0F, 0x22, 0x25, 0x00, 0x22, 0x26 },
+        { 0x4B, 0x03, 0xFF, 0x22, 0x24, 0x01, 0x22, 0x25 }, /* ALR: C from the shift */
+        { 0x4B, 0xFF, 0x80, 0x22, 0x25, 0x40, 0x22, 0x24 },
+        { 0x6B, 0xC0, 0xFF, 0x22, 0x24, 0x60, 0x22, 0x25 }, /* ARR: C is bit 6 */
+        { 0x6B, 0x80, 0xFF, 0x22, 0x25, 0xC0, 0x22, 0xE5 }, /* V is bit 6 xor bit 5 */
+        { 0x6B, 0x01, 0x0F, 0x22, 0x24, 0x00, 0x22, 0x26 },
+        { 0x6B, 0xFF, 0xFF, 0x22, 0x2C, 0xD5, 0x22, 0x2D }, /* decimal, both digits corrected */
+        { 0x6B, 0xFF, 0x99, 0x22, 0x2D, 0x22, 0x22, 0xED }, /* N is the old C */
+        { 0x6B, 0xFF, 0x22, 0x22, 0x2C, 0x11, 0x22, 0x2C }, /* no correction */
+        { 0xCB, 0x05, 0xFF, 0x0F, 0x24, 0xFF, 0x0A, 0x25 }, /* AXS */
+        { 0xCB, 0x03, 0x0F, 0xF3, 0x64, 0x0F, 0x00, 0x67 }, /* equal, V is kept */
+        { 0xCB, 0x20, 0xFF, 0x10, 0x2D, 0xFF, 0xF0, 0xAC }, /* ignores C and D, borrows */
+        { 0xEB, 0xB0, 0x50, 0x22, 0x25, 0xA0, 0x22, 0xE4 }, /* SBC: overflow */
+        { 0xEB, 0x09, 0x42, 0x22, 0x2D, 0x33, 0x22, 0x2D }, /* decimal */
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        m6502_registers_t start = immediate_start(cases[i].p_before);
+        m6502_registers_t want;
+
+        start.a = cases[i].a;
+        start.x = cases[i].x;
+        want = start;
+        want.a = cases[i].a_after;
+        want.x = cases[i].x_after;
+        want.p = cases[i].p_after;
+        CHECK(check_immediate(cases[i].opcode, cases[i].operand, start, want));
+    }
+
+    /* LAX zp and abs load both registers. */
+    {
+        const m6502_registers_t start = immediate_start(0xA4);
+        m6502_registers_t want = start;
+
+        want.a = 0;
+        want.x = 0;
+        want.p = 0x26;
+        CHECK(check_memory_read(0xA7, 0x0080, 0x00, start, want));
+        CHECK(check_memory_read(0xAF, 0x1234, 0x00, start, want));
+    }
     return true;
 }
 
@@ -2553,6 +2603,8 @@ static bool test_so_sets_v(void) {
         { { 0x24, 0x10 }, 4 },       /* BIT zp writes V in cycle 3 */
         { { 0x67, 0x10 }, 7 },       /* RRA zp adds late: edges from its first write are lost */
         { { 0xE7, 0x10 }, 7 },       /* ISC zp likewise */
+        { { 0x6B, 0xFF }, 4 },       /* ARR # */
+        { { 0xEB, 0x00 }, 4 },       /* the SBC alias */
         { { 0x28 }, 5 },             /* PLP, cycle 4 */
         { { 0x40 }, 5 },             /* RTI, cycle 4 of 6 */
     };
@@ -3023,7 +3075,7 @@ int main(void) {
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_modify_and_combine() || !test_accumulator_modify() ||
+        !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

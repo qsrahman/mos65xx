@@ -2205,13 +2205,15 @@ static bool run_held(rdy_run_t* run, uint8_t opcode, bool forward, uint8_t p, si
 /*
  * RDY low before each read cycle of every documented opcode, for one and two ticks. A held read is
  * repeated and nothing else changes. The exception is a read made before a carry reaches the high
- * byte of the address, whose repeats use the fixed address.
+ * byte of the address, whose repeats use the fixed address. RDY low in a write cycle changes
+ * nothing.
  */
 static bool test_rdy_on_every_read_cycle(void) {
     static rdy_run_t plain;
     static rdy_run_t held;
     const uint8_t statuses[] = { 0x24, 0xEF };
     unsigned fixed = 0;
+    unsigned written = 0;
     unsigned opcode;
 
     for (opcode = 0; opcode < 256; ++opcode) {
@@ -2236,6 +2238,18 @@ static bool test_rdy_on_every_read_cycle(void) {
                 unsigned holds;
 
                 if (at->rw != M6502_BUS_READ) {
+                    size_t i;
+
+                    /* RDY cannot stop a write: the run is the same, cycle for cycle. */
+                    CHECK(run_held(&held, (uint8_t)opcode, forward, p, k, 1));
+                    CHECK(held.bus.trace_count == cycles);
+                    for (i = 0; i < cycles; ++i) {
+                        CHECK(held.trace[i].addr == plain.trace[i].addr);
+                        CHECK(held.trace[i].rw == plain.trace[i].rw);
+                        CHECK(held.trace[i].data == plain.trace[i].data);
+                    }
+                    CHECK(memcmp(held.bus.memory, plain.bus.memory, sizeof plain.bus.memory) == 0);
+                    ++written;
                     continue;
                 }
                 for (holds = 1; holds <= 2; ++holds) {
@@ -2260,7 +2274,7 @@ static bool test_rdy_on_every_read_cycle(void) {
             }
         }
     }
-    CHECK(fixed != 0);
+    CHECK(fixed != 0 && written != 0);
     return true;
 }
 
@@ -2435,6 +2449,98 @@ static bool test_interrupts_with_rdy(void) {
     lines.irq = (cycles_t){ 1, 2 };
     lines.rdy_low = (cycles_t){ 3, 3 };
     CHECK_LINES(lda, at_8000(0x20), NULL, 0x8000, 0x8001, 0x0010, 0x0010, 0x8002, 0x8002, 0x01FF);
+    /* RDY low while IRQ entry pushes PC and P stops nothing. */
+    lines.irq = (cycles_t){ 1, 99 };
+    lines.rdy_low = (cycles_t){ 6, 8 };
+    CHECK_LINES(lda, at_8000(0x20), NULL, 0x8000, 0x8001, 0x0010, 0x8002, 0x8002, 0x01FF, 0x01FE,
+                0x01FD, 0xFFFE);
+    return true;
+}
+
+/* Runs code at $8000 from P = start_p with SO asserted from cycle edge on; returns V afterwards. */
+static bool v_after_so(const uint8_t* code, size_t length, uint8_t start_p, unsigned edge,
+                       unsigned cycles, unsigned held_from, unsigned held_to, bool* v) {
+    static m6502_test_bus_t spy;
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_tick_result_t result;
+    unsigned cycle;
+
+    CHECK(m6502_test_bus_init(&spy, NULL, 0));
+    bus = m6502_test_bus_callbacks(&spy);
+    memset(spy.memory, 0xEA, sizeof spy.memory);
+    memcpy(&spy.memory[0x8000], code, length);
+    memset(&spy.memory[0x0100], 0, 0x100); /* PLP and RTI pull V clear */
+    spy.memory[0x0010] = 0;
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs = at_8000(start_p);
+    for (cycle = 1; cycle <= cycles; ++cycle) {
+        CHECK(m6502_set_so_line(&cpu, cycle >= edge) == M6502_OK);
+        CHECK(m6502_set_rdy_line(&cpu, cycle < held_from || cycle > held_to) == M6502_OK);
+        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    }
+    *v = (cpu.regs.p & 0x40U) != 0;
+    return true;
+}
+
+static bool test_so_sets_v(void) {
+    /* first is the earliest cycle whose edge leaves V set; each instruction starts in cycle 1. */
+    const struct {
+        uint8_t code[3];
+        unsigned first;
+    } cases[] = {
+        { { 0xEA }, 1 },             /* NOP */
+        { { 0xB8 }, 4 },             /* CLV writes V in cycle 2 */
+        { { 0x69, 0x00 }, 4 },       /* ADC # */
+        { { 0xE9, 0x00 }, 4 },       /* SBC # */
+        { { 0x6D, 0x00, 0x20 }, 6 }, /* ADC abs */
+        { { 0x24, 0x10 }, 4 },       /* BIT zp writes V in cycle 3 */
+        { { 0x28 }, 5 },             /* PLP, cycle 4 */
+        { { 0x40 }, 5 },             /* RTI, cycle 4 of 6 */
+    };
+    const uint8_t clv[] = { 0xB8 };
+    const uint8_t adc[] = { 0x69, 0x00 };
+    bool v = false;
+    unsigned edge;
+    size_t i;
+
+    for (i = 0; i < COUNT(cases); ++i) {
+        for (edge = 1; edge <= 8; ++edge) {
+            CHECK(v_after_so(cases[i].code, sizeof cases[i].code, 0x24, edge, 8, 0, 0, &v));
+            CHECK(v == (edge >= cases[i].first));
+        }
+    }
+    /* RDY holds the fetch after CLV in cycles 3 to 6: edges are lost up to the one completing it. */
+    CHECK(v_after_so(clv, sizeof clv, 0x24, 7, 8, 3, 6, &v) && !v);
+    CHECK(v_after_so(clv, sizeof clv, 0x24, 8, 9, 3, 6, &v) && v);
+    /* After ADC only the first held cycle loses one. */
+    CHECK(v_after_so(adc, sizeof adc, 0x24, 3, 8, 3, 6, &v) && !v);
+    CHECK(v_after_so(adc, sizeof adc, 0x24, 4, 8, 3, 6, &v) && v);
+    return true;
+}
+
+static bool test_so_edge_only_and_no_extra_cycle(void) {
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_event_t trace[8];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_tick_result_t result;
+    uint64_t cycles = 0;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 8));
+    bus = m6502_test_bus_callbacks(&spy);
+    memset(spy.memory, 0xEA, sizeof spy.memory);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    CHECK(m6502_set_so_line(&cpu, true) == M6502_OK);
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    CHECK((cpu.regs.p & 0x40U) != 0 && spy.trace_count == 1);
+    /* Staying asserted and being released set nothing. */
+    cpu.regs.p &= (uint8_t)~0x40U;
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    CHECK(m6502_set_so_line(&cpu, false) == M6502_OK);
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    CHECK((cpu.regs.p & 0x40U) == 0);
+    CHECK(m6502_get_cycle_count(&cpu, &cycles) == M6502_OK && cycles == 3 && spy.trace_count == 3);
     return true;
 }
 
@@ -2633,7 +2739,8 @@ int main(void) {
         !test_subroutines() || !test_brk_and_rti() || !test_rdy_during_stack_sequences() ||
         !test_rdy_on_every_read_cycle() || !test_irq_entry_and_polling() || !test_nmi_entry() ||
         !test_branch_polling() || !test_nmi_during_an_interrupt_sequence() ||
-        !test_interrupts_with_rdy() || !test_interrupt_results_and_reset() ||
+        !test_interrupts_with_rdy() || !test_so_sets_v() ||
+        !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
         !test_memory_modify() || !test_accumulator_modify() ||

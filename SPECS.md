@@ -1,7 +1,7 @@
 # MOS 6502 Emulator — Technical Specification
 
 **Document status:** Normative implementation specification  
-**Specification revision:** 2.7
+**Specification revision:** 2.8
 **Project codename:** `m6502`  
 **Language:** ISO C17  
 **Target:** Original NMOS MOS Technology 6502  
@@ -560,9 +560,11 @@ See §6.4 for reset timing, bus sequence, register effects, and API boundaries.
 
 When `ready=false` (physical RDY low), repeat the current read callback without advancing its micro-operation; count each held tick. One case differs: when the held read is made before a carry has reached the high byte of its address, the high byte is fixed during that held tick. This applies to the first indexed read of a page-crossing load, the same read of an indexed store or read-modify-write that crosses a page, and the last cycle of a branch crossing forward into the next page. Later ticks, held or not, read the corrected address; the discarded read is still made there once RDY is high, so the number of cycles is unchanged. A branch crossing backward repeats its wrong-page read unchanged. Do not stall writes. Reset reads follow the same rule (§6.4). SO sets V on a falling edge; a rising edge does not clear it. Test both lines at cycle boundaries.
 
+`asserted` is the low level of the SO pin, so the edge is a change from not asserted to asserted. An edge given before a tick sets V after that tick's work, so the next tick is the first to see it; it costs no cycle and RDY does not delay it. The edge is lost in the tick in which an instruction writes V. After `ADC`, `SBC` and `CLV` it is also lost in the following opcode fetch; after `CLV`, if RDY holds that fetch, in every held tick and the tick that completes it.
+
 ### 11.6 Reference basis
 
-The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual, and the high-byte fix during a held read follows the `perfect6502` netlist (commit `09fc542877a84318291aa42dab143a3e2c3db974`). The JAM bus sequence in §10.7 follows the SingleStepTests `6502/v1` vectors (commit `2f6980a2d95757486c7bee24355c360e40e2a224`), which agree with Falstad's Visual6502-derived analysis that the locked bus settles on `$FFFF`; that analysis does not list the earlier cycles, and the netlist comparison (plan step 7.3a) has not yet confirmed them. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`; the late-edge, held-cycle and two-poll rules of §11.1–§11.2 were measured on the `perfect6502` netlist at that commit. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
+The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual, and the high-byte fix during a held read follows the `perfect6502` netlist (commit `09fc542877a84318291aa42dab143a3e2c3db974`). The JAM bus sequence in §10.7 follows the SingleStepTests `6502/v1` vectors (commit `2f6980a2d95757486c7bee24355c360e40e2a224`), which agree with Falstad's Visual6502-derived analysis that the locked bus settles on `$FFFF`; that analysis does not list the earlier cycles, and the netlist comparison (plan step 7.3a) has not yet confirmed them. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`; the late-edge, held-cycle and two-poll rules of §11.1–§11.2 were measured on the `perfect6502` netlist at that commit, as were the SO timing rules of §11.5. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
 
 ## 12. Opcode metadata
 

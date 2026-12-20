@@ -48,6 +48,7 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     cpu->jammed = false;
     cpu->high_fixed = false;
     cpu->held = false;
+    cpu->so_blocked = false;
     cpu->interrupting = false;
     cpu->irq_seen = false;
     cpu->irq_due = false;
@@ -1329,6 +1330,27 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+/*
+ * Sets V for an SO edge, after the cycle's own work, so the next cycle is the first to see it. An
+ * instruction that writes V wins over an edge in the cycle of its write, and ADC, SBC and CLV also
+ * over one in the first cycle of the next opcode fetch. CLV goes on winning while RDY holds that
+ * fetch, up to and including the cycle that completes it. Measured on the perfect6502 netlist.
+ */
+static void apply_so(m6502_t* cpu) {
+    const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
+    const bool done = !cpu->held && cpu->step == 0;
+    const bool arithmetic =
+        done && (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV);
+    const bool wrote = arithmetic || (done && (op == M6502_OP_BIT || op == M6502_OP_PLP)) ||
+                       (!cpu->held && cpu->step == 4 && op == M6502_OP_RTI);
+
+    if (cpu->so_edge && !wrote && !cpu->so_blocked) {
+        cpu->regs.p |= 0x40U;
+    }
+    cpu->so_edge = false;
+    cpu->so_blocked = arithmetic || (cpu->so_blocked && cpu->held && op == M6502_OP_CLV);
+}
+
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -1337,8 +1359,12 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         return error;
     }
     error = run_cycle(cpu, cycle_out, result_out);
-    if (error != M6502_OK || cpu->reset_pending) {
+    if (error != M6502_OK) {
         return error;
+    }
+    apply_so(cpu);
+    if (cpu->reset_pending) {
+        return M6502_OK;
     }
     poll_interrupts(cpu);
     return M6502_OK;
@@ -1433,7 +1459,10 @@ m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
     if (error != M6502_OK) {
         return error;
     }
-    /* Only the level is stored; setting V on the SO edge is plan step 7.5. */
+    /* Asserted is the low level of the pin, so becoming asserted is its falling edge. */
+    if (asserted && !cpu->so) {
+        cpu->so_edge = true;
+    }
     cpu->so = asserted;
     return M6502_OK;
 }

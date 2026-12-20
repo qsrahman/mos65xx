@@ -219,6 +219,8 @@ typedef struct {
     bool jammed;        // True if the CPU is jammed.
     bool high_fixed;    // RDY held an unfixed indexed read, so its address is now the fixed one.
     bool held;          // RDY held the cycle just run.
+    bool so_edge;       // The SO line became asserted and V is not yet set for it.
+    bool so_blocked;    // ADC, SBC or CLV just wrote V, which can lose the next SO edge.
     bool interrupting;  // The BRK sequence in progress is an IRQ or NMI entry.
     bool irq_seen;      // IRQ was asserted and unmasked at the end of the last cycle,
     bool irq_due;       // and at the end of the one before: the next fetch acts on this.

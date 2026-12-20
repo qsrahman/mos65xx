@@ -30,7 +30,7 @@ typedef struct {
     span_t irq, nmi, so;
     /* Cycles with RDY low, picked pseudo-randomly from this seed; 0 keeps RDY high. */
     uint32_t rdy_seed;
-    /* IRQ and NMI rising and falling pseudo-randomly from this seed; 0 leaves them to the spans. */
+    /* IRQ, NMI and SO rising and falling pseudo-randomly from this seed; 0 leaves them to the spans. */
     uint32_t interrupt_seed;
 } inputs_t;
 
@@ -106,6 +106,7 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
     uint32_t interrupt_state = inputs.interrupt_seed;
     bool irq = false;
     bool nmi = false;
+    bool so = false;
     unsigned cycle;
     bool same = true;
 
@@ -137,6 +138,8 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
             nmi ^= next_random(&interrupt_state) % 10 == 0;
             pins.irq = irq;
             pins.nmi = nmi;
+            so ^= next_random(&interrupt_state) % 5 == 0;
+            pins.so = so;
         }
         want = chip_cycle(pins);
         (void)m6502_set_irq_line(&cpu, pins.irq);
@@ -372,6 +375,14 @@ static const struct {
     { 5, { 0xA2, 0x03, 0xCA, 0xD0, 0xFD } },       /* LDX #3; DEX; BNE back to it */
     { 2, { 0x00, 0xEA } },                         /* BRK and its padding */
     { 3, { 0x20, 0x00, 0x91 } },                   /* JSR to an RTS */
+    { 1, { 0xB8 } },                               /* CLV */
+    { 2, { 0x69, 0x7F } },                         /* ADC */
+    { 3, { 0xED, 0xF0, 0x12 } },                   /* SBC abs */
+    { 2, { 0x24, 0x10 } },                         /* BIT zp */
+    { 3, { 0x2C, 0xF0, 0x12 } },                   /* BIT abs */
+    { 2, { 0x50, 0x00 } },                         /* BVC +0 */
+    { 3, { 0x70, 0x01, 0xEA } },                   /* BVS over a NOP */
+    { 2, { 0x08, 0x68 } },                         /* PHP; PLA */
 };
 
 /*
@@ -437,7 +448,7 @@ static unsigned compare_input_lines(void) {
         { "RDY dropping at random", 0x58, { .rdy_seed = 0x6502 }, NULL },
         { "IRQ while enabled", 0x58, { .irq = { 30, 50 } }, NULL },
         { "NMI", 0x78, { .nmi = { 30, 50 } }, NULL },
-        { "SO falling edge", 0x78, { .so = { 30, 50 } }, "7.5.3" },
+        { "SO falling edge", 0x78, { .so = { 30, 50 } }, NULL },
     };
     static uint8_t image[65536];
     unsigned failed = 0;

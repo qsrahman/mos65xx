@@ -148,6 +148,8 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
 | `nmi_pending` | An NMI edge has arrived and not been serviced |
 | `held` | RDY held the cycle just run |
+| `so_edge` | SO became asserted and V is not yet set for it |
+| `so_blocked` | `ADC`, `SBC` or `CLV` just wrote V, which can lose the next SO edge |
 | `interrupting` | The BRK sequence in progress is really an IRQ or NMI entry |
 | `irq_seen`, `irq_due` | IRQ asserted and unmasked at the end of the last cycle, and of the one before |
 | `nmi_seen`, `nmi_due` | The same two samples of `nmi_pending` |
@@ -480,6 +482,10 @@ While RDY holds a cycle nothing shifts, and samples are only added. `tick_branch
 
 The body of a tick: reset, fetch, or the step of the current opcode. `m6502_tick` checks its arguments, calls it and then polls.
 
+### `apply_so`
+
+Runs after every cycle, including reset. It sets V for a noted SO edge, so the following cycle is the first that can see it. An instruction writing V in this cycle wins over the edge. `ADC`, `SBC` and `CLV` also win in the next cycle, the fetch, and `CLV` for as long as RDY holds that fetch and in the cycle completing it.
+
 ### `m6502_tick`
 
 The engine. Everything else that runs the CPU goes through it.
@@ -515,7 +521,7 @@ NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nm
 
 ### `m6502_set_so_line`
 
-Stores the SO level. Setting the V flag on its edge is not implemented yet.
+Stores the SO level and notes in `so_edge` when it becomes asserted, which is the pin's falling edge. `apply_so` sets V on the next tick. Releasing the line does nothing.
 
 ### `m6502_get_registers`
 
@@ -628,12 +634,14 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_brk_and_rti` | `BRK` entry and `RTI` return |
 | `test_rdy_during_stack_sequences` | RDY before every cycle of `JSR`, `RTS`, `BRK` and `RTI` |
 | `rdy_run_t`, `run_held` | Helpers: one instruction with RDY low before a chosen cycle |
-| `test_rdy_on_every_read_cycle` | Every read cycle of every documented opcode held once and twice, including the fixed-address case |
+| `test_rdy_on_every_read_cycle` | Every read cycle of every documented opcode held once and twice, including the fixed-address case, and RDY low in every write cycle |
 | `cycles_t`, `lines_t`, `during` | When IRQ, NMI and RDY change in a run |
 | `check_lines`, `CHECK_LINES`, `at_8000` | Helpers: run with those changes and check every address |
 | `test_irq_entry_and_polling`, `test_nmi_entry`, `test_branch_polling` | Entry sequences, masking, CLI, SEI, PLP, RTI and branch polls |
 | `test_nmi_during_an_interrupt_sequence` | Vector takeover and late edges |
-| `test_interrupts_with_rdy` | Polls during held cycles |
+| `test_interrupts_with_rdy` | Polls during held cycles, and pushes that RDY cannot stop |
+| `v_after_so`, `test_so_sets_v` | The first SO edge that leaves V set after each instruction that writes V |
+| `test_so_edge_only_and_no_extra_cycle` | Only the falling edge sets V, and it costs no cycle |
 | `test_interrupt_results_and_reset` | SYNC, step outcome, and reset dropping NMI |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
@@ -691,7 +699,7 @@ Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memo
 | `build_case` | Random memory and registers, one instruction, and a register dump where it goes |
 | `compare_opcodes` | 16 programs per documented opcode, half of them with RDY dropping |
 | `compare_reset_line` | RES held during a program |
-| `SNIPPETS`, `compare_interrupts` | Random programs with IRQ, NMI and RDY changing at random |
+| `SNIPPETS`, `compare_interrupts` | Random programs with IRQ, NMI, SO and RDY changing at random |
 | `compare_input_lines` | IRQ, NMI, RDY and SO changes; cases the core cannot match yet name their plan step |
 
 The chip pushes P, A, X and Y after the instruction (`DUMP`), which is how registers are compared without reading them out. `chip_cycle` changes RDY between the two clock phases, so that it means what `m6502_set_rdy_line` before a tick means.

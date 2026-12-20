@@ -1,8 +1,36 @@
 # mos65xx
 
-A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, opcode metadata for all 256 bytes and all 151 documented opcodes, including NMOS decimal mode, and IRQ and NMI entry, polling and vector takeover, RDY, and the SO pin. All 105 undocumented opcodes are implemented, including the unstable ones and JAM. `m6502_step_instruction` and `m6502_run` wrap `m6502_tick` for stepping one instruction and for running an exact cycle budget. `m6502_disassemble` turns the instruction at an address into text through the optional `peek` callback, and `m6502_get_trace` and `m6502_format_trace` record and format single cycles.
+A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502. The host owns the memory and peripherals, and each `m6502_tick` runs one CPU cycle with its one bus access.
+
+All 256 opcodes are implemented: the 151 documented ones, with NMOS decimal mode, and the 105 undocumented ones, including the unstable ones and JAM. So are reset, IRQ and NMI, RDY and the SO pin.
 
 Real chips do not agree on the unstable opcodes. This library gives them one fixed behavior (`SPECS.md` §4.5): `XAA` and `LXA` mix in `m6502_config_t.unstable_magic` (default `$EE`), `LAS` loads A, X and SP with the operand ANDed with SP, and `SHX`, `SHY`, `AHX` and `TAS` always mask with the address's high byte plus one, even when RDY stalls them, where real chips can lose the mask. Do not rely on any of them matching a particular chip.
+
+## Use
+
+Link the `m6502` target and include [m6502.h](include/m6502.h), which documents every function:
+
+```cmake
+add_subdirectory(mos65xx)
+target_link_libraries(your_program PRIVATE m6502)
+```
+
+| Task | Functions |
+|---|---|
+| Set up and reset | `m6502_init`, `m6502_reset` |
+| Run | `m6502_tick` for one cycle, `m6502_step_instruction`, `m6502_run` for an exact number of cycles |
+| Drive the input lines | `m6502_set_irq_line`, `m6502_set_nmi_line`, `m6502_set_rdy_line`, `m6502_set_so_line` |
+| Inspect | `m6502_get_registers`, `m6502_get_status`, `m6502_get_cycle_count`, `m6502_is_jammed` |
+| Debug | `m6502_disassemble` (needs the `peek` callback), `m6502_get_trace`, `m6502_format_trace`, `m6502_get_opcode_info` |
+
+[examples/flat_memory.c](examples/flat_memory.c) is a small host: it owns the memory and a peripheral, and drives the CPU one cycle at a time.
+
+## Limits
+
+- Timing is per cycle. The library does not model half cycles or transistors, and is not identical to every NMOS chip revision.
+- `m6502_reset` stands for a whole pulse on the RES pin: the seven-cycle sequence starts on the next tick.
+- Unstable opcodes have the one fixed behavior described above.
+- It has been built and tested with Apple clang 21 on macOS (arm64) only.
 
 ## Build and test
 
@@ -14,7 +42,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-[examples/flat_memory.c](examples/flat_memory.c) shows how to embed the CPU: the host owns the memory and a peripheral, and drives the CPU one cycle at a time. CTest runs it too, or run it to see each instruction and its cycle:
+CTest also runs the example. Run it yourself to see each instruction and its cycle:
 
 ```sh
 ./build/m6502_example_flat_memory
@@ -62,8 +90,10 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-A longer sweep, not part of CTest, changes IRQ, NMI, SO and RDY at every cycle of every opcode except `LAS`. It takes over ten minutes in a Release build:
+A longer sweep, not part of CTest, changes IRQ, NMI, SO and RDY at every cycle of every opcode except `LAS`. It takes over ten minutes even in a Release build, so give it one of its own:
 
 ```sh
-./build/m6502_perfect6502 --sweep
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DM6502_PERFECT6502_DIR=/path/to/perfect6502
+cmake --build build-release --parallel
+./build-release/m6502_perfect6502 --sweep
 ```

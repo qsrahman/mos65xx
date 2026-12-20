@@ -13,7 +13,7 @@ typedef enum {
     M6502_ERROR_NULL_ARGUMENT,
     M6502_ERROR_INVALID_BUS,
     M6502_ERROR_NOT_INITIALIZED,
-    M6502_ERROR_INVALID_STATE,
+    M6502_ERROR_INVALID_STATE,    // The CPU struct was changed from outside and cannot go on.
     M6502_ERROR_NO_PEEK,          // The operation needs the bus's peek callback.
     M6502_ERROR_BUFFER_TOO_SMALL  // The text does not fit in the caller's buffer.
 } m6502_error_t;
@@ -192,14 +192,17 @@ typedef enum {
     M6502_ADDRESSING_INDIRECT_INDEXED
 } m6502_addressing_mode_t;
 
-/* JAM is op == M6502_OP_KIL; an unofficial NOP is op == M6502_OP_NOP with undocumented set. */
+/*
+ * JAM is op == M6502_OP_KIL; an unofficial NOP is op == M6502_OP_NOP with undocumented set. BRK has
+ * length 1, though it also skips the byte after it. A JAM counts 1 cycle, its opcode fetch.
+ */
 typedef struct {
     uint8_t opcode;                // Opcode byte for the instruction.
     m6502_operation_t op;          // Operation performed by the instruction.
     m6502_addressing_mode_t mode;  // Addressing mode used by the instruction.
     uint8_t length;                // Instruction length in bytes.
-    uint8_t min_cycles;            // Minimum cycle count; max_cycles is the upper bound.
-    uint8_t max_cycles;            // Maximum cycle count; min_cycles is the nominal count.
+    uint8_t min_cycles;            // Cycles with no page crossed and no branch taken.
+    uint8_t max_cycles;            // Cycles at most, not counting those RDY holds.
     bool undocumented;             // True if the opcode is unofficial.
     bool unstable;                 // True if the opcode exhibits unstable behavior.
 } m6502_opcode_info_t;
@@ -263,7 +266,8 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle, m6502_tick_res
 
 /*
  * Ticks to the next instruction boundary. A pending reset ends the step when its sequence
- * completes, reported as M6502_STEP_INTERRUPT_COMPLETE.
+ * completes, reported as M6502_STEP_INTERRUPT_COMPLETE. The fetch of a JAM reports
+ * M6502_STEP_JAMMED, and so does a later call, which runs no cycle.
  * May wait indefinitely if RDY holds a read; use m6502_run for a cycle budget.
  */
 m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result);
@@ -274,7 +278,8 @@ m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
 /*
  * IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. Change them
  * between ticks. A call made from a bus callback is seen by the cycle in progress, so the line then
- * counts for that cycle rather than the next.
+ * counts for that cycle rather than the next. NMI acts on the change to asserted, and one made while
+ * a reset is pending or running is dropped.
  */
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted);
 m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);

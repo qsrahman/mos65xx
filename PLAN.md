@@ -150,7 +150,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **7.3a.2** Compare documented-instruction traces.
   - [x] **7.3a.3** Change input lines at chosen cycles.
 
-  Result (perfect6502 `09fc542`, `tests/test_perfect6502.c`): the reset sequence, RES during a program, 16 programs for each documented opcode and a masked IRQ match on every bus cycle, with one recorded difference. Open for 7.5.1: when RDY holds the read made before an indexed or branch address has its high byte fixed, the netlist's repeated cycle reads the corrected address (`LDA $12F0,X` with X = `$20`: `$1210`, then `$1310` twice), while the core and `SPECS.md` §11.5 repeat `$1210`. Unmasked IRQ and NMI differ until 7.4, and SO until 7.5.3. RDY must change between the netlist's two clock phases to mean what `m6502_set_rdy_line` means before a tick.
+  Result (perfect6502 `09fc542`, `tests/test_perfect6502.c`): the reset sequence, RES during a program, 16 programs for each documented opcode, random RDY and a masked IRQ match on every bus cycle. The one difference found, the address of a held read before its high byte is fixed, was resolved in 7.5.1. Unmasked IRQ and NMI differ until 7.4, and SO until 7.5.3. RDY must change between the netlist's two clock phases to mean what `m6502_set_rdy_line` means before a tick.
 
   Steps 7.4, 7.5 and 10.3 also compare their interrupt, RDY and SO cases with this harness when it is available, and record unavailability otherwise. One netlist does not settle unstable-opcode behavior, which varies between chips.
 - [ ] **7.4 — IRQ/NMI sequencing:** Implement hardware entry, NMI edge latch/priority, IRQ level behavior, polling points, and documented vector selection/hijack behavior.
@@ -162,7 +162,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [ ] **7.4.5** NMI and IRQ vector hijacking of BRK and each other.
 - [ ] **7.5 — RDY and SO:** Implement held read-cycle behavior and SO falling-edge V behavior.
   **Gate:** RDY repeats instruction and reset reads but not writes; SO tests cover active edge and no extra cycle.
-  - [ ] **7.5.1** RDY on every read cycle of the implemented sequences.
+  - [x] **7.5.1** RDY on every read cycle of the implemented sequences.
   - [ ] **7.5.2** Writes proceeding while RDY is low.
   - [ ] **7.5.3** SO falling edge setting V.
 - [ ] **7.6 — Control-sequence regression:** Re-run reset, interrupt, stack, and control-flow traces together.

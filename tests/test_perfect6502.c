@@ -93,77 +93,52 @@ static void print_access(const char* who, chip_bus_t bus) {
            bus.write ? 'W' : 'R');
 }
 
-/* Runs that needed the exception for a held read at a page crossing. */
-static unsigned page_fix_runs;
-
-/*
- * Runs the program in image on both for the given cycles.
- *
- * One difference is known. When RDY holds the read made before an indexed or branch address has its
- * high byte fixed, the chip fixes it anyway, so its repeated cycle reads the corrected address.
- * The core repeats the same address, as SPECS.md 11.5 says. The run is then repeated with RDY high
- * for that one cycle, so that the rest of it is still compared.
- */
+/* Runs the program in image on both for the given cycles. */
 static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool report) {
     static machine_t machine;
-    bool force_ready[MAX_CYCLES] = { false };
-    bool excepted = false;
+    m6502_t cpu;
+    uint8_t* chip_memory = chip_start();
+    uint32_t rdy_state = inputs.rdy_seed;
+    unsigned cycle;
+    bool same = true;
 
-    for (;;) {
-        m6502_t cpu;
-        uint8_t* chip_memory = chip_start();
-        uint32_t rdy_state = inputs.rdy_seed;
-        bool held_before = false;
-        bool retry = false;
-        bool same = true;
-        unsigned cycle;
-
-        /* The startup cycle runs on the cleared memory, as its reads steer what follows. */
-        (void)chip_cycle((chip_pins_t){ .rdy = true });
-        memcpy(chip_memory, image, 65536);
-        memcpy(machine.memory, image, 65536);
-        if (cycles > MAX_CYCLES || !start_core(&cpu, &machine)) {
-            chip_stop();
-            return false;
-        }
-        for (cycle = 0; cycle < cycles && same; ++cycle) {
-            chip_pins_t pins = { .irq = active(inputs.irq, cycle),
-                                 .nmi = active(inputs.nmi, cycle),
-                                 .so = active(inputs.so, cycle),
-                                 .rdy = true };
-            chip_bus_t want;
-            m6502_tick_result_t result;
-            m6502_error_t error;
-
-            if (inputs.rdy_seed != 0) {
-                pins.rdy = next_random(&rdy_state) % 4 != 0 || force_ready[cycle];
-            }
-            want = chip_cycle(pins);
-            (void)m6502_set_irq_line(&cpu, pins.irq);
-            (void)m6502_set_nmi_line(&cpu, pins.nmi);
-            (void)m6502_set_so_line(&cpu, pins.so);
-            (void)m6502_set_rdy_line(&cpu, pins.rdy);
-            error = m6502_tick(&cpu, NULL, &result);
-            same = error == M6502_OK && machine.last.addr == want.addr &&
-                   machine.last.data == want.data && machine.last.write == want.write;
-            if (!same && error == M6502_OK && held_before && !want.write && !machine.last.write &&
-                (uint16_t)(want.addr - machine.last.addr + 0x100U) % 0x200U == 0) {
-                force_ready[cycle - 1] = true;
-                excepted = retry = true;
-            } else if (!same && report) {
-                printf("  cycle %u, opcode $%02X, core error %d\n", cycle + 1, (unsigned)cpu.opcode,
-                       (int)error);
-                print_access("perfect6502", want);
-                print_access("m6502", machine.last);
-            }
-            held_before = !pins.rdy;
-        }
+    /* The startup cycle runs on the cleared memory, as its reads steer the address that follows. */
+    (void)chip_cycle((chip_pins_t){ .rdy = true });
+    memcpy(chip_memory, image, 65536);
+    memcpy(machine.memory, image, 65536);
+    if (!start_core(&cpu, &machine)) {
         chip_stop();
-        if (!retry) {
-            page_fix_runs += excepted ? 1U : 0U;
-            return same;
+        return false;
+    }
+    for (cycle = 0; cycle < cycles && same; ++cycle) {
+        chip_pins_t pins = { .irq = active(inputs.irq, cycle),
+                             .nmi = active(inputs.nmi, cycle),
+                             .so = active(inputs.so, cycle),
+                             .rdy = true };
+        chip_bus_t want;
+        m6502_tick_result_t result;
+        m6502_error_t error;
+
+        if (inputs.rdy_seed != 0) {
+            pins.rdy = next_random(&rdy_state) % 4 != 0;
+        }
+        want = chip_cycle(pins);
+        (void)m6502_set_irq_line(&cpu, pins.irq);
+        (void)m6502_set_nmi_line(&cpu, pins.nmi);
+        (void)m6502_set_so_line(&cpu, pins.so);
+        (void)m6502_set_rdy_line(&cpu, pins.rdy);
+        error = m6502_tick(&cpu, NULL, &result);
+        same = error == M6502_OK && machine.last.addr == want.addr &&
+               machine.last.data == want.data && machine.last.write == want.write;
+        if (!same && report) {
+            printf("  cycle %u, opcode $%02X, core error %d\n", cycle + 1, (unsigned)cpu.opcode,
+                   (int)error);
+            print_access("perfect6502", want);
+            print_access("m6502", machine.last);
         }
     }
+    chip_stop();
+    return same;
 }
 
 /*
@@ -281,11 +256,6 @@ static unsigned compare_opcodes(void) {
         }
     }
     printf("documented instructions: %u programs, %u opcodes differ\n", programs, failed);
-    printf("held page-crossing reads: %u programs show the known difference\n", page_fix_runs);
-    if (page_fix_runs == 0) {
-        printf("the known difference is gone: remove its exception\n");
-        ++failed;
-    }
     return failed;
 }
 

@@ -141,6 +141,7 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `data` | A byte carried between ticks: a branch offset, or the value being modified |
 | `initialized` | Set by `m6502_init` |
 | `jammed` | The CPU has locked up; nothing sets it yet |
+| `high_fixed` | RDY held the read before an indexed address was fixed, so later reads use the fixed address |
 | `reset_pending` | A reset sequence is scheduled or running |
 | `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
 | `nmi_pending` | An NMI edge has arrived and not been serviced |
@@ -337,6 +338,8 @@ $0010: 82   tick 5: write the new value → complete
 
 The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
 
+If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `high_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access.
+
 ### `tick_absolute_indexed`
 
 Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. `step` 1 and 2 fetch the base address into `base`, and `step` 2 also puts base plus index in `addr`. From `step` 3 it is `tick_indexed_access`.
@@ -397,7 +400,7 @@ Picks the flag and sense from the opcode table: `BPL`/`BMI` test N, `BVC`/`BVS` 
 
 ### `tick_branch`
 
-Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target.
+Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats.
 
 ```text
 Z = 0
@@ -595,6 +598,8 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_subroutines` | `JSR` and `RTS` |
 | `test_brk_and_rti` | `BRK` entry and `RTI` return |
 | `test_rdy_during_stack_sequences` | RDY before every cycle of `JSR`, `RTS`, `BRK` and `RTI` |
+| `rdy_run_t`, `run_held` | Helpers: one instruction with RDY low before a chosen cycle |
+| `test_rdy_on_every_read_cycle` | Every read cycle of every documented opcode held once and twice, including the fixed-address case |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |
@@ -645,7 +650,7 @@ Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memo
 | `read_memory`, `write_memory`, `print_access` | The core's bus callbacks and the mismatch report |
 | `next_random`, `random_byte`, `active`, `put` | Repeatable random bytes, span test, copy into memory |
 | `start_core` | Put the core where the chip is after power-on and request reset |
-| `compare` | Run both and compare each cycle, with the one known RDY exception |
+| `compare` | Run both and compare each cycle |
 | `find_landing` | Run the core alone to find where an instruction goes next |
 | `overlaps_dump` | Whether a register dump would overwrite a range |
 | `build_case` | Random memory and registers, one instruction, and a register dump where it goes |

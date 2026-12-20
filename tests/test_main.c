@@ -1661,7 +1661,8 @@ static bool test_rdy_holds_reads_but_not_writes(void) {
         CHECK(cycle.held && cycle.addr == reads[i] && result == M6502_TICK_PROGRESS);
         CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
         CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-        CHECK(!cycle.held && cycle.addr == reads[i] && cycle.rw == M6502_BUS_READ);
+        /* The held read at $1212 is one page short, so it is repeated at $1312. */
+        CHECK(!cycle.held && cycle.addr == reads[i == 2 ? 3 : i] && cycle.rw == M6502_BUS_READ);
     }
     CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
     CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
@@ -2157,6 +2158,112 @@ static bool test_rdy_during_stack_sequences(void) {
     return true;
 }
 
+typedef struct {
+    m6502_test_bus_t bus;
+    m6502_test_bus_event_t trace[16];
+    m6502_registers_t regs;
+} rdy_run_t;
+
+/*
+ * Runs one instruction with RDY low for the given number of ticks before cycle hold_at. From $8000
+ * the indexed addresses cross a page and a taken branch goes back over one; from $80F0 the indexed
+ * addresses stay in their page and a taken branch goes forward over one.
+ */
+static bool run_held(rdy_run_t* run, uint8_t opcode, bool forward, uint8_t p, size_t hold_at,
+                     unsigned holds) {
+    const uint16_t pc = forward ? 0x80F0 : 0x8000;
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_tick_result_t result = M6502_TICK_PROGRESS;
+    size_t cycle;
+    unsigned held = 0;
+
+    CHECK(m6502_test_bus_init(&run->bus, run->trace, 16));
+    bus = m6502_test_bus_callbacks(&run->bus);
+    run->bus.memory[pc] = opcode;
+    run->bus.memory[pc + 1] = forward ? 0x20 : 0xF0;
+    run->bus.memory[pc + 2] = 0x12;
+    run->bus.memory[0x0012] = 0xF0;
+    run->bus.memory[0x0013] = 0x12;
+    run->bus.memory[0x00F0] = 0xF0;
+    run->bus.memory[0x00F1] = 0x12;
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs = (m6502_registers_t){ .a = 0x55, .x = 0x22, .y = 0x22, .sp = 0x44, .p = p, .pc = pc };
+
+    for (cycle = 0; result == M6502_TICK_PROGRESS && cycle < 16; ++cycle) {
+        const bool hold = cycle >= hold_at && held < holds;
+
+        held += hold ? 1U : 0U;
+        CHECK(m6502_set_rdy_line(&cpu, !hold) == M6502_OK);
+        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+    }
+    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE && !run->bus.overflow);
+    run->regs = cpu.regs;
+    return true;
+}
+
+/*
+ * RDY low before each read cycle of every documented opcode, for one and two ticks. A held read is
+ * repeated and nothing else changes. The exception is a read made before a carry reaches the high
+ * byte of the address, whose repeats use the fixed address.
+ */
+static bool test_rdy_on_every_read_cycle(void) {
+    static rdy_run_t plain;
+    static rdy_run_t held;
+    const uint8_t statuses[] = { 0x24, 0xEF };
+    unsigned fixed = 0;
+    unsigned opcode;
+
+    for (opcode = 0; opcode < 256; ++opcode) {
+        size_t s;
+
+        if (m6502_get_opcode_info((uint8_t)opcode)->undocumented) {
+            continue;
+        }
+        for (s = 0; s < 4; ++s) {
+            const bool forward = s >= 2;
+            const uint8_t p = statuses[s % 2];
+            size_t cycles;
+            size_t k;
+
+            CHECK(run_held(&plain, (uint8_t)opcode, forward, p, 0, 0));
+            cycles = plain.bus.trace_count;
+            for (k = 0; k < cycles; ++k) {
+                const m6502_test_bus_event_t* at = &plain.trace[k];
+                const uint16_t next = k + 1 < cycles ? plain.trace[k + 1].addr : plain.regs.pc;
+                const bool unfixed =
+                    at->access == M6502_ACCESS_DUMMY && (uint16_t)(next - at->addr) == 0x100U;
+                unsigned holds;
+
+                if (at->rw != M6502_BUS_READ) {
+                    continue;
+                }
+                for (holds = 1; holds <= 2; ++holds) {
+                    size_t i;
+
+                    CHECK(run_held(&held, (uint8_t)opcode, forward, p, k, holds));
+                    CHECK(held.bus.trace_count == cycles + holds);
+                    for (i = 0; i < cycles + holds; ++i) {
+                        const size_t from = i <= k ? i : i <= k + holds ? k : i - holds;
+                        const bool moved = unfixed && i > k && i <= k + holds;
+
+                        CHECK(held.trace[i].addr == (moved ? next : plain.trace[from].addr));
+                        CHECK(held.trace[i].rw == plain.trace[from].rw);
+                        CHECK(held.trace[i].access == plain.trace[from].access);
+                    }
+                    CHECK(held.regs.a == plain.regs.a && held.regs.x == plain.regs.x);
+                    CHECK(held.regs.y == plain.regs.y && held.regs.sp == plain.regs.sp);
+                    CHECK(held.regs.p == plain.regs.p && held.regs.pc == plain.regs.pc);
+                    CHECK(memcmp(held.bus.memory, plain.bus.memory, sizeof plain.bus.memory) == 0);
+                    fixed += unfixed ? 1U : 0U;
+                }
+            }
+        }
+    }
+    CHECK(fixed != 0);
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -2236,7 +2343,10 @@ static bool check_rdy_on_indexed_lda(uint8_t opcode, uint16_t operand, uint16_t 
         CHECK(cpu.regs.a == 0 && cpu.regs.p == UINT8_C(0x24));
         CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
         CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-        CHECK(!cycle.held && cycle.addr == addresses[i]);
+        /* A held read one page short of the effective address is repeated at the fixed one. */
+        CHECK(!cycle.held &&
+              cycle.addr ==
+                  (addresses[i] == (uint16_t)(effective - 0x100) ? effective : addresses[i]));
     }
     CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE && cpu.regs.a == UINT8_C(0x80));
     CHECK(spy.trace_count == 1 + 2 * count && !spy.overflow);
@@ -2312,11 +2422,11 @@ int main(void) {
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
         !test_compares() || !test_stack_push() || !test_stack_pull() || !test_jumps() ||
         !test_subroutines() || !test_brk_and_rti() || !test_rdy_during_stack_sequences() ||
-        !test_binary_arithmetic() || !test_decimal_arithmetic() ||
-        !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_accumulator_modify() ||
-        !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
-        !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
+        !test_rdy_on_every_read_cycle() || !test_binary_arithmetic() ||
+        !test_decimal_arithmetic() || !test_decimal_arithmetic_exhaustively() ||
+        !test_implied_instructions() || !test_stores() || !test_memory_modify() ||
+        !test_accumulator_modify() || !test_rdy_holds_reads_but_not_writes() ||
+        !test_branch_conditions() || !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||
         !test_bit() || !test_rdy_holds_the_zeropage_reads() ||
         !test_rdy_holds_the_absolute_reads() || !test_indexed_loads() || !test_indirect_lda() ||

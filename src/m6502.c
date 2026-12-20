@@ -46,6 +46,7 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
 
     // Registers keep their values and the input lines stay as the host is driving them.
     cpu->jammed = false;
+    cpu->high_fixed = false;
     cpu->reset_pending = true;
     cpu->nmi_pending = false;
     cpu->addr = 0;
@@ -514,11 +515,20 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     if (cpu->step != provisional_step) {
         return tick_access(cpu, cycle_out, (uint8_t)(provisional_step + 1U));
     }
-    if (provisional == cpu->addr && operation_class(cpu->opcode) == OPERATION_READ) {
+    if (!cpu->high_fixed && provisional == cpu->addr &&
+        operation_class(cpu->opcode) == OPERATION_READ) {
         return tick_access(cpu, cycle_out, provisional_step);
     }
-    if (read_cycle(cpu, provisional, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
+    /*
+     * The chip fixes the high byte even while RDY holds this read: its repeats use the fixed
+     * address, and the discarded read still has to happen once RDY is high.
+     */
+    if (read_cycle(cpu, cpu->high_fixed ? cpu->addr : provisional, M6502_ACCESS_DUMMY, cycle_out,
+                   &discarded)) {
         cpu->step = (uint8_t)(provisional_step + 1U);
+        cpu->high_fixed = false;
+    } else {
+        cpu->high_fixed = provisional != cpu->addr;
     }
     return M6502_TICK_PROGRESS;
 }
@@ -735,6 +745,10 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
 
     if (cpu->step == 3) {
         if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+            /* Going forward, PC's high byte is fixed even while RDY holds; going back, not. */
+            if (cpu->data < 0x80U) {
+                cpu->regs.pc = cpu->addr;
+            }
             return M6502_TICK_PROGRESS;
         }
         cpu->regs.pc = cpu->addr;

@@ -216,6 +216,7 @@ typedef struct {
     uint8_t data;        // Data for the current instruction.
     bool initialized;    // True if the CPU has been initialized.
     bool jammed;         // True if the CPU is jammed.
+    bool high_fixed;     // RDY held an unfixed indexed read, so its address is now the fixed one.
     bool reset_pending;  // True if a reset is pending.
     bool irq;            // True if an IRQ is asserted.
     bool nmi;            // True if an NMI is asserted.

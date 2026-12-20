@@ -247,7 +247,7 @@ static unsigned build_case(uint8_t* image, uint8_t opcode) {
     return 0;
 }
 
-/* Every documented opcode, first with RDY high and then with it dropping at random. */
+/* Every implemented opcode, first with RDY high and then with it dropping at random. */
 static unsigned compare_opcodes(void) {
     static uint8_t image[65536];
     unsigned failed = 0;
@@ -255,9 +255,10 @@ static unsigned compare_opcodes(void) {
     unsigned opcode;
 
     for (opcode = 0; opcode < 256; ++opcode) {
+        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         int run;
 
-        if (m6502_get_opcode_info((uint8_t)opcode)->undocumented) {
+        if (info->undocumented && info->op != M6502_OP_SLO) {
             continue;
         }
         for (run = 0; run < RUNS_PER_OPCODE; ++run) {
@@ -276,7 +277,7 @@ static unsigned compare_opcodes(void) {
             }
         }
     }
-    printf("documented instructions: %u programs, %u opcodes differ\n", programs, failed);
+    printf("instructions: %u programs, %u opcodes differ\n", programs, failed);
     return failed;
 }
 

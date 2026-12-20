@@ -1597,6 +1597,42 @@ static bool test_memory_modify(void) {
     return true;
 }
 
+/* SLO in all seven modes, on both sides of a page: the shifted byte is stored and ORed into A. */
+static bool test_slo(void) {
+    static const struct {
+        uint8_t old, a, p_before, stored, a_after, p_after;
+    } cases[] = {
+        { 0x80, 0x00, 0x24, 0x00, 0x00, 0x27 }, /* bit 7 to C, a zero result */
+        { 0x41, 0x11, 0x25, 0x82, 0x93, 0xA4 }, /* C is not shifted in */
+        { 0x00, 0x80, 0x66, 0x00, 0x80, 0xE4 }, /* N and Z follow A, V is kept */
+    };
+    unsigned count = 0;
+    unsigned opcode;
+    unsigned side;
+    size_t i;
+
+    for (opcode = 0; opcode <= 0xFF; ++opcode) {
+        if (m6502_get_opcode_info((uint8_t)opcode)->op != M6502_OP_SLO) {
+            continue;
+        }
+        ++count;
+        for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+            m6502_registers_t start = immediate_start(cases[i].p_before);
+            m6502_registers_t want;
+
+            start.a = cases[i].a;
+            want = start;
+            want.a = cases[i].a_after;
+            want.p = cases[i].p_after;
+            for (side = 0; side < 2; ++side) {
+                CHECK(check_write((uint8_t)opcode, side, cases[i].old, cases[i].stored, start, want));
+            }
+        }
+    }
+    CHECK(count == 7);
+    return true;
+}
+
 static bool test_accumulator_modify(void) {
     size_t i;
 
@@ -2206,7 +2242,7 @@ static bool run_held(rdy_run_t* run, uint8_t opcode, bool forward, uint8_t p, si
 }
 
 /*
- * RDY low before each read cycle of every documented opcode, for one and two ticks. A held read is
+ * RDY low before each read cycle of every implemented opcode, for one and two ticks. A held read is
  * repeated and nothing else changes. The exception is a read made before a carry reaches the high
  * byte of the address, whose repeats use the fixed address. RDY low in a write cycle changes
  * nothing.
@@ -2220,9 +2256,10 @@ static bool test_rdy_on_every_read_cycle(void) {
     unsigned opcode;
 
     for (opcode = 0; opcode < 256; ++opcode) {
+        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         size_t s;
 
-        if (m6502_get_opcode_info((uint8_t)opcode)->undocumented) {
+        if (info->undocumented && info->op != M6502_OP_SLO) {
             continue;
         }
         for (s = 0; s < 4; ++s) {
@@ -2968,7 +3005,7 @@ int main(void) {
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_accumulator_modify() ||
+        !test_memory_modify() || !test_slo() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

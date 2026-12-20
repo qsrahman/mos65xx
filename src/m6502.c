@@ -365,7 +365,7 @@ static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
     return result;
 }
 
-/* What a read-modify-write instruction, on memory or on A, makes of the old value. */
+/* What a read-modify-write instruction makes of the old value. */
 static uint8_t execute_modify(m6502_t* cpu, uint8_t value) {
     const uint8_t carry = cpu->regs.p & 0x01U;
 
@@ -378,6 +378,12 @@ static uint8_t execute_modify(m6502_t* cpu, uint8_t value) {
             return shift_left(cpu, value, carry);
         case M6502_OP_ROR:
             return shift_right(cpu, value, carry);
+        case M6502_OP_SLO:
+            /* ASL on memory, then ORA of the result: N and Z follow A, C the shift. */
+            value = shift_left(cpu, value, 0);
+            cpu->regs.a |= value;
+            set_nz(cpu, cpu->regs.a);
+            return value;
         case M6502_OP_INC:
             value = (uint8_t)(value + 1U);
             break;
@@ -404,6 +410,7 @@ static operation_class_t operation_class(uint8_t opcode) {
         case M6502_OP_ROR:
         case M6502_OP_INC:
         case M6502_OP_DEC:
+        case M6502_OP_SLO:
             return OPERATION_MODIFY;
         default:
             return OPERATION_READ;
@@ -1143,11 +1150,11 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     const m6502_opcode_info_t* info = m6502_get_opcode_info(cpu->opcode);
 
     /*
-     * An undocumented opcode is not implemented yet and fails without touching the bus, rather than
+     * Of the undocumented opcodes only SLO is implemented yet. The others fail without touching the bus, rather than
      * inventing an access or silently fetching again. The stack and control-flow operations have
      * sequences of their own; every other operation follows from its addressing mode.
      */
-    if (info->undocumented) {
+    if (info->undocumented && info->op != M6502_OP_SLO) {
         return M6502_ERROR_INVALID_STATE;
     }
     switch (info->op) {

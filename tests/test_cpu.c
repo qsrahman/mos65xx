@@ -193,10 +193,14 @@ static const audit_t audit[] = {
       0x9000, 0x00 },
     { 0x01, M6502_OP_ORA, M6502_ADDRESSING_INDEXED_INDIRECT, READ, 0x24, 0xF5, 0x22, 0x22, 0x44,
       0xA4, 0x8002, 0x00 },
+    { 0x03, M6502_OP_SLO, M6502_ADDRESSING_INDEXED_INDIRECT, MODIFY, 0x24, 0xF5, 0x22, 0x22, 0x44,
+      0xA5, 0x8002, 0xE0 },
     { 0x05, M6502_OP_ORA, M6502_ADDRESSING_ZERO_PAGE, READ, 0x24, 0xF5, 0x22, 0x22, 0x44, 0xA4,
       0x8002, 0x00 },
     { 0x06, M6502_OP_ASL, M6502_ADDRESSING_ZERO_PAGE, MODIFY, 0x24, 0x55, 0x22, 0x22, 0x44, 0xA5,
       0x8002, 0xE0 },
+    { 0x07, M6502_OP_SLO, M6502_ADDRESSING_ZERO_PAGE, MODIFY, 0x24, 0xF5, 0x22, 0x22, 0x44,
+      0xA5, 0x8002, 0xE0 },
     { 0x08, M6502_OP_PHP, M6502_ADDRESSING_IMPLIED, SPECIAL, 0x24, 0x55, 0x22, 0x22, 0x43, 0x24,
       0x8001, 0x00 },
     { 0x09, M6502_OP_ORA, M6502_ADDRESSING_IMMEDIATE, READ, 0x24, 0xF5, 0x22, 0x22, 0x44, 0xA4,
@@ -207,22 +211,32 @@ static const audit_t audit[] = {
       0x8003, 0x00 },
     { 0x0E, M6502_OP_ASL, M6502_ADDRESSING_ABSOLUTE, MODIFY, 0x24, 0x55, 0x22, 0x22, 0x44, 0xA5,
       0x8003, 0xE0 },
+    { 0x0F, M6502_OP_SLO, M6502_ADDRESSING_ABSOLUTE, MODIFY, 0x24, 0xF5, 0x22, 0x22, 0x44,
+      0xA5, 0x8003, 0xE0 },
     { 0x10, M6502_OP_BPL, M6502_ADDRESSING_RELATIVE, SPECIAL, 0x24, 0x55, 0x22, 0x22, 0x44, 0x24,
       0x7FF2, 0x00 },
     { 0x11, M6502_OP_ORA, M6502_ADDRESSING_INDIRECT_INDEXED, READ, 0x24, 0xF5, 0x22, 0x22, 0x44,
       0xA4, 0x8002, 0x00 },
+    { 0x13, M6502_OP_SLO, M6502_ADDRESSING_INDIRECT_INDEXED, MODIFY, 0x24, 0xF5, 0x22, 0x22, 0x44,
+      0xA5, 0x8002, 0xE0 },
     { 0x15, M6502_OP_ORA, M6502_ADDRESSING_ZERO_PAGE_X, READ, 0x24, 0xF5, 0x22, 0x22, 0x44, 0xA4,
       0x8002, 0x00 },
     { 0x16, M6502_OP_ASL, M6502_ADDRESSING_ZERO_PAGE_X, MODIFY, 0x24, 0x55, 0x22, 0x22, 0x44, 0xA5,
       0x8002, 0xE0 },
+    { 0x17, M6502_OP_SLO, M6502_ADDRESSING_ZERO_PAGE_X, MODIFY, 0x24, 0xF5, 0x22, 0x22, 0x44,
+      0xA5, 0x8002, 0xE0 },
     { 0x18, M6502_OP_CLC, M6502_ADDRESSING_IMPLIED, NONE, 0xEF, 0x55, 0x22, 0x22, 0x44, 0xEE,
       0x8001, 0x00 },
     { 0x19, M6502_OP_ORA, M6502_ADDRESSING_ABSOLUTE_Y, READ, 0x24, 0xF5, 0x22, 0x22, 0x44, 0xA4,
       0x8003, 0x00 },
+    { 0x1B, M6502_OP_SLO, M6502_ADDRESSING_ABSOLUTE_Y, MODIFY, 0x24, 0xF5, 0x22, 0x22, 0x44,
+      0xA5, 0x8003, 0xE0 },
     { 0x1D, M6502_OP_ORA, M6502_ADDRESSING_ABSOLUTE_X, READ, 0x24, 0xF5, 0x22, 0x22, 0x44, 0xA4,
       0x8003, 0x00 },
     { 0x1E, M6502_OP_ASL, M6502_ADDRESSING_ABSOLUTE_X, MODIFY, 0x24, 0x55, 0x22, 0x22, 0x44, 0xA5,
       0x8003, 0xE0 },
+    { 0x1F, M6502_OP_SLO, M6502_ADDRESSING_ABSOLUTE_X, MODIFY, 0x24, 0xF5, 0x22, 0x22, 0x44,
+      0xA5, 0x8003, 0xE0 },
     { 0x20, M6502_OP_JSR, M6502_ADDRESSING_ABSOLUTE, SPECIAL, 0x24, 0x55, 0x22, 0x22, 0x42, 0x24,
       0x12F0, 0x00 },
     { 0x21, M6502_OP_AND, M6502_ADDRESSING_INDEXED_INDIRECT, READ, 0x24, 0x50, 0x22, 0x22, 0x44,
@@ -593,6 +607,13 @@ static size_t special_cycles(const audit_t* row, cycle_t* out) {
     return 0;
 }
 
+/* The documented opcodes and, of the others, those the core runs so far. */
+static bool implemented(uint8_t opcode) {
+    const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
+
+    return !info->undocumented || info->op == M6502_OP_SLO;
+}
+
 static bool check_encoding(const audit_t* row) {
     static m6502_test_bus_t spy;
     static m6502_test_bus_event_t trace[8];
@@ -629,7 +650,7 @@ static bool check_encoding(const audit_t* row) {
     cpu.regs = (m6502_registers_t){
         .a = 0x55, .x = 0x22, .y = 0x22, .sp = 0x44, .p = row->p_in, .pc = 0x8000
     };
-    if (info->op != row->op || info->mode != row->mode || info->undocumented ||
+    if (info->op != row->op || info->mode != row->mode || !implemented(row->opcode) ||
         m6502_step_instruction(&cpu, &step) != M6502_OK ||
         step.outcome != M6502_STEP_INSTRUCTION_COMPLETE || step.cycles != count ||
         spy.trace_count != count || spy.overflow) {
@@ -647,7 +668,7 @@ static bool check_encoding(const audit_t* row) {
            cpu.regs.sp == row->sp && cpu.regs.p == row->p && cpu.regs.pc == row->pc;
 }
 
-/* Each documented encoding has a row, and each row passes. */
+/* Each implemented encoding has a row, and each row passes. */
 bool test_documented_opcodes(void) {
     bool seen[256] = { false };
     bool passed = true;
@@ -657,13 +678,13 @@ bool test_documented_opcodes(void) {
     for (i = 0; i < sizeof audit / sizeof audit[0]; ++i) {
         seen[audit[i].opcode] = true;
         if (!check_encoding(&audit[i])) {
-            fprintf(stderr, "documented opcode $%02X fails its audit row\n",
+            fprintf(stderr, "opcode $%02X fails its audit row\n",
                     (unsigned)audit[i].opcode);
             passed = false;
         }
     }
     for (opcode = 0; opcode < 256; ++opcode) {
-        if (seen[opcode] == m6502_get_opcode_info((uint8_t)opcode)->undocumented) {
+        if (seen[opcode] != implemented((uint8_t)opcode)) {
             fprintf(stderr, "opcode $%02X: audit and table disagree\n", (unsigned)opcode);
             passed = false;
         }

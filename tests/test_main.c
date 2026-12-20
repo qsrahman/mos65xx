@@ -1934,6 +1934,75 @@ static bool test_jam(void) {
     return true;
 }
 
+/*
+ * RES can arrive in any cycle. Whatever the CPU was doing, it must then run like a freshly
+ * initialized one with the same registers and memory. Case 1 also has IRQ and NMI arriving, so that
+ * reset can cut an interrupt entry short, and it resets into a BRK, which must not be taken for the
+ * rest of that entry. Case 2 has RDY holding the last cycle before reset.
+ */
+static bool test_reset_at_every_cycle(void) {
+    unsigned opcode, mode, cut, i;
+
+    for (opcode = 0; opcode <= 0xFF; ++opcode) {
+        for (mode = 0; mode < 3; ++mode) {
+            for (cut = 1; cut <= 16; ++cut) {
+                static m6502_test_bus_t old_spy, new_spy;
+                static m6502_test_bus_event_t old_trace[64], new_trace[64];
+                m6502_bus_t old_bus, new_bus;
+                m6502_t old, fresh;
+                m6502_tick_result_t old_result, new_result;
+
+                CHECK(m6502_test_bus_init(&old_spy, old_trace, 64));
+                CHECK(m6502_test_bus_init(&new_spy, new_trace, 64));
+                old_bus = m6502_test_bus_callbacks(&old_spy);
+                new_bus = m6502_test_bus_callbacks(&new_spy);
+                for (i = 0; i < M6502_TEST_BUS_MEMORY_SIZE; ++i) {
+                    old_spy.memory[i] = (uint8_t)(i * 37U + (i >> 8));
+                }
+                old_spy.memory[0x8000] = (uint8_t)opcode;
+                old_spy.memory[0xFFFC] = 0x00;
+                old_spy.memory[0xFFFD] = 0x80;
+                CHECK(m6502_init(&old, &old_bus, NULL) == M6502_OK);
+                old.regs = immediate_start(0x20);
+                old.regs.x = 0xF0; /* for indexed addresses that cross a page */
+                old.regs.y = 0xF0;
+
+                for (i = 0; i < cut; ++i) {
+                    if (mode == 1 && i == 1) {
+                        CHECK(m6502_set_irq_line(&old, true) == M6502_OK);
+                        CHECK(m6502_set_nmi_line(&old, true) == M6502_OK);
+                    }
+                    CHECK(m6502_set_rdy_line(&old, mode != 2 || i + 1 != cut) == M6502_OK);
+                    CHECK(m6502_tick(&old, NULL, &old_result) == M6502_OK);
+                }
+                CHECK(m6502_set_irq_line(&old, false) == M6502_OK);
+                CHECK(m6502_set_nmi_line(&old, false) == M6502_OK);
+                CHECK(m6502_set_rdy_line(&old, true) == M6502_OK);
+
+                if (mode == 1) {
+                    old_spy.memory[0xFFFD] = 0x90;
+                    old_spy.memory[0x9000] = 0x00;
+                }
+                memcpy(new_spy.memory, old_spy.memory, sizeof new_spy.memory);
+                CHECK(m6502_init(&fresh, &new_bus, NULL) == M6502_OK);
+                fresh.regs = old.regs;
+                old_spy.trace_count = 0;
+                old_spy.cycles = 0;
+                CHECK(m6502_reset(&old) == M6502_OK);
+                CHECK(m6502_reset(&fresh) == M6502_OK);
+                for (i = 0; i < 24; ++i) {
+                    CHECK(m6502_tick(&old, NULL, &old_result) == M6502_OK);
+                    CHECK(m6502_tick(&fresh, NULL, &new_result) == M6502_OK);
+                    CHECK(old_result == new_result);
+                }
+                CHECK(same_trace(&old_spy, &new_spy));
+                CHECK(memcmp(&old.regs, &fresh.regs, sizeof old.regs) == 0);
+            }
+        }
+    }
+    return true;
+}
+
 static bool test_accumulator_modify(void) {
     size_t i;
 
@@ -3320,7 +3389,7 @@ int main(void) {
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
         !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_unstable_reads() || !test_masked_stores() ||
-        !test_jam() || !test_accumulator_modify() ||
+        !test_jam() || !test_reset_at_every_cycle() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

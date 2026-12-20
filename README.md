@@ -55,3 +55,9 @@ cmake -S . -B build -DM6502_PERFECT6502_DIR=/path/to/perfect6502
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
+
+A longer sweep, not part of CTest, changes IRQ, NMI, SO and RDY at every cycle of every opcode except `LAS`. It takes over ten minutes in a Release build:
+
+```sh
+./build/m6502_perfect6502 --sweep
+```

@@ -13,8 +13,15 @@
 #define INTERRUPT_RUNS 1000
 #define MAX_CYCLES 256
 #define PROGRAM UINT16_C(0x8000)
-/* PHP, then PHA of A, X and Y, then NOPs. The pushes show P, A, X, Y and, by address, SP. */
-static const uint8_t DUMP[] = { 0x08, 0x48, 0x8A, 0x48, 0x98, 0x48, 0xEA, 0xEA };
+/*
+ * PHP, then PHA of A, X and Y, then NOPs. The pushes show P, A, X, Y and, by address, SP. The NOPs
+ * leave room for an interrupt before the random bytes beyond are reached.
+ */
+static const uint8_t DUMP[] = { 0x08, 0x48, 0x8A, 0x48, 0x98, 0x48, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA,
+                                0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA, 0xEA };
+/* Where build_case points IRQ and NMI: an RTI at each. */
+#define IRQ_HANDLER UINT16_C(0x0400)
+#define NMI_HANDLER UINT16_C(0x0500)
 
 typedef struct {
     uint8_t memory[65536];
@@ -27,7 +34,7 @@ typedef struct {
 } span_t;
 
 typedef struct {
-    span_t irq, nmi, so;
+    span_t irq, nmi, so, rdy;
     /* Cycles with RDY low, picked pseudo-randomly from this seed; 0 keeps RDY high. */
     uint32_t rdy_seed;
     /* IRQ, NMI and SO rising and falling pseudo-randomly from this seed; 0 leaves them to the spans. */
@@ -125,7 +132,7 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
         chip_pins_t pins = { .irq = active(inputs.irq, cycle),
                              .nmi = active(inputs.nmi, cycle),
                              .so = active(inputs.so, cycle),
-                             .rdy = true };
+                             .rdy = !active(inputs.rdy, cycle) };
         chip_bus_t want;
         m6502_tick_result_t result;
         m6502_error_t error;
@@ -143,6 +150,10 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
             pins.nmi = nmi;
             so ^= next_random(&interrupt_state) % 5 == 0;
             pins.so = so;
+        }
+        /* SPECS.md 11.2 ignores an NMI edge during reset; RDY can stretch reset over a fixed one. */
+        if (in_reset) {
+            pins.nmi = false;
         }
         want = chip_cycle(pins);
         (void)m6502_set_irq_line(&cpu, pins.irq);
@@ -169,6 +180,8 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
  * Runs the core alone and returns the PC of the instruction after the one at test_addr, or -1 if it
  * is never reached. The cycle count up to there is stored in cycles.
  */
+static unsigned test_start; /* the cycle that fetched the instruction at test_addr */
+
 static long find_landing(const uint8_t* image, uint16_t test_addr, unsigned* cycles) {
     static machine_t machine;
     m6502_t cpu;
@@ -193,6 +206,7 @@ static long find_landing(const uint8_t* image, uint16_t test_addr, unsigned* cyc
         }
         if (info.sync && pc == test_addr) {
             reached = true;
+            test_start = cycle;
         }
     }
     return -1;
@@ -240,6 +254,12 @@ static unsigned build_case(uint8_t* image, uint8_t opcode) {
         put(image, PROGRAM, preamble, sizeof preamble);
         put(image, at, instruction, m6502_get_opcode_info(opcode)->length);
         put(image, UINT16_C(0xFFFC), reset_vector, sizeof reset_vector);
+        image[0xFFFA] = (uint8_t)NMI_HANDLER;
+        image[0xFFFB] = (uint8_t)(NMI_HANDLER >> 8);
+        image[0xFFFE] = (uint8_t)IRQ_HANDLER;
+        image[0xFFFF] = (uint8_t)(IRQ_HANDLER >> 8);
+        image[IRQ_HANDLER] = 0x40;
+        image[NMI_HANDLER] = 0x40;
 
         landing = find_landing(image, at, &cycles);
         /* The dump must not overwrite the preamble or the instruction under test. */
@@ -255,6 +275,109 @@ static unsigned build_case(uint8_t* image, uint8_t opcode) {
         }
     }
     return 0;
+}
+
+/*
+ * Every opcode with each input line changing at each cycle from just before its fetch to just after
+ * its last one: each line alone, IRQ, NMI and SO also while RDY drops at random, and NMI while IRQ
+ * is held.
+ */
+static unsigned compare_sweep(unsigned states) {
+    static const struct {
+        const char* name;
+        unsigned line, length; /* 0 IRQ, 1 NMI, 2 SO, 3 RDY, 4 IRQ+RDY, 5 NMI+RDY, 6 SO+RDY,
+                               * 7 NMI while IRQ is held */
+    } changes[] = {
+        { "IRQ 1", 0, 1 },  { "IRQ 2", 0, 2 },     { "IRQ held", 0, 40 }, { "NMI 1", 1, 1 },
+        { "NMI held", 1, 40 }, { "SO", 2, 2 },     { "RDY 1", 3, 1 },     { "RDY 2", 3, 2 },
+        { "IRQ+RDY", 4, 40 },  { "NMI+RDY", 5, 2 },
+        { "SO+RDY", 6, 2 },    { "IRQ+NMI", 7, 2 },
+    };
+    static uint8_t image[65536];
+    unsigned failed = 0;
+    unsigned long runs = 0;
+    unsigned opcode, state;
+
+    for (opcode = 0; opcode < 256; ++opcode) {
+        const m6502_operation_t op = m6502_get_opcode_info((uint8_t)opcode)->op;
+        const bool masked = op == M6502_OP_SHX || op == M6502_OP_SHY || op == M6502_OP_AHX ||
+                            op == M6502_OP_TAS;
+        bool bad = false;
+
+        if (op == M6502_OP_LAS) {
+            continue;
+        }
+        for (state = 0; state < states; ++state) {
+            unsigned cycles;
+            size_t c;
+
+            if (op == M6502_OP_KIL) {
+                /* The NOPs keep the line changes out of reset, even when RDY stretches it. */
+                const uint8_t program[] = { 0xA9, 0x55, 0x58,           0xEA,
+                                            0xEA, 0xEA, 0xEA, (uint8_t)opcode };
+                const uint8_t vector[] = { (uint8_t)PROGRAM, (uint8_t)(PROGRAM >> 8) };
+
+                memset(image, 0xEA, sizeof image);
+                put(image, PROGRAM, program, sizeof program);
+                put(image, UINT16_C(0xFFFC), vector, sizeof vector);
+                test_start = 19; /* seven reset cycles, LDA, CLI and four NOPs */
+                cycles = 40;
+            } else {
+                cycles = build_case(image, (uint8_t)opcode);
+                /*
+                 * An NMI that takes over BRK has to end in the dump as well: an RTI would return
+                 * into random bytes, where the netlist gets some opcodes wrong.
+                 */
+                if (op == M6502_OP_BRK) {
+                    image[0xFFFA] = (uint8_t)IRQ_HANDLER;
+                    image[0xFFFB] = (uint8_t)(IRQ_HANDLER >> 8);
+                }
+                /* Every other state has I clear, so that IRQ can be taken. */
+                if (state % 2 == 0) {
+                    image[PROGRAM + 4] &= 0xFBU;
+                }
+                /* As far into the NOPs as is safe, to fit in an interrupt and RDY's stretching. */
+                cycles += 30;
+            }
+            for (c = 0; c < sizeof changes / sizeof changes[0]; ++c) {
+                const unsigned line = changes[c].line;
+                unsigned from;
+
+                if (masked && line >= 3) {
+                    continue; /* the netlist drops the mask when RDY holds the read before */
+                }
+                for (from = test_start - 3; from < test_start + 11; ++from) {
+                    const span_t span = { from, from + changes[c].length };
+                    inputs_t inputs = { 0 };
+
+                    if (line == 0 || line == 4) {
+                        inputs.irq = span;
+                    } else if (line == 1 || line == 5) {
+                        inputs.nmi = span;
+                    } else if (line == 2 || line == 6) {
+                        inputs.so = span;
+                    } else if (line == 3) {
+                        inputs.rdy = span;
+                    } else {
+                        inputs.irq = (span_t){ test_start - 3, test_start + 40 };
+                        inputs.nmi = span;
+                    }
+                    if (line >= 4 && line <= 6) {
+                        inputs.rdy_seed = next_random(&random_state) | 1U;
+                    }
+                    ++runs;
+                    if (!compare(image, cycles, inputs, false)) {
+                        printf("$%02X state %u %s at %+d\n", opcode, state, changes[c].name,
+                               (int)from - (int)test_start);
+                        bad = true;
+                    }
+                }
+            }
+        }
+        failed += bad ? 1U : 0U;
+    }
+    printf("sweep: %lu programs, %u opcodes differ\n", runs, failed);
+    return failed;
 }
 
 /* Every opcode but LAS and the JAMs, with RDY high and, in every other run, dropping at random. */
@@ -546,7 +669,12 @@ static unsigned compare_input_lines(void) {
     return failed;
 }
 
-int main(void) {
+/* With --sweep, only the sweep of every opcode and input line runs, which takes minutes. */
+int main(int argc, char** argv) {
+    if (argc == 2 && strcmp(argv[1], "--sweep") == 0) {
+        return compare_sweep(3) == 0 ? 0 : 1;
+    }
+
     unsigned failed = compare_opcodes();
 
     failed += compare_jams();

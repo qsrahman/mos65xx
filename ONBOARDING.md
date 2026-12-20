@@ -667,6 +667,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_unstable_reads` | `XAA` and `LXA` under four magic values, and `LAS` on both sides of a page |
 | `check_masked`, `test_masked_stores` | `SHX`, `SHY`, `AHX` and `TAS` with and without a page crossing, with the full trace |
 | `test_jam` | All 12 JAMs: the locked reads, RDY, IRQ and NMI, the wrappers and reset |
+| `test_reset_at_every_cycle` | Reset in any cycle of every opcode, also during interrupt entry and after an RDY hold, leaves the CPU running like a freshly initialized one |
 | `test_accumulator_modify` | The four shifts and rotates on A |
 | `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
 | `test_implied_instructions` | Trace, registers and flags for the 18 implied opcodes |
@@ -771,6 +772,7 @@ Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memo
 | `build_case` | Random memory and registers, one instruction, and a register dump where it goes |
 | `compare_opcodes` | 16 programs per opcode, half of them with RDY dropping, except `LAS` (the netlist gets it wrong) and the JAMs. `ANC`, `ALR` and `ARR` always get `#$FF`, because the netlist loses their AND, and the masked stores run with RDY high, because it drops their mask |
 | `compare_jams` | All 12 JAMs with IRQ, NMI and RDY changing |
+| `compare_sweep` | Every opcode but `LAS` with IRQ, NMI, SO or RDY changing at each cycle around it, alone and in pairs. Run by `m6502_perfect6502 --sweep`, not by CTest, as it takes minutes |
 | `compare_reset_line` | RES held during a program |
 | `SNIPPETS`, `compare_interrupts` | Random programs with IRQ, NMI, SO and RDY changing at random |
 | `compare_input_lines` | IRQ, NMI, RDY and SO changes; cases the core cannot match yet name their plan step |

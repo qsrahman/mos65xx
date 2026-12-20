@@ -1597,7 +1597,7 @@ static bool test_memory_modify(void) {
     return true;
 }
 
-/* SLO, RLA and SRE in all seven modes, on both sides of a page: the shifted byte is stored and
+/* SLO, RLA, SRE and RRA in all seven modes, on both sides of a page: the shifted byte is stored and
  * combined with A. */
 static bool test_shift_and_combine(void) {
     static const struct {
@@ -1613,6 +1613,9 @@ static bool test_shift_and_combine(void) {
         { M6502_OP_SRE, 0x01, 0x00, 0x24, 0x00, 0x00, 0x27 }, /* bit 0 to C, a zero result */
         { M6502_OP_SRE, 0x82, 0x81, 0x25, 0x41, 0xC0, 0xA4 }, /* C is not shifted in */
         { M6502_OP_SRE, 0x00, 0x80, 0x66, 0x00, 0x80, 0xE4 }, /* N and Z follow A, V is kept */
+        { M6502_OP_RRA, 0x02, 0x10, 0x24, 0x01, 0x11, 0x24 }, /* plain */
+        { M6502_OP_RRA, 0x01, 0x10, 0x25, 0x80, 0x91, 0xA4 }, /* C rotated in, bit 0 added */
+        { M6502_OP_RRA, 0x13, 0x25, 0x2C, 0x09, 0x35, 0x2C }, /* decimal, with that carry */
     };
     unsigned count = 0;
     unsigned opcode;
@@ -1637,7 +1640,7 @@ static bool test_shift_and_combine(void) {
             }
         }
     }
-    CHECK(count == 21 * 3); /* seven encodings of each, three cases */
+    CHECK(count == 28 * 3); /* seven encodings of each, three cases */
     return true;
 }
 
@@ -2268,7 +2271,7 @@ static bool test_rdy_on_every_read_cycle(void) {
         size_t s;
 
         if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
-            info->op != M6502_OP_SRE) {
+            info->op != M6502_OP_SRE && info->op != M6502_OP_RRA) {
             continue;
         }
         for (s = 0; s < 4; ++s) {
@@ -2544,6 +2547,7 @@ static bool test_so_sets_v(void) {
         { { 0xE9, 0x00 }, 4 },       /* SBC # */
         { { 0x6D, 0x00, 0x20 }, 6 }, /* ADC abs */
         { { 0x24, 0x10 }, 4 },       /* BIT zp writes V in cycle 3 */
+        { { 0x67, 0x10 }, 7 },       /* RRA zp adds late: edges from its first write are lost */
         { { 0x28 }, 5 },             /* PLP, cycle 4 */
         { { 0x40 }, 5 },             /* RTI, cycle 4 of 6 */
     };

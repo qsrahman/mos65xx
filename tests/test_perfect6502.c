@@ -259,7 +259,7 @@ static unsigned compare_opcodes(void) {
         int run;
 
         if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
-            info->op != M6502_OP_SRE) {
+            info->op != M6502_OP_SRE && info->op != M6502_OP_RRA) {
             continue;
         }
         for (run = 0; run < RUNS_PER_OPCODE; ++run) {
@@ -379,6 +379,7 @@ static const struct {
     { 3, { 0x20, 0x00, 0x91 } },                   /* JSR to an RTS */
     { 1, { 0xB8 } },                               /* CLV */
     { 2, { 0x69, 0x7F } },                         /* ADC */
+    { 2, { 0x67, 0x10 } },                         /* RRA, which adds */
     { 3, { 0xED, 0xF0, 0x12 } },                   /* SBC abs */
     { 2, { 0x24, 0x10 } },                         /* BIT zp */
     { 3, { 0x2C, 0xF0, 0x12 } },                   /* BIT abs */

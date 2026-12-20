@@ -251,8 +251,27 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 - [x] **12.2 — Documentation consistency:** Update README and public API docs to match the delivered behavior; keep `SPECS.md` normative and avoid duplicate reference documents.
   **Gate:** Build/run instructions and API statements match the validated implementation.
   **Result** (2026-12-20, Apple clang 21.0.0): README and the comments in `m6502.h` were checked against the source. Every `sh` command in the README ran as written, apart from the external data paths, in a clean copy of the tracked files: all builds and tests passed with no warnings (9 of 9 with every external directory set), and `--sweep` in its Release build reported 0 of 127,260 programs differing. A scratch project using the README's `add_subdirectory` lines built and ran.
-- [ ] **12.3 — Final hardening and review:** Run clean Debug/Release and available sanitizer checks; inspect portability, allocation, input validation, and all 256 opcode entries.
+- [x] **12.3 — Final hardening and review:** Run clean Debug/Release and available sanitizer checks; inspect portability, allocation, input validation, and all 256 opcode entries.
   **Gate:** Report acceptance criteria individually as met or outstanding, plus remaining compatibility limitations.
+  **Result** (2026-12-20, macOS, arm64, Apple clang 21.0.0).
+  Checks: clean Debug, Release and strict sanitizer builds, offline (2 of 2) and with every external suite (9 of 9), with no warnings. The core also compiles with `-Wsign-conversion`, `-Wcast-qual`, `-Wmissing-prototypes`, `-Wundef` and `-Wvla` as errors. `clang --analyze` reports one false positive, in `tests/test_main.c`. No allocation: the library's only external calls are `memcpy`, `snprintf`, `strlen` and the stack protector. Every public function returns the documented error for null, uninitialized and too-small arguments. All 256 table entries agree with the SingleStepTests vectors on cycle counts (JAMs excluded) and on operand bytes read (`BRK` and JAMs excluded). Fixed: C++ programs could not link, as `m6502.h` had no `extern "C"`; after that fix the builds were rebuilt and retested without Seddon and perfect6502.
+
+  | `SPECS.md` §19 criterion | Status | Evidence |
+  |---|---|---|
+  | 1. Dependency-free C17 static library | Met | The build and the symbol list above |
+  | 2. Original NMOS 6502 | Met | NMOS test data throughout |
+  | 3. All 256 opcodes explicit and tested | Met | SingleStepTests 256 of 256, local audit |
+  | 4. 151 documented, 105 undocumented | Met | Table counted and audited |
+  | 5. One tick, one cycle, one bus access | Met | Every vector cycle compared; reset, RDY and JAM tests |
+  | 6. Bus traces match the reference | Met | SingleStepTests, and the step 10.3 sweep within its limits |
+  | 7. Reset, IRQ, NMI, BRK, RTI, JAM | Met | Local tests, netlist comparison, Klaus interrupt test (two checks skipped) |
+  | 8. Decimal mode and NMOS quirks | Met | Exhaustive local test, Klaus decimal, Seddon |
+  | 9. Unstable profile and its limits | Met | Tests under several magic values; `README.md` |
+  | 10. Flat-memory example | Met | Step 12.1 |
+  | 11. Debug and Release pass; external status documented | Met | This result and steps 10.1 to 10.4 |
+  | 12. No transistor-level or universal claim | Met | `README.md` Limits |
+
+  All 12 criteria are met. Remaining limitations: timing is per cycle, not per half cycle; unstable opcodes follow one profile and real chips differ; `m6502_reset` abstracts the RES pin; the netlist could not check what step 10.3 lists; GCC, MSVC, Linux, Windows and x86-64 execution are unverified.
 
 ### 13. macOS app (optional)
 

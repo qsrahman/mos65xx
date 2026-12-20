@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 #define M6502_DEFAULT_UNSTABLE_MAGIC UINT8_C(0xEE)
 
 /* API status. On error, output parameters remain unchanged and no tick is consumed. */
@@ -304,5 +308,9 @@ m6502_error_t m6502_format_trace(const m6502_trace_t* trace, char* out, size_t s
 
 /* Returns read-only metadata for every opcode byte. */
 const m6502_opcode_info_t* m6502_get_opcode_info(uint8_t opcode);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

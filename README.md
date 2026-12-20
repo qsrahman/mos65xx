@@ -8,7 +8,7 @@ Real chips do not agree on the unstable opcodes. This library gives them one fix
 
 ## Use
 
-Link the `m6502` target and include [m6502.h](include/m6502.h), which documents every function:
+Link the `m6502` target and include [m6502.h](include/m6502.h), which documents every function and works from C++ too:
 
 ```cmake
 add_subdirectory(mos65xx)

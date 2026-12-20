@@ -484,6 +484,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |
 | `check_indirect_read` | Helper: one `(zero-page,X)` or `(zero-page),Y` read with its full trace |
+| `test_indexed_reads_at_page_boundaries` | All 29 documented indexed reads on both sides of their page or zero-page boundary |
 | `check_indirect` | Helper: both indirect forms of one operation |
 | `test_indirect_lda` | `LDA` in both indirect modes, with pointer wrap and page crossing |
 | `check_absolute_indexed` | Helper: the absolute,X and absolute,Y forms of one operation |

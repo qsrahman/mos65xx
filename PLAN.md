@@ -85,7 +85,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **4.1.3** The other six branch conditions (`$10 $30 $50 $70 $90 $B0`).
 - [x] **4.2 — Branch page crossing:** Add the wrong-page read and delayed target-PC update for taken branches crossing a page.
   **Gate:** Exact traces cover forward/backward crossing and non-crossing branches.
-- [ ] **4.3 — Read-template audit:** Exercise every indexed read encoding at page boundaries and confirm no dummy read is hidden or omitted.
+- [x] **4.3 — Read-template audit:** Exercise every indexed read encoding at page boundaries and confirm no dummy read is hidden or omitted.
   **Gate:** Table-driven tests validate per-encoding outcomes and relevant full traces.
 
 ### 5. Stores and read-modify-write

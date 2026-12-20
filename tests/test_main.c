@@ -880,6 +880,84 @@ static bool check_indirect_read(uint8_t opcode, uint8_t operand, uint16_t pointe
     return true;
 }
 
+/*
+ * Audit of every documented indexed read, taken from the opcode table: each runs on both sides of
+ * its boundary, with its full trace (so no dummy read is missing or extra) and its result.
+ */
+static bool test_indexed_reads_at_page_boundaries(void) {
+    /* What each operation leaves after reading $C3 from A=$55 X=$22 Y=$33 P=$24. */
+    const struct {
+        m6502_operation_t op;
+        uint8_t a, x, y, p;
+    } outcomes[] = {
+        { M6502_OP_LDA, 0xC3, 0x22, 0x33, 0xA4 }, { M6502_OP_LDX, 0x55, 0xC3, 0x33, 0xA4 },
+        { M6502_OP_LDY, 0x55, 0x22, 0xC3, 0xA4 }, { M6502_OP_AND, 0x41, 0x22, 0x33, 0x24 },
+        { M6502_OP_ORA, 0xD7, 0x22, 0x33, 0xA4 }, { M6502_OP_EOR, 0x96, 0x22, 0x33, 0xA4 },
+        { M6502_OP_CMP, 0x55, 0x22, 0x33, 0xA4 },
+    };
+    const uint8_t value = UINT8_C(0xC3);
+    const m6502_registers_t start = immediate_start(UINT8_C(0x24));
+    unsigned count = 0;
+    unsigned opcode;
+
+    for (opcode = 0; opcode <= 0xFF; ++opcode) {
+        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
+        const uint8_t op8 = (uint8_t)opcode;
+        m6502_registers_t want = start;
+        unsigned side;
+        size_t i;
+
+        for (i = 0; i < sizeof outcomes / sizeof outcomes[0]; ++i) {
+            if (info->op == outcomes[i].op) {
+                break;
+            }
+        }
+        if (info->undocumented || i == sizeof outcomes / sizeof outcomes[0]) {
+            continue;
+        }
+        want.a = outcomes[i].a;
+        want.x = outcomes[i].x;
+        want.y = outcomes[i].y;
+        want.p = outcomes[i].p;
+
+        /* side 0 stays just inside the boundary, side 1 steps over it. */
+        for (side = 0; side < 2; ++side) {
+            /* The last address of page $12 or the first of page $13. */
+            const uint16_t far = (uint16_t)(0x12FFU + side);
+            /* The last address of page zero, or the first after it wraps. */
+            const uint8_t near = (uint8_t)(0xFFU + side);
+
+            switch (info->mode) {
+                case M6502_ADDRESSING_ZERO_PAGE_X:
+                    CHECK(check_read(op8, (uint8_t)(near - start.x), near, value, start, want));
+                    break;
+                case M6502_ADDRESSING_ZERO_PAGE_Y:
+                    CHECK(check_read(op8, (uint8_t)(near - start.y), near, value, start, want));
+                    break;
+                case M6502_ADDRESSING_ABSOLUTE_X:
+                    CHECK(check_read(op8, (uint16_t)(far - start.x), far, value, start, want));
+                    break;
+                case M6502_ADDRESSING_ABSOLUTE_Y:
+                    CHECK(check_read(op8, (uint16_t)(far - start.y), far, value, start, want));
+                    break;
+                case M6502_ADDRESSING_INDEXED_INDIRECT:
+                    CHECK(check_indirect_read(op8, (uint8_t)(near - start.x), UINT16_C(0x1234),
+                                              value, start, want));
+                    break;
+                case M6502_ADDRESSING_INDIRECT_INDEXED:
+                    CHECK(check_indirect_read(op8, UINT8_C(0x10), (uint16_t)(far - start.y), value,
+                                              start, want));
+                    break;
+                default:
+                    continue;
+            }
+            count += side;
+        }
+    }
+    CHECK(count == 29);
+    return true;
+}
+
 /* The indirect forms of AND, ORA, EOR and CMP, including a page crossing for (zp),Y. */
 static bool check_indirect(uint8_t immediate_opcode, uint8_t value, m6502_registers_t start,
                            m6502_registers_t want) {
@@ -1440,7 +1518,8 @@ int main(void) {
         !test_rdy_holds_the_branch_reads() || !test_branch_page_crossing() ||
         !test_documented_reads_are_complete() || !test_bit() ||
         !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads() ||
-        !test_indexed_loads() || !test_indirect_lda() || !test_rdy_holds_the_indexed_reads()) {
+        !test_indexed_loads() || !test_indirect_lda() || !test_indexed_reads_at_page_boundaries() ||
+        !test_rdy_holds_the_indexed_reads()) {
         return 1;
     }
     return 0;

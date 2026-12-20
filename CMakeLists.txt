@@ -12,6 +12,7 @@ option(M6502_SANITIZE "Build with AddressSanitizer (plus UBSan on GCC/Clang)" OF
 set(M6502_SINGLESTEP_DIR "" CACHE PATH "SingleStepTests 65x02 6502/v1 directory; empty skips it")
 
 set(M6502_PERFECT6502_DIR "" CACHE PATH "perfect6502 checkout; empty skips the netlist comparison")
+set(M6502_KLAUS_DIR "" CACHE PATH "Klaus Dormann's test files; empty skips them")
 
 set(M6502_WARNING_FLAGS)
 if(MSVC)
@@ -71,6 +72,36 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         # Add each opcode here as it is implemented.
         add_test(NAME m6502_singlestep
             COMMAND m6502_singlestep "${M6502_SINGLESTEP_DIR}" 00 01 05 06 08 09 0a 0d 0e 10 11 15 16 18 19 1d 1e 20 21 24 25 26 28 29 2a 2c 2d 2e 30 31 35 36 38 39 3d 3e 40 41 45 46 48 49 4a 4c 4d 4e 50 51 55 56 58 59 5d 5e 60 61 65 66 68 69 6a 6c 6d 6e 70 71 75 76 78 79 7d 7e 81 84 85 86 88 8a 8c 8d 8e 90 91 94 95 96 98 99 9a 9d a0 a1 a2 a4 a5 a6 a8 a9 aa ac ad ae b0 b1 b4 b5 b6 b8 b9 ba bc bd be c0 c1 c4 c5 c6 c8 c9 ca cc cd ce d0 d1 d5 d6 d8 d9 dd de e0 e1 e4 e5 e6 e8 e9 ea ec ed ee f0 f1 f5 f6 f8 f9 fd fe)
+    endif()
+
+    # Klaus Dormann's tests are GPL-3.0 and stay outside the repository.
+    add_executable(m6502_klaus tests/test_klaus.c)
+    set_target_properties(m6502_klaus PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_compile_options(m6502_klaus PRIVATE ${M6502_WARNING_FLAGS})
+    target_compile_definitions(m6502_klaus PRIVATE $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>)
+    target_link_libraries(m6502_klaus PRIVATE m6502)
+    if(M6502_KLAUS_DIR)
+        find_program(M6502_CA65 ca65 REQUIRED)
+        find_program(M6502_LD65 ld65 REQUIRED)
+        set(klaus_out "${CMAKE_CURRENT_BINARY_DIR}/klaus")
+        add_test(NAME m6502_klaus_assemble
+            COMMAND ${CMAKE_COMMAND} "-DSOURCE_DIR=${M6502_KLAUS_DIR}" "-DOUTPUT=${klaus_out}"
+                "-DCA65=${M6502_CA65}" "-DLD65=${M6502_LD65}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/klaus/assemble.cmake")
+        set_tests_properties(m6502_klaus_assemble PROPERTIES FIXTURES_SETUP klaus)
+        # The addresses are the success traps of the pinned versions (see README.md).
+        add_test(NAME m6502_klaus_functional
+            COMMAND m6502_klaus "${M6502_KLAUS_DIR}/6502_functional_test.bin" 0x0400 0x3469)
+        add_test(NAME m6502_klaus_decimal
+            COMMAND m6502_klaus "${klaus_out}/decimal.bin" 0x0200 0x024B --zero 0x000B)
+        add_test(NAME m6502_klaus_interrupt
+            COMMAND m6502_klaus "${klaus_out}/interrupt.bin" 0x0400 0x06F5 --feedback)
+        set_tests_properties(m6502_klaus_decimal m6502_klaus_interrupt
+            PROPERTIES FIXTURES_REQUIRED klaus)
     endif()
 
     # The netlist data is CC BY-NC-SA 3.0: it stays in its own checkout and is linked into this

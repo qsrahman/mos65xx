@@ -52,6 +52,8 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every documented opcode |
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
+| `tests/test_klaus.c` | Optional runner for Klaus Dormann's test programs |
+| `tests/klaus/` | Builds two of those programs: a CMake script, an `as65` to `ca65` conversion and two linker layouts |
 | `tests/perfect6502_chip.h` and `.c` | The interface to that simulation |
 | `tests/perfect6502_sim.c` | Compiles its simulator with zeroed memory, working around an upstream uninitialised field |
 
@@ -703,6 +705,20 @@ Each dataset case gives a starting state, the expected final state and every bus
 | `main` | `m6502_singlestep DIRECTORY OPCODE...` |
 
 The parser accepts only the dataset's exact layout, so a format change fails loudly instead of being skipped.
+
+### `tests/test_klaus.c`: the test program runner
+
+Built always, run only with `M6502_KLAUS_DIR`. Each program is a 64 KB image that reports its result by looping on one instruction.
+
+| Name | What it does |
+|---|---|
+| `FEEDBACK_PORT`, `CYCLE_LIMIT`, `TRAP_REPEATS` | The interrupt test's feedback register, a bound on a runaway program, and how often an instruction must repeat to count as a trap |
+| `machine_t` | Memory, the CPU, the start address and the feedback switch |
+| `bus_read` | Reads memory, answering reset's vector reads with the start address |
+| `bus_write` | Writes memory; a write to the feedback register drives IRQ and NMI |
+| `main` | `m6502_klaus IMAGE START SUCCESS [--feedback] [--zero ADDRESS]` |
+
+`tests/klaus/assemble.cmake` builds the decimal and interrupt images before those tests run. It switches on the decimal test's N, V and Z checks, ends it in a trap, and replaces two interrupt checks with `NOP`s; `README.md` says why.
 
 ### `tests/test_perfect6502.c`: the netlist comparison
 

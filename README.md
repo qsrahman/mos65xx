@@ -28,6 +28,16 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
+The optional [Klaus Dormann tests](https://github.com/Klaus2m5/6502_65C02_functional_tests) run programs that check the documented instructions, decimal mode (Bruce Clark's test, invalid BCD included) and interrupts. They are GPL-3.0 and not included. They were run at commit `7954e2dbb49c469ea286070bf46cdd71aeb29e4b`; the success addresses CMake expects belong to that version. Put `bin_files/6502_functional_test.bin`, `6502_decimal_test.a65` and `6502_interrupt_test.a65` in one directory. Assembling the last two needs cc65 (`ca65`, `ld65`) and `sed`:
+
+```sh
+cmake -S . -B build -DM6502_KLAUS_DIR=/path/to/klaus
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Two checks of the interrupt test are skipped. They expect that an NMI taking over a `BRK` loses nothing, which the test's source says a real NMOS 6502 may not do; perfect6502 fails them in the same way.
+
 The optional netlist comparison runs the same programs and input-line changes on [perfect6502](https://github.com/mist64/perfect6502), a transistor-level simulation, and compares every bus cycle. It was written against commit `09fc542877a84318291aa42dab143a3e2c3db974`. Its netlist data is CC BY-NC-SA 3.0 (non-commercial): it is not included here and is linked only into the test program, never into the library. Point CMake at your own checkout:
 
 ```sh

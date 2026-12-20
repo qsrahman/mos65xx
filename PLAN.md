@@ -150,16 +150,16 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **7.3a.2** Compare documented-instruction traces.
   - [x] **7.3a.3** Change input lines at chosen cycles.
 
-  Result (perfect6502 `09fc542`, `tests/test_perfect6502.c`): the reset sequence, RES during a program, 16 programs for each documented opcode, random RDY and a masked IRQ match on every bus cycle. The one difference found, the address of a held read before its high byte is fixed, was resolved in 7.5.1. Unmasked IRQ and NMI differ until 7.4, and SO until 7.5.3. RDY must change between the netlist's two clock phases to mean what `m6502_set_rdy_line` means before a tick.
+  Result (perfect6502 `09fc542`, `tests/test_perfect6502.c`): the reset sequence, RES during a program, 16 programs for each documented opcode, random RDY and a masked IRQ match on every bus cycle. The one difference found, the address of a held read before its high byte is fixed, was resolved in 7.5.1. SO differs until 7.5.3. Since 7.4 the harness also compares SYNC (except during reset, where the chip raises it on the first read and the core reports a dummy read) and runs random programs with IRQ, NMI and RDY changing at random; IRQ and NMI change between the clock phases too, and only after reset, as §11.2 ignores edges during it. RDY must change between the netlist's two clock phases to mean what `m6502_set_rdy_line` means before a tick.
 
   Steps 7.4, 7.5 and 10.3 also compare their interrupt, RDY and SO cases with this harness when it is available, and record unavailability otherwise. One netlist does not settle unstable-opcode behavior, which varies between chips.
-- [ ] **7.4 — IRQ/NMI sequencing:** Implement hardware entry, NMI edge latch/priority, IRQ level behavior, polling points, and documented vector selection/hijack behavior.
+- [x] **7.4 — IRQ/NMI sequencing:** Implement hardware entry, NMI edge latch/priority, IRQ level behavior, polling points, and documented vector selection/hijack behavior.
   **Gate:** Bus traces and boundary-cycle tests cover polling latency and vector reads.
-  - [ ] **7.4.1** IRQ entry sequence, taken between instructions.
-  - [ ] **7.4.2** IRQ polling points, including the delayed effect of CLI, SEI and PLP.
-  - [ ] **7.4.3** NMI edge latch, entry and priority over IRQ.
-  - [ ] **7.4.4** Polling during branches.
-  - [ ] **7.4.5** NMI and IRQ vector hijacking of BRK and each other.
+  - [x] **7.4.1** IRQ entry sequence, taken between instructions.
+  - [x] **7.4.2** IRQ polling points, including the delayed effect of CLI, SEI and PLP.
+  - [x] **7.4.3** NMI edge latch, entry and priority over IRQ.
+  - [x] **7.4.4** Polling during branches.
+  - [x] **7.4.5** NMI and IRQ vector hijacking of BRK and each other.
 - [ ] **7.5 — RDY and SO:** Implement held read-cycle behavior and SO falling-edge V behavior.
   **Gate:** RDY repeats instruction and reset reads but not writes; SO tests cover active edge and no extra cycle.
   - [x] **7.5.1** RDY on every read cycle of the implemented sequences.

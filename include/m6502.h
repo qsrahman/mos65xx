@@ -74,7 +74,8 @@ typedef enum {
     M6502_TICK_PROGRESS,
     M6502_TICK_INSTRUCTION_COMPLETE,
     M6502_TICK_RESET_COMPLETE,
-    M6502_TICK_JAMMED
+    M6502_TICK_JAMMED,
+    M6502_TICK_INTERRUPT_COMPLETE  // The last cycle of an IRQ or NMI entry.
 } m6502_tick_result_t;
 
 /* Outcome returned by the instruction-stepping convenience wrapper. */
@@ -209,14 +210,20 @@ typedef struct {
     /* addr, base and data carry values from one tick to the next.
      * These values are used internally to track the state of the current instruction across ticks.
      */
-    uint16_t addr;       // Address for the current instruction.
-    uint16_t base;       // Base value for the current instruction.
-    uint8_t opcode;      // Opcode for the current instruction.
-    uint8_t step;        // Step counter for the current instruction.
-    uint8_t data;        // Data for the current instruction.
-    bool initialized;    // True if the CPU has been initialized.
-    bool jammed;         // True if the CPU is jammed.
-    bool high_fixed;     // RDY held an unfixed indexed read, so its address is now the fixed one.
+    uint16_t addr;      // Address for the current instruction.
+    uint16_t base;      // Base value for the current instruction.
+    uint8_t opcode;     // Opcode for the current instruction.
+    uint8_t step;       // Step counter for the current instruction.
+    uint8_t data;       // Data for the current instruction.
+    bool initialized;   // True if the CPU has been initialized.
+    bool jammed;        // True if the CPU is jammed.
+    bool high_fixed;    // RDY held an unfixed indexed read, so its address is now the fixed one.
+    bool held;          // RDY held the cycle just run.
+    bool interrupting;  // The BRK sequence in progress is an IRQ or NMI entry.
+    bool irq_seen;      // IRQ was asserted and unmasked at the end of the last cycle,
+    bool irq_due;       // and at the end of the one before: the next fetch acts on this.
+    bool nmi_seen;      // The same two samples of nmi_pending.
+    bool nmi_due;
     bool reset_pending;  // True if a reset is pending.
     bool irq;            // True if an IRQ is asserted.
     bool nmi;            // True if an NMI is asserted.

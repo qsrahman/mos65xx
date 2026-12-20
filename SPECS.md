@@ -1,7 +1,7 @@
 # MOS 6502 Emulator — Technical Specification
 
 **Document status:** Normative implementation specification  
-**Specification revision:** 2.6
+**Specification revision:** 2.7
 **Project codename:** `m6502`  
 **Language:** ISO C17  
 **Target:** Original NMOS MOS Technology 6502  
@@ -335,7 +335,7 @@ The API should expose a small `m6502_cycle_info_t` snapshot for the cycle just e
 - Whether the cycle was held by RDY (`ready=false`).
 - JAM cycles are identified by their access/result metadata and RDY-held cycles by the held indicator; each still performs a read callback.
 
-This structure is diagnostic; the host should not need to decode it to make the CPU run. `m6502_tick` may return an enum indicating normal progress, instruction completion, reset completion, or JAM, but it must always account for exactly one elapsed CPU cycle when called on a valid initialized CPU.
+This structure is diagnostic; the host should not need to decode it to make the CPU run. `m6502_tick` may return an enum indicating normal progress, instruction completion, reset completion, IRQ or NMI entry completion, or JAM, but it must always account for exactly one elapsed CPU cycle when called on a valid initialized CPU.
 
 ### 8.3 Instruction stepping convenience API
 
@@ -525,6 +525,8 @@ Canonical polling clarification:
 - CLI, SEI, and PLP poll before the instruction's I-register update takes effect; an IRQ pending while one of these instructions executes is considered at the next polling point.
 - RTI restores I before interrupt polling, so a pending IRQ is accepted immediately after RTI if the restored I flag is clear.
 - For a taken branch, the first interrupt poll occurs in the second branch cycle. A not-crossing taken branch performs no later poll in that instruction; a crossing branch performs the poll in its final cycle.
+- A branch that crosses a page also keeps the result of its first poll. A cycle held by RDY may add an interrupt to what was polled but never removes one.
+- The first cycle of IRQ and NMI entry is a discarded opcode fetch with SYNC set.
 - IRQ is rechecked only after the current instruction reaches its polling point. During hardware IRQ entry, I is set during the low-byte vector fetch, after the status push; do not model it as set throughout the entry sequence.
 
 ### 11.2 NMI
@@ -536,6 +538,7 @@ Canonical NMI clarification:
 - The abstract active transition supplied through `m6502_set_nmi_line` is false-to-true; it represents the physical active-low pin's falling edge. Latch it until entry or reset. A continuously active line is one latched event; after servicing, a new inactive-to-active transition is required.
 - If NMI wins a pending IRQ/BRK entry before vector-low selection, it replaces the IRQ/BRK vector with `$FFFA/$FFFB` while preserving the original stack push sequence.
 - The vector-low read is the hijack boundary. An NMI edge after vector-low selection is too late to change the current vector. If the line remains active after the high-vector read, the event is re-latched and serviced after the handler's first instruction; if it is no longer active, that late edge may be lost. Test both sides of the boundary.
+- Counting the cycles of BRK, IRQ and NMI entry from 1: an edge in cycles 1–4 takes over a BRK or IRQ; an edge in cycles 5 or 6 of an entry going to `$FFFE` is kept only if the line is still active in the first cycle 7; an entry going to `$FFFA` loses every new edge through cycle 6. NMI is not polled in cycles 5 and 6, so the handler's first instruction runs unless RDY holds cycle 7.
 - Reset clears the pending NMI latch. Edges occurring during reset are ignored until the reset vector has completed; then subsequent qualifying edges are latched normally.
 
 ### 11.3 BRK
@@ -559,7 +562,7 @@ When `ready=false` (physical RDY low), repeat the current read callback without 
 
 ### 11.6 Reference basis
 
-The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual, and the high-byte fix during a held read follows the `perfect6502` netlist (commit `09fc542877a84318291aa42dab143a3e2c3db974`). The JAM bus sequence in §10.7 follows the SingleStepTests `6502/v1` vectors (commit `2f6980a2d95757486c7bee24355c360e40e2a224`), which agree with Falstad's Visual6502-derived analysis that the locked bus settles on `$FFFF`; that analysis does not list the earlier cycles, and the netlist comparison (plan step 7.3a) has not yet confirmed them. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
+The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual, and the high-byte fix during a held read follows the `perfect6502` netlist (commit `09fc542877a84318291aa42dab143a3e2c3db974`). The JAM bus sequence in §10.7 follows the SingleStepTests `6502/v1` vectors (commit `2f6980a2d95757486c7bee24355c360e40e2a224`), which agree with Falstad's Visual6502-derived analysis that the locked bus settles on `$FFFF`; that analysis does not list the earlier cycles, and the netlist comparison (plan step 7.3a) has not yet confirmed them. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`; the late-edge, held-cycle and two-poll rules of §11.1–§11.2 were measured on the `perfect6502` netlist at that commit. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
 
 ## 12. Opcode metadata
 

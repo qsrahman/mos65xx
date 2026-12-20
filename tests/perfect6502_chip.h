@@ -17,6 +17,7 @@ typedef struct {
     uint16_t addr;
     uint8_t data;
     bool write;
+    bool sync; /* an opcode fetch */
 } chip_bus_t;
 
 /* One chip at a time: perfect6502 keeps its 64 KiB memory in a global, returned here. */

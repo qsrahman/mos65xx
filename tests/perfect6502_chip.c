@@ -27,28 +27,29 @@ void chip_stop(void) {
     chip = NULL;
 }
 
+bool chip_sync(void) {
+    return isNodeHigh(chip, SYNC_NODE);
+}
+
 chip_bus_t chip_cycle(chip_pins_t pins) {
     chip_bus_t bus;
 
     setNode(chip, res, !pins.res);
-    setNode(chip, irq, !pins.irq);
-    setNode(chip, nmi, !pins.nmi);
     setNode(chip, so, !pins.so);
     step(chip);
     /*
-     * RDY changes between the two clock phases. Low in the second phase makes the next cycle repeat
-     * this one, which is what m6502_set_rdy_line(false) before a tick means.
+     * IRQ, NMI and RDY change between the two clock phases, so that a line set before a tick is
+     * the one the chip samples in that cycle.
      */
+    setNode(chip, irq, !pins.irq);
+    setNode(chip, nmi, !pins.nmi);
     setNode(chip, rdy, pins.rdy);
     step(chip);
     bus.addr = readAddressBus(chip);
     bus.data = readDataBus(chip);
     bus.write = !readRW(chip);
+    bus.sync = chip_sync();
     return bus;
-}
-
-bool chip_sync(void) {
-    return isNodeHigh(chip, SYNC_NODE);
 }
 
 void chip_registers(uint8_t out[5]) {

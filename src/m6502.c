@@ -47,6 +47,12 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     // Registers keep their values and the input lines stay as the host is driving them.
     cpu->jammed = false;
     cpu->high_fixed = false;
+    cpu->held = false;
+    cpu->interrupting = false;
+    cpu->irq_seen = false;
+    cpu->irq_due = false;
+    cpu->nmi_seen = false;
+    cpu->nmi_due = false;
     cpu->reset_pending = true;
     cpu->nmi_pending = false;
     cpu->addr = 0;
@@ -72,6 +78,7 @@ static bool read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
     *data = cpu->bus.read(cpu->bus.context, addr, access);
 
     cpu->cycles += UINT64_C(1);
+    cpu->held = !cpu->rdy;
     if (cycle_out != NULL) {
         *cycle_out = (m6502_cycle_info_t){
             .cycle = cpu->cycles,
@@ -92,6 +99,7 @@ static void write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_
     cpu->bus.write(cpu->bus.context, addr, data, access);
 
     cpu->cycles += UINT64_C(1);
+    cpu->held = false;
     if (cycle_out != NULL) {
         *cycle_out = (m6502_cycle_info_t){
             .cycle = cpu->cycles,
@@ -154,6 +162,13 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     uint8_t opcode;
 
     if (read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, cycle_out, &opcode)) {
+        /* A due interrupt discards the opcode, leaves PC on it and runs BRK's sequence. */
+        if (cpu->irq_due || cpu->nmi_due) {
+            cpu->interrupting = true;
+            cpu->opcode = 0x00;
+            cpu->step = 1;
+            return M6502_TICK_PROGRESS;
+        }
         cpu->opcode = opcode;
         cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
         cpu->step = 1;
@@ -751,6 +766,9 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
             }
             return M6502_TICK_PROGRESS;
         }
+        /* Crossing a page polls again, and either poll is enough. */
+        cpu->irq_seen = cpu->irq_seen || cpu->irq_due;
+        cpu->nmi_seen = cpu->nmi_seen || cpu->nmi_due;
         cpu->regs.pc = cpu->addr;
         cpu->step = 0;
         return M6502_TICK_INSTRUCTION_COMPLETE;
@@ -772,6 +790,12 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
         return M6502_TICK_PROGRESS;
     }
+    /*
+     * A taken branch that stays in its page acts on the sample from its first cycle, ignoring what
+     * arrived during the operand fetch.
+     */
+    cpu->irq_seen = cpu->irq_due;
+    cpu->nmi_seen = cpu->nmi_due;
     /* The offset is signed and counts from the instruction after the branch. */
     target = (uint16_t)(cpu->regs.pc + cpu->data - (cpu->data >= 0x80U ? 0x100 : 0));
     if ((target & 0xFF00U) != (cpu->regs.pc & 0xFF00U)) {
@@ -994,9 +1018,15 @@ static m6502_tick_result_t tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     return M6502_TICK_PROGRESS;
 }
 
+static void drop_nmi(m6502_t* cpu) {
+    cpu->nmi_pending = false;
+    cpu->nmi_seen = false;
+}
+
 /*
  * BRK skips the byte after it, pushes PC and then P with B set, and jumps through $FFFE with I set.
- * D is left alone. NMI taking over this sequence is plan step 7.4.5.
+ * D is left alone. IRQ and NMI entry are the same sequence without the skip and with B clear. An
+ * NMI latched by the time P is pushed takes over any of the three: they then jump through $FFFA.
  */
 static m6502_tick_result_t tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -1004,7 +1034,9 @@ static m6502_tick_result_t tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     switch (cpu->step) {
         case 1:
             if (dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
-                cpu->regs.pc = (uint16_t)(cpu->regs.pc + 1U);
+                if (!cpu->interrupting) {
+                    cpu->regs.pc = (uint16_t)(cpu->regs.pc + 1U);
+                }
                 cpu->step = 2;
             }
             break;
@@ -1017,33 +1049,81 @@ static m6502_tick_result_t tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
             cpu->step = 4;
             break;
         case 4:
-            push(cpu, pushed_status(cpu), cycle_out);
+            push(cpu, cpu->interrupting ? normalized_status(cpu->regs.p) : pushed_status(cpu),
+                 cycle_out);
+            /* Only an NMI that had arrived before this cycle is in time. */
+            cpu->addr = cpu->nmi_seen ? UINT16_C(0xFFFA) : UINT16_C(0xFFFE);
+            if (cpu->nmi_seen) {
+                drop_nmi(cpu);
+            }
             cpu->step = 5;
             break;
         case 5:
-            if (read_cycle(cpu, UINT16_C(0xFFFE), M6502_ACCESS_VECTOR, cycle_out, &value)) {
+            if (read_cycle(cpu, cpu->addr, M6502_ACCESS_VECTOR, cycle_out, &value)) {
                 cpu->data = value;
                 cpu->regs.p |= 0x04U;
                 cpu->step = 6;
+                /* A sequence going through $FFFA swallows edges up to this cycle. */
+                if (cpu->addr == UINT16_C(0xFFFA)) {
+                    drop_nmi(cpu);
+                }
             }
             break;
         default:
-            if (!read_cycle(cpu, UINT16_C(0xFFFF), M6502_ACCESS_VECTOR, cycle_out, &value)) {
+            /*
+             * An NMI edge too late for the vector counts only if the line is still asserted in the
+             * first cycle here.
+             */
+            if (cpu->addr == UINT16_C(0xFFFE) && !cpu->held && !cpu->nmi) {
+                drop_nmi(cpu);
+            }
+            if (!read_cycle(cpu, (uint16_t)(cpu->addr + 1U), M6502_ACCESS_VECTOR, cycle_out,
+                            &value)) {
                 break;
             }
             cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
-            return finish(cpu);
+            cpu->step = 0;
+            if (cpu->interrupting) {
+                cpu->interrupting = false;
+                return M6502_TICK_INTERRUPT_COMPLETE;
+            }
+            return M6502_TICK_INSTRUCTION_COMPLETE;
     }
     return M6502_TICK_PROGRESS;
 }
 
-m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
-                         m6502_tick_result_t* result_out) {
-    m6502_error_t error = validate_call(cpu, result_out);
+/*
+ * Samples the interrupt inputs at the end of a cycle. The next fetch acts on the sample from the
+ * second-to-last cycle of an instruction, taken with I as it was then, which is why CLI, SEI and PLP
+ * take effect one instruction late and RTI at once.
+ */
+static void poll_interrupts(m6502_t* cpu) {
+    bool masked = (cpu->regs.p & 0x04U) != 0;
 
-    if (error != M6502_OK) {
-        return error;
+    if (!cpu->held) {
+        cpu->irq_due = cpu->irq_seen;
+        cpu->nmi_due = cpu->nmi_seen;
+    } else if (cpu->step == 1 && cpu->opcode == 0x58) {
+        /* CLI and SEI have nothing to wait for in cycle 2, so I changes while they are held. */
+        masked = false;
+    } else if (cpu->step == 1 && cpu->opcode == 0x78) {
+        cpu->nmi_seen = cpu->nmi_pending;
+        return;
     }
+    /* A held cycle can add to what was seen but does not take it back. */
+    cpu->irq_seen = (cpu->held && cpu->irq_seen) || (cpu->irq && !masked);
+    cpu->nmi_seen = (cpu->held && cpu->nmi_seen) || cpu->nmi_pending;
+    /*
+     * NMI is not seen in cycles 5 and 6 of BRK, IRQ and NMI, so the handler's first instruction
+     * runs. A held cycle 7 is seen again.
+     */
+    if (cpu->opcode == 0x00 && (cpu->step == 5 || (cpu->step == 6 && !cpu->held))) {
+        cpu->nmi_seen = false;
+    }
+}
+
+static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                               m6502_tick_result_t* result_out) {
     if (cpu->reset_pending) {
         if (cpu->step > 6) {
             return M6502_ERROR_INVALID_STATE;
@@ -1249,6 +1329,21 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                         m6502_tick_result_t* result_out) {
+    m6502_error_t error = validate_call(cpu, result_out);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+    error = run_cycle(cpu, cycle_out, result_out);
+    if (error != M6502_OK || cpu->reset_pending) {
+        return error;
+    }
+    poll_interrupts(cpu);
+    return M6502_OK;
+}
+
 m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result_out) {
     m6502_step_result_t result = { 0 };
     m6502_tick_result_t tick = M6502_TICK_PROGRESS;
@@ -1272,7 +1367,7 @@ m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result_o
 
     if (tick == M6502_TICK_JAMMED) {
         result.outcome = M6502_STEP_JAMMED;
-    } else if (tick == M6502_TICK_RESET_COMPLETE) {
+    } else if (tick == M6502_TICK_RESET_COMPLETE || tick == M6502_TICK_INTERRUPT_COMPLETE) {
         result.outcome = M6502_STEP_INTERRUPT_COMPLETE;
     } else {
         result.outcome = M6502_STEP_INSTRUCTION_COMPLETE;

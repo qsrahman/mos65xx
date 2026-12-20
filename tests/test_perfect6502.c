@@ -10,6 +10,7 @@
 #include "perfect6502_chip.h"
 
 #define RUNS_PER_OPCODE 16
+#define INTERRUPT_RUNS 1000
 #define MAX_CYCLES 256
 #define PROGRAM UINT16_C(0x8000)
 /* PHP, then PHA of A, X and Y, then NOPs. The pushes show P, A, X, Y and, by address, SP. */
@@ -29,13 +30,16 @@ typedef struct {
     span_t irq, nmi, so;
     /* Cycles with RDY low, picked pseudo-randomly from this seed; 0 keeps RDY high. */
     uint32_t rdy_seed;
+    /* IRQ and NMI rising and falling pseudo-randomly from this seed; 0 leaves them to the spans. */
+    uint32_t interrupt_seed;
 } inputs_t;
 
 static uint8_t read_memory(void* context, uint16_t addr, m6502_access_kind_t kind) {
     machine_t* machine = context;
 
-    (void)kind;
-    machine->last = (chip_bus_t){ addr, machine->memory[addr], false };
+    machine->last = (chip_bus_t){ .addr = addr,
+                                  .data = machine->memory[addr],
+                                  .sync = kind == M6502_ACCESS_OPCODE_FETCH };
     return machine->last.data;
 }
 
@@ -44,7 +48,7 @@ static void write_memory(void* context, uint16_t addr, uint8_t value, m6502_acce
 
     (void)kind;
     machine->memory[addr] = value;
-    machine->last = (chip_bus_t){ addr, value, true };
+    machine->last = (chip_bus_t){ .addr = addr, .data = value, .write = true };
 }
 
 /* xorshift32: the same programs on every run and every platform. */
@@ -99,6 +103,9 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
     m6502_t cpu;
     uint8_t* chip_memory = chip_start();
     uint32_t rdy_state = inputs.rdy_seed;
+    uint32_t interrupt_state = inputs.interrupt_seed;
+    bool irq = false;
+    bool nmi = false;
     unsigned cycle;
     bool same = true;
 
@@ -118,9 +125,18 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
         chip_bus_t want;
         m6502_tick_result_t result;
         m6502_error_t error;
+        /* The chip raises SYNC on reset's first read; the core calls that a dummy read. */
+        const bool in_reset = cpu.reset_pending;
 
         if (inputs.rdy_seed != 0) {
             pins.rdy = next_random(&rdy_state) % 4 != 0;
+        }
+        /* SPECS.md 11.2 ignores edges during reset, where the chip would keep a late one. */
+        if (inputs.interrupt_seed != 0 && !cpu.reset_pending) {
+            irq ^= next_random(&interrupt_state) % 12 == 0;
+            nmi ^= next_random(&interrupt_state) % 10 == 0;
+            pins.irq = irq;
+            pins.nmi = nmi;
         }
         want = chip_cycle(pins);
         (void)m6502_set_irq_line(&cpu, pins.irq);
@@ -129,8 +145,10 @@ static bool compare(const uint8_t* image, unsigned cycles, inputs_t inputs, bool
         (void)m6502_set_rdy_line(&cpu, pins.rdy);
         error = m6502_tick(&cpu, NULL, &result);
         same = error == M6502_OK && machine.last.addr == want.addr &&
-               machine.last.data == want.data && machine.last.write == want.write;
+               machine.last.data == want.data && machine.last.write == want.write &&
+               (in_reset || machine.last.sync == want.sync);
         if (!same && report) {
+            printf("  SYNC %d, core %d\n", (int)want.sync, (int)machine.last.sync);
             printf("  cycle %u, opcode $%02X, core error %d\n", cycle + 1, (unsigned)cpu.opcode,
                    (int)error);
             print_access("perfect6502", want);
@@ -333,6 +351,76 @@ static unsigned compare_reset_line(void) {
     return failed;
 }
 
+/* Instructions and pairs that matter to interrupt timing, each followed by what it skips. */
+static const struct {
+    uint8_t length, bytes[6];
+} SNIPPETS[] = {
+    { 1, { 0x58 } },                               /* CLI */
+    { 1, { 0x78 } },                               /* SEI */
+    { 2, { 0x08, 0x28 } },                         /* PHP; PLP */
+    { 4, { 0xA9, 0x00, 0x48, 0x28 } },             /* LDA #0; PHA; PLP, clearing I */
+    { 4, { 0xA9, 0x04, 0x48, 0x28 } },             /* LDA #4; PHA; PLP, setting I */
+    { 2, { 0x48, 0x68 } },                         /* PHA; PLA */
+    { 1, { 0xEA } },                               /* NOP */
+    { 2, { 0xA5, 0x10 } },                         /* LDA zp */
+    { 3, { 0xBD, 0xF0, 0x12 } },                   /* LDA abs,X */
+    { 3, { 0x9D, 0xF0, 0x12 } },                   /* STA abs,X */
+    { 2, { 0xE6, 0x10 } },                         /* INC zp */
+    { 3, { 0x18, 0x90, 0x00 } },                   /* CLC; BCC +0, taken */
+    { 4, { 0x18, 0xB0, 0x01, 0xEA } },             /* CLC; BCS, not taken */
+    { 6, { 0x18, 0x90, 0x03, 0xEA, 0xEA, 0xEA } }, /* CLC; BCC over three NOPs */
+    { 5, { 0xA2, 0x03, 0xCA, 0xD0, 0xFD } },       /* LDX #3; DEX; BNE back to it */
+    { 2, { 0x00, 0xEA } },                         /* BRK and its padding */
+    { 3, { 0x20, 0x00, 0x91 } },                   /* JSR to an RTS */
+};
+
+/*
+ * Random runs of those instructions while IRQ and NMI, and in half of the runs RDY, change at
+ * random. The program starts near the end of a page so that branches cross it.
+ */
+static unsigned compare_interrupts(void) {
+    static uint8_t image[65536];
+    unsigned failed = 0;
+    int run;
+
+    for (run = 0; run < INTERRUPT_RUNS; ++run) {
+        const uint16_t start = (uint16_t)(0x80C0U + random_byte() % 0x40U);
+        const uint8_t preamble[] = {
+            0xA2, 0xFF, 0x9A, 0x4C, (uint8_t)start, (uint8_t)(start >> 8)
+        };
+        const uint8_t irq_handler[] = { 0x48, 0x68, 0x40 }; /* PHA; PLA; RTI */
+        const uint8_t nmi_handler[] = { 0xE6, 0x20, 0x40 }; /* INC $20; RTI */
+        const uint8_t vectors[] = { 0x10, 0x90, 0x00, 0x80, 0x00, 0x90 };
+        inputs_t inputs = { 0 };
+        uint16_t at = start;
+
+        memset(image, 0xEA, sizeof image);
+        put(image, PROGRAM, preamble, sizeof preamble);
+        put(image, UINT16_C(0x9000), irq_handler, sizeof irq_handler);
+        put(image, UINT16_C(0x9010), nmi_handler, sizeof nmi_handler);
+        image[0x9100] = 0x60;
+        put(image, UINT16_C(0xFFFA), vectors, sizeof vectors);
+        while (at < 0x8200U) {
+            const size_t pick = next_random(&random_state) % (sizeof SNIPPETS / sizeof SNIPPETS[0]);
+
+            put(image, at, SNIPPETS[pick].bytes, SNIPPETS[pick].length);
+            at = (uint16_t)(at + SNIPPETS[pick].length);
+        }
+        inputs.interrupt_seed = next_random(&random_state) | 1U;
+        if (run % 2 != 0) {
+            inputs.rdy_seed = next_random(&random_state) | 1U;
+        }
+        if (!compare(image, 250, inputs, failed < 8)) {
+            if (failed < 8) {
+                printf("interrupt run %d%s failed\n", run, inputs.rdy_seed != 0 ? " with RDY" : "");
+            }
+            ++failed;
+        }
+    }
+    printf("random interrupts: %d runs, %u differ\n", INTERRUPT_RUNS, failed);
+    return failed;
+}
+
 /*
  * Input lines changed during a program of NOPs. Cycle numbers count from the first reset cycle;
  * the program's CLI or SEI is over well before cycle 30. A case the core cannot match yet names the
@@ -347,8 +435,8 @@ static unsigned compare_input_lines(void) {
     } cases[] = {
         { "IRQ while masked", 0x78, { .irq = { 30, 50 } }, NULL },
         { "RDY dropping at random", 0x58, { .rdy_seed = 0x6502 }, NULL },
-        { "IRQ while enabled", 0x58, { .irq = { 30, 50 } }, "7.4" },
-        { "NMI", 0x78, { .nmi = { 30, 50 } }, "7.4" },
+        { "IRQ while enabled", 0x58, { .irq = { 30, 50 } }, NULL },
+        { "NMI", 0x78, { .nmi = { 30, 50 } }, NULL },
         { "SO falling edge", 0x78, { .so = { 30, 50 } }, "7.5.3" },
     };
     static uint8_t image[65536];
@@ -388,5 +476,6 @@ int main(void) {
 
     failed += compare_reset_line();
     failed += compare_input_lines();
+    failed += compare_interrupts();
     return failed == 0 ? 0 : 1;
 }

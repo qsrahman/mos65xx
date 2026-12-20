@@ -2264,6 +2264,215 @@ static bool test_rdy_on_every_read_cycle(void) {
     return true;
 }
 
+/* A line that is active, or for RDY low, in cycles from..to of a run, counted from 1. */
+typedef struct {
+    unsigned from, to;
+} cycles_t;
+
+typedef struct {
+    cycles_t irq, nmi, nmi_again, rdy_low;
+} lines_t;
+
+static bool during(cycles_t span, unsigned cycle) {
+    return cycle >= span.from && cycle <= span.to;
+}
+
+/*
+ * Runs from start over NOPs with code poked at its PC, IRQ and BRK going to $9000 and NMI to $A000,
+ * and checks the address of every cycle. The status byte the last interrupt pushed is at $01FD when
+ * SP starts at $FF.
+ */
+static bool check_lines(const uint8_t* code, size_t length, m6502_registers_t start, lines_t lines,
+                        const uint16_t* addresses, size_t count, uint8_t* pushed_p) {
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_event_t trace[24];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    size_t i;
+
+    CHECK(count <= 24 && m6502_test_bus_init(&spy, trace, 24));
+    bus = m6502_test_bus_callbacks(&spy);
+    memset(spy.memory, 0xEA, sizeof spy.memory);
+    memcpy(&spy.memory[start.pc], code, length);
+    spy.memory[0xFFFA] = 0x00;
+    spy.memory[0xFFFB] = 0xA0;
+    spy.memory[0xFFFE] = 0x00;
+    spy.memory[0xFFFF] = 0x90;
+    /* What PLP or RTI pull: P with I clear, then $8004. */
+    spy.memory[0x01FD] = 0x20;
+    spy.memory[0x01FE] = 0x04;
+    spy.memory[0x01FF] = start.sp == 0xFE ? 0x20 : 0x80;
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs = start;
+
+    for (i = 0; i < count; ++i) {
+        const unsigned cycle = (unsigned)i + 1;
+        m6502_tick_result_t result;
+
+        CHECK(m6502_set_irq_line(&cpu, during(lines.irq, cycle)) == M6502_OK);
+        CHECK(m6502_set_nmi_line(
+                  &cpu, during(lines.nmi, cycle) || during(lines.nmi_again, cycle)) == M6502_OK);
+        CHECK(m6502_set_rdy_line(&cpu, !during(lines.rdy_low, cycle)) == M6502_OK);
+        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+        CHECK(trace[i].addr == addresses[i]);
+    }
+    if (pushed_p != NULL) {
+        *pushed_p = spy.memory[0x01FD];
+    }
+    return true;
+}
+
+static m6502_registers_t at_8000(uint8_t p) {
+    return (m6502_registers_t){ .sp = 0xFF, .p = p, .pc = 0x8000 };
+}
+
+#define CHECK_LINES(code, start, pushed, ...)                                                   \
+    do {                                                                                        \
+        const uint16_t expected[] = { __VA_ARGS__ };                                            \
+        CHECK(check_lines(code, sizeof code, start, lines, expected, COUNT(expected), pushed)); \
+    } while (false)
+
+static bool test_irq_entry_and_polling(void) {
+    const uint8_t nop[] = { 0xEA };
+    const uint8_t cli[] = { 0x58 };
+    const uint8_t sei[] = { 0x78 };
+    const uint8_t plp[] = { 0x28 };
+    const uint8_t rti[] = { 0x40 };
+    m6502_registers_t start = at_8000(0x20);
+    lines_t lines = { .irq = { 1, 99 } };
+    uint8_t p = 0;
+
+    CHECK_LINES(nop, at_8000(0x20), &p, 0x8000, 0x8001, 0x8001, 0x8001, 0x01FF, 0x01FE, 0x01FD,
+                0xFFFE, 0xFFFF, 0x9000);
+    CHECK(p == 0x20); /* B clear */
+    CHECK_LINES(nop, at_8000(0x24), NULL, 0x8000, 0x8001, 0x8001, 0x8002, 0x8002, 0x8003);
+    /* CLI lets the next instruction run first; SEI is too late to stop this one. */
+    CHECK_LINES(cli, at_8000(0x24), NULL, 0x8000, 0x8001, 0x8001, 0x8002, 0x8002, 0x8002, 0x01FF);
+    CHECK_LINES(sei, at_8000(0x20), &p, 0x8000, 0x8001, 0x8001, 0x8001, 0x01FF, 0x01FE, 0x01FD);
+    CHECK(p == 0x24);
+    start.p = 0x24;
+    start.sp = 0xFE; /* PLP pulls $20 from $01FF. */
+    CHECK_LINES(plp, start, NULL, 0x8000, 0x8001, 0x01FE, 0x01FF, 0x8001, 0x8002, 0x8002, 0x8002);
+    start.sp = 0xFC; /* RTI restores I before the poll. */
+    CHECK_LINES(rti, start, NULL, 0x8000, 0x8001, 0x01FC, 0x01FD, 0x01FE, 0x01FF, 0x8004, 0x8004,
+                0x01FF);
+
+    /* One cycle later is the last cycle of the NOP, after its poll. */
+    lines.irq = (cycles_t){ 2, 99 };
+    CHECK_LINES(nop, at_8000(0x20), NULL, 0x8000, 0x8001, 0x8001, 0x8002, 0x8002, 0x8002, 0x01FF);
+    return true;
+}
+
+static bool test_nmi_entry(void) {
+    const uint8_t nop[] = { 0xEA };
+    lines_t lines = { .nmi = { 1, 1 } };
+
+    CHECK_LINES(nop, at_8000(0x24), NULL, 0x8000, 0x8001, 0x8001, 0x8001, 0x01FF, 0x01FE, 0x01FD,
+                0xFFFA, 0xFFFB, 0xA000, 0xA001, 0xA001, 0xA002);
+    /* A line held active is still one NMI. */
+    lines.nmi = (cycles_t){ 1, 99 };
+    CHECK_LINES(nop, at_8000(0x24), NULL, 0x8000, 0x8001, 0x8001, 0x8001, 0x01FF, 0x01FE, 0x01FD,
+                0xFFFA, 0xFFFB, 0xA000, 0xA001, 0xA001, 0xA002);
+    /* NMI wins over an IRQ that is due at the same time. */
+    lines.irq = (cycles_t){ 1, 99 };
+    CHECK_LINES(nop, at_8000(0x20), NULL, 0x8000, 0x8001, 0x8001, 0x8001, 0x01FF, 0x01FE, 0x01FD,
+                0xFFFA);
+    return true;
+}
+
+static bool test_branch_polling(void) {
+    const uint8_t bne[] = { 0xD0, 0x00 };
+    const uint8_t across[] = { 0xD0, 0x10 };
+    m6502_registers_t start = at_8000(0x20);
+    lines_t lines = { .irq = { 1, 1 } };
+
+    /* A branch that stays in its page polls in its first cycle, and that is enough... */
+    CHECK_LINES(bne, at_8000(0x20), NULL, 0x8000, 0x8001, 0x8002, 0x8002, 0x8002, 0x01FF);
+    /* ...and an IRQ from the operand fetch waits for the next instruction. */
+    lines.irq = (cycles_t){ 2, 99 };
+    CHECK_LINES(bne, at_8000(0x20), NULL, 0x8000, 0x8001, 0x8002, 0x8002, 0x8003, 0x8003, 0x8003,
+                0x01FF);
+    /* A branch into the next page polls again in its third cycle. */
+    start.pc = 0x80FD;
+    lines.irq = (cycles_t){ 3, 99 };
+    CHECK_LINES(across, start, NULL, 0x80FD, 0x80FE, 0x80FF, 0x800F, 0x810F, 0x810F, 0x01FF);
+    return true;
+}
+
+static bool test_nmi_during_an_interrupt_sequence(void) {
+    const uint8_t brk[] = { 0x00 };
+    lines_t lines = { .nmi = { 4, 4 } };
+    uint8_t p = 0;
+
+    /* In cycle 4 the NMI still takes over BRK, which keeps B set. */
+    CHECK_LINES(brk, at_8000(0x24), &p, 0x8000, 0x8001, 0x01FF, 0x01FE, 0x01FD, 0xFFFA, 0xFFFB,
+                0xA000);
+    CHECK(p == 0x34);
+    /* In cycle 5 it is too late. Still asserted in cycle 7, it follows one handler instruction. */
+    lines.nmi = (cycles_t){ 5, 99 };
+    CHECK_LINES(brk, at_8000(0x24), NULL, 0x8000, 0x8001, 0x01FF, 0x01FE, 0x01FD, 0xFFFE, 0xFFFF,
+                0x9000, 0x9001, 0x9001, 0x9001, 0x01FC);
+    /* Released before cycle 7, it is lost. */
+    lines.nmi = (cycles_t){ 5, 6 };
+    CHECK_LINES(brk, at_8000(0x24), NULL, 0x8000, 0x8001, 0x01FF, 0x01FE, 0x01FD, 0xFFFE, 0xFFFF,
+                0x9000, 0x9001, 0x9001, 0x9002, 0x9002, 0x9003);
+    /* A sequence already going to $FFFA loses a new edge through cycle 6, held or not. */
+    lines.nmi = (cycles_t){ 2, 2 };
+    lines.nmi_again = (cycles_t){ 6, 99 };
+    CHECK_LINES(brk, at_8000(0x24), NULL, 0x8000, 0x8001, 0x01FF, 0x01FE, 0x01FD, 0xFFFA, 0xFFFB,
+                0xA000, 0xA001, 0xA001, 0xA002, 0xA002, 0xA003);
+    return true;
+}
+
+static bool test_interrupts_with_rdy(void) {
+    const uint8_t cli[] = { 0x58 };
+    const uint8_t lda[] = { 0xA5, 0x10 };
+    /* CLI changes I while RDY holds its second cycle, so it is not late here. */
+    lines_t lines = { .irq = { 1, 99 }, .rdy_low = { 2, 2 } };
+
+    CHECK_LINES(cli, at_8000(0x24), NULL, 0x8000, 0x8001, 0x8001, 0x8001, 0x8001, 0x01FF);
+    /* An IRQ already polled survives a held last cycle in which the line is released. */
+    lines.irq = (cycles_t){ 1, 2 };
+    lines.rdy_low = (cycles_t){ 3, 3 };
+    CHECK_LINES(lda, at_8000(0x20), NULL, 0x8000, 0x8001, 0x0010, 0x0010, 0x8002, 0x8002, 0x01FF);
+    return true;
+}
+
+static bool test_interrupt_results_and_reset(void) {
+    static m6502_test_bus_t spy;
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_step_result_t step;
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t result;
+    int i;
+
+    CHECK(m6502_test_bus_init(&spy, NULL, 0));
+    bus = m6502_test_bus_callbacks(&spy);
+    memset(spy.memory, 0xEA, sizeof spy.memory);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs.pc = 0x8000;
+    CHECK(m6502_set_nmi_line(&cpu, true) == M6502_OK);
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 2);
+    /* The discarded opcode fetch of the entry still raises SYNC. */
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK && cycle.sync && cycle.addr == 0x8001);
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 6);
+    CHECK(step.outcome == M6502_STEP_INTERRUPT_COMPLETE);
+
+    /* Reset drops a latched NMI, and an edge during the sequence. */
+    CHECK(m6502_set_nmi_line(&cpu, false) == M6502_OK);
+    CHECK(m6502_set_nmi_line(&cpu, true) == M6502_OK);
+    CHECK(m6502_reset(&cpu) == M6502_OK);
+    CHECK(m6502_set_nmi_line(&cpu, false) == M6502_OK);
+    CHECK(m6502_set_nmi_line(&cpu, true) == M6502_OK);
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 7);
+    for (i = 0; i < 3; ++i) {
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 2);
+        CHECK(step.outcome == M6502_STEP_INSTRUCTION_COMPLETE);
+    }
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -2422,11 +2631,14 @@ int main(void) {
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
         !test_compares() || !test_stack_push() || !test_stack_pull() || !test_jumps() ||
         !test_subroutines() || !test_brk_and_rti() || !test_rdy_during_stack_sequences() ||
-        !test_rdy_on_every_read_cycle() || !test_binary_arithmetic() ||
-        !test_decimal_arithmetic() || !test_decimal_arithmetic_exhaustively() ||
-        !test_implied_instructions() || !test_stores() || !test_memory_modify() ||
-        !test_accumulator_modify() || !test_rdy_holds_reads_but_not_writes() ||
-        !test_branch_conditions() || !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
+        !test_rdy_on_every_read_cycle() || !test_irq_entry_and_polling() || !test_nmi_entry() ||
+        !test_branch_polling() || !test_nmi_during_an_interrupt_sequence() ||
+        !test_interrupts_with_rdy() || !test_interrupt_results_and_reset() ||
+        !test_binary_arithmetic() || !test_decimal_arithmetic() ||
+        !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
+        !test_memory_modify() || !test_accumulator_modify() ||
+        !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
+        !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||
         !test_bit() || !test_rdy_holds_the_zeropage_reads() ||
         !test_rdy_holds_the_absolute_reads() || !test_indexed_loads() || !test_indirect_lda() ||

@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, `ADC` and `SBC`, and the stack, jump, subroutine, `BRK` and `RTI` sequences: all the documented opcodes. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, `ADC` and `SBC`, and the stack, jump, subroutine, `BRK` and `RTI` sequences (all the documented opcodes), and IRQ and NMI. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -16,6 +16,7 @@ No function runs a whole instruction in one go. Between ticks, everything the CP
 m6502_tick
   ├─ reset pending?   → tick_reset           (7 cycles)
   ├─ step == 0?       → tick_fetch           (cycle 1 of every instruction)
+  │                    (an IRQ or NMI that is due starts the BRK sequence here)
   └─ otherwise, by opcode, one function per addressing mode:
         immediate            → tick_immediate        (cycle 2)
         zero page            → tick_zeropage         (from cycle 2)
@@ -34,6 +35,7 @@ m6502_tick
         undocumented         → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
                                   and writes through write_cycle
+  then, outside reset   → poll_interrupts
 ```
 
 Stores, shifts, increments and decrements use the same function as the reads of their addressing mode. Which of them an opcode is decides what happens at the effective address, so the cycle counts depend on it.
@@ -107,7 +109,7 @@ A report of the one bus access a tick made: the running `cycle` number, `addr`, 
 
 ### `m6502_tick_result_t`
 
-What the CPU did on that tick: `PROGRESS` (mid-sequence), `INSTRUCTION_COMPLETE`, `RESET_COMPLETE` or `JAMMED`. Nothing produces `JAMMED` yet.
+What the CPU did on that tick: `PROGRESS` (mid-sequence), `INSTRUCTION_COMPLETE`, `RESET_COMPLETE`, `INTERRUPT_COMPLETE` (the last cycle of an IRQ or NMI entry) or `JAMMED`. Nothing produces `JAMMED` yet.
 
 ### `m6502_step_outcome_t` and `m6502_step_result_t`
 
@@ -145,6 +147,10 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `reset_pending` | A reset sequence is scheduled or running |
 | `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
 | `nmi_pending` | An NMI edge has arrived and not been serviced |
+| `held` | RDY held the cycle just run |
+| `interrupting` | The BRK sequence in progress is really an IRQ or NMI entry |
+| `irq_seen`, `irq_due` | IRQ asserted and unmasked at the end of the last cycle, and of the one before |
+| `nmi_seen`, `nmi_due` | The same two samples of `nmi_pending` |
 
 ## The CPU (`src/m6502.c`)
 
@@ -400,7 +406,7 @@ Picks the flag and sense from the opcode table: `BPL`/`BMI` test N, `BVC`/`BVS` 
 
 ### `tick_branch`
 
-Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats.
+Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats. A branch that stays in its page acts on the interrupt sample from its first cycle; one that crosses takes either that sample or the one from cycle 3.
 
 ```text
 Z = 0
@@ -447,9 +453,32 @@ The pushed address is that of the `JSR`'s last byte.
 
 `RTS` and `RTI` begin with a dummy read at PC and one of the stack. `RTI` then pulls P, PCL and PCH. `RTS` pulls PCL and PCH, reads the byte at that address and moves PC past it.
 
+### `drop_nmi`
+
+Forgets a latched NMI.
+
 ### `tick_brk`
 
-Skips the byte after the opcode, pushes PCH, PCL and P (B set), then reads the target from `$FFFE`/`$FFFF`, setting I on the first of those reads. D is not cleared. An NMI cannot take over the sequence yet.
+`BRK`, IRQ and NMI share this sequence. `BRK` skips the byte after the opcode and pushes P with B set; an interrupt (`interrupting`) does neither. When P is pushed the vector is chosen: `$FFFA` if an NMI had arrived before that cycle, so it can take over a `BRK` or IRQ, else `$FFFE`. I is set on the first vector read. D is not cleared.
+
+A late NMI edge is treated as the chip treats it: a sequence going to `$FFFA` drops edges up to cycle 6, and one going to `$FFFE` keeps a late edge only if the line is still asserted in its first cycle 7.
+
+### `poll_interrupts`
+
+Runs after every cycle outside reset. It moves `irq_seen` and `nmi_seen` to the `_due` pair and takes new samples; `tick_fetch` starts an interrupt instead of an instruction when a `_due` flag is set. That makes the second-to-last cycle of an instruction the deciding one:
+
+```text
+NOP      IRQ asserted in cycle 1 → cycle 3 starts the interrupt
+         IRQ asserted in cycle 2 → one more instruction runs first
+CLI      I is still set in cycle 1, so one more instruction runs
+RTI      I is restored in cycle 4 of 6, so the interrupt follows at once
+```
+
+While RDY holds a cycle nothing shifts, and samples are only added. `tick_branch` adjusts the flags so that a branch acts on its first cycle. NMI is not sampled in cycles 5 and 6 of the interrupt sequence, so the handler's first instruction runs.
+
+### `run_cycle`
+
+The body of a tick: reset, fetch, or the step of the current opcode. `m6502_tick` checks its arguments, calls it and then polls.
 
 ### `m6502_tick`
 
@@ -474,7 +503,7 @@ Calls `m6502_tick` exactly `budget` times, stopping mid-instruction if necessary
 
 ### `m6502_set_irq_line`
 
-Stores the IRQ level (`true` = asserted). Interrupts are not serviced yet.
+Stores the IRQ level (`true` = asserted); `poll_interrupts` reads it.
 
 ### `m6502_set_nmi_line`
 
@@ -600,6 +629,12 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_rdy_during_stack_sequences` | RDY before every cycle of `JSR`, `RTS`, `BRK` and `RTI` |
 | `rdy_run_t`, `run_held` | Helpers: one instruction with RDY low before a chosen cycle |
 | `test_rdy_on_every_read_cycle` | Every read cycle of every documented opcode held once and twice, including the fixed-address case |
+| `cycles_t`, `lines_t`, `during` | When IRQ, NMI and RDY change in a run |
+| `check_lines`, `CHECK_LINES`, `at_8000` | Helpers: run with those changes and check every address |
+| `test_irq_entry_and_polling`, `test_nmi_entry`, `test_branch_polling` | Entry sequences, masking, CLI, SEI, PLP, RTI and branch polls |
+| `test_nmi_during_an_interrupt_sequence` | Vector takeover and late edges |
+| `test_interrupts_with_rdy` | Polls during held cycles |
+| `test_interrupt_results_and_reset` | SYNC, step outcome, and reset dropping NMI |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |
@@ -656,6 +691,7 @@ Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memo
 | `build_case` | Random memory and registers, one instruction, and a register dump where it goes |
 | `compare_opcodes` | 16 programs per documented opcode, half of them with RDY dropping |
 | `compare_reset_line` | RES held during a program |
+| `SNIPPETS`, `compare_interrupts` | Random programs with IRQ, NMI and RDY changing at random |
 | `compare_input_lines` | IRQ, NMI, RDY and SO changes; cases the core cannot match yet name their plan step |
 
 The chip pushes P, A, X and Y after the instruction (`DUMP`), which is how registers are compared without reading them out. `chip_cycle` changes RDY between the two clock phases, so that it means what `m6502_set_rdy_line` before a tick means.

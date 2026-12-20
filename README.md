@@ -1,6 +1,6 @@
 # mos65xx
 
-A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, opcode metadata for all 256 bytes and all 151 documented opcodes, including NMOS decimal mode. After fetching an undocumented opcode, the next tick returns `M6502_ERROR_INVALID_STATE` until that instruction is implemented. IRQ, NMI and SO can be set but are not acted on yet. `m6502_step_instruction` and `m6502_run` wrap `m6502_tick` for stepping one instruction and for running an exact cycle budget. Interrupts and the undocumented opcodes are still in progress.
+A reusable, dependency-free C17 library for the original NMOS MOS Technology 6502, designed for cycle-by-cycle bus execution with caller-owned memory and peripherals. The current implementation provides initialization, register inspection, control-line setters, reset sequencing, opcode metadata for all 256 bytes and all 151 documented opcodes, including NMOS decimal mode, and IRQ and NMI entry, polling and vector takeover. After fetching an undocumented opcode, the next tick returns `M6502_ERROR_INVALID_STATE` until that instruction is implemented. SO can be set but is not acted on yet. `m6502_step_instruction` and `m6502_run` wrap `m6502_tick` for stepping one instruction and for running an exact cycle budget. The undocumented opcodes are still in progress.
 
 ## Build and test
 

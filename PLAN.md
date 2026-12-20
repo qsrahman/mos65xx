@@ -178,10 +178,10 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **8.1.2** RLA (`$27 $37 $2F $3F $3B $23 $33`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
   - [x] **8.1.3** SRE (`$47 $57 $4F $5F $5B $43 $53`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
   - [x] **8.1.4** RRA (`$67 $77 $6F $7F $7B $63 $73`). All seven match SingleStepTests (10,000 cases each) and perfect6502, which also showed that its V overwrites an SO edge in the first write cycle.
-- [ ] **8.2 — Compare/increment RMW group:** Implement `DCP` and `ISC`/`ISB`.
+- [x] **8.2 — Compare/increment RMW group:** Implement `DCP` and `ISC`/`ISB`.
   **Gate:** Every encoding has state/flag tests and exact RMW trace.
-  - [ ] **8.2.1** DCP (`$C7 $D7 $CF $DF $DB $C3 $D3`).
-  - [ ] **8.2.2** ISC (`$E7 $F7 $EF $FF $FB $E3 $F3`).
+  - [x] **8.2.1** DCP (`$C7 $D7 $CF $DF $DB $C3 $D3`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
+  - [x] **8.2.2** ISC (`$E7 $F7 $EF $FF $FB $E3 $F3`). All seven match SingleStepTests (10,000 cases each) and perfect6502.
 - [ ] **8.3 — Combined register and immediate group:** Implement stable `LAX`, `SAX`, `ANC`, `ALR`, `ARR`, `AXS`, and `$EB` SBC alias. Defer silicon-sensitive LAS (`$BB`) to step 9.2.
   **Gate:** Test every stable encoding and semantic alias; cover ARR's NMOS decimal behavior as specified.
   - [ ] **8.3.1** LAX (`$A7 $B7 $AF $BF $A3 $B3`).

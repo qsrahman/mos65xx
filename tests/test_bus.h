@@ -32,4 +32,24 @@ bool m6502_test_bus_init(m6502_test_bus_t* spy, m6502_test_bus_event_t* trace,
                          size_t trace_capacity);
 m6502_bus_t m6502_test_bus_callbacks(m6502_test_bus_t* spy);
 
+/* The documented opcodes and, of the others, those the core runs so far. */
+static inline bool m6502_test_implemented(uint8_t opcode) {
+    const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
+
+    if (!info->undocumented) {
+        return true;
+    }
+    switch (info->op) {
+        case M6502_OP_SLO:
+        case M6502_OP_RLA:
+        case M6502_OP_SRE:
+        case M6502_OP_RRA:
+        case M6502_OP_DCP:
+        case M6502_OP_ISC:
+            return true;
+        default:
+            return false;
+    }
+}
+
 #endif

@@ -406,6 +406,16 @@ static uint8_t execute_modify(m6502_t* cpu, uint8_t value) {
             value = shift_right(cpu, value, carry);
             add(cpu, value);
             return value;
+        case M6502_OP_DCP:
+            /* DEC on memory, then CMP with the result. */
+            value = (uint8_t)(value - 1U);
+            set_nz(cpu, compare(cpu, cpu->regs.a, value));
+            return value;
+        case M6502_OP_ISC:
+            /* INC on memory, then SBC of the result. */
+            value = (uint8_t)(value + 1U);
+            subtract_with_carry(cpu, value);
+            return value;
         case M6502_OP_INC:
             value = (uint8_t)(value + 1U);
             break;
@@ -436,6 +446,8 @@ static operation_class_t operation_class(uint8_t opcode) {
         case M6502_OP_RLA:
         case M6502_OP_SRE:
         case M6502_OP_RRA:
+        case M6502_OP_DCP:
+        case M6502_OP_ISC:
             return OPERATION_MODIFY;
         default:
             return OPERATION_READ;
@@ -467,8 +479,10 @@ static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     } else if (cpu->step == first_step + 1) {
         write_cycle(cpu, cpu->addr, cpu->data, M6502_ACCESS_DUMMY, cycle_out);
         cpu->data = execute_modify(cpu, cpu->data);
-        /* The chip adds later than this, so RRA's V also overwrites an SO edge of this cycle. */
-        if (m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_RRA) {
+        /* The chip adds later than this, so the sum's V also overwrites an SO edge of this cycle. */
+        const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
+
+        if (op == M6502_OP_RRA || op == M6502_OP_ISC) {
             cpu->so_edge = false;
         }
         cpu->step = (uint8_t)(first_step + 2U);
@@ -1179,12 +1193,12 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     const m6502_opcode_info_t* info = m6502_get_opcode_info(cpu->opcode);
 
     /*
-     * Of the undocumented opcodes only SLO, RLA, SRE and RRA are implemented yet. The others fail without touching the bus, rather than
-     * inventing an access or silently fetching again. The stack and control-flow operations have
-     * sequences of their own; every other operation follows from its addressing mode.
+     * Of the undocumented opcodes only the combined read-modify-write ones are implemented yet. The
+     * others fail without touching the bus, rather than inventing an access or silently fetching
+     * again. The stack and control-flow operations have sequences of their own; every other
+     * operation follows from its addressing mode.
      */
-    if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
-        info->op != M6502_OP_SRE && info->op != M6502_OP_RRA) {
+    if (info->undocumented && operation_class(cpu->opcode) != OPERATION_MODIFY) {
         return M6502_ERROR_INVALID_STATE;
     }
     switch (info->op) {
@@ -1260,7 +1274,7 @@ static void apply_so(m6502_t* cpu) {
     const bool done = !cpu->held && cpu->step == 0;
     const bool arithmetic =
         done && (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV ||
-                 op == M6502_OP_RRA);
+                 op == M6502_OP_RRA || op == M6502_OP_ISC);
     const bool wrote = arithmetic || (done && (op == M6502_OP_BIT || op == M6502_OP_PLP)) ||
                        (!cpu->held && cpu->step == 4 && op == M6502_OP_RTI);
 

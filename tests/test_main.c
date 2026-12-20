@@ -1597,9 +1597,9 @@ static bool test_memory_modify(void) {
     return true;
 }
 
-/* SLO, RLA, SRE and RRA in all seven modes, on both sides of a page: the shifted byte is stored and
- * combined with A. */
-static bool test_shift_and_combine(void) {
+/* The combined read-modify-write operations in all seven modes, on both sides of a page: the new
+ * byte is stored and then used with A. */
+static bool test_modify_and_combine(void) {
     static const struct {
         m6502_operation_t op;
         uint8_t old, a, p_before, stored, a_after, p_after;
@@ -1616,6 +1616,12 @@ static bool test_shift_and_combine(void) {
         { M6502_OP_RRA, 0x02, 0x10, 0x24, 0x01, 0x11, 0x24 }, /* plain */
         { M6502_OP_RRA, 0x01, 0x10, 0x25, 0x80, 0x91, 0xA4 }, /* C rotated in, bit 0 added */
         { M6502_OP_RRA, 0x13, 0x25, 0x2C, 0x09, 0x35, 0x2C }, /* decimal, with that carry */
+        { M6502_OP_DCP, 0x43, 0x42, 0x24, 0x42, 0x42, 0x27 }, /* equal: Z and C */
+        { M6502_OP_DCP, 0x00, 0x00, 0x25, 0xFF, 0x00, 0x24 }, /* wraps, and borrows */
+        { M6502_OP_DCP, 0x01, 0x80, 0x64, 0x00, 0x80, 0xE5 }, /* N, V is kept */
+        { M6502_OP_ISC, 0x0F, 0x20, 0x25, 0x10, 0x10, 0x25 }, /* plain */
+        { M6502_OP_ISC, 0xFF, 0x80, 0x24, 0x00, 0x7F, 0x65 }, /* wraps, borrow in, sets V */
+        { M6502_OP_ISC, 0x08, 0x42, 0x2D, 0x09, 0x33, 0x2D }, /* decimal */
     };
     unsigned count = 0;
     unsigned opcode;
@@ -1640,7 +1646,7 @@ static bool test_shift_and_combine(void) {
             }
         }
     }
-    CHECK(count == 28 * 3); /* seven encodings of each, three cases */
+    CHECK(count == 42 * 3); /* seven encodings of each, three cases */
     return true;
 }
 
@@ -2267,11 +2273,9 @@ static bool test_rdy_on_every_read_cycle(void) {
     unsigned opcode;
 
     for (opcode = 0; opcode < 256; ++opcode) {
-        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         size_t s;
 
-        if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
-            info->op != M6502_OP_SRE && info->op != M6502_OP_RRA) {
+        if (!m6502_test_implemented((uint8_t)opcode)) {
             continue;
         }
         for (s = 0; s < 4; ++s) {
@@ -2548,6 +2552,7 @@ static bool test_so_sets_v(void) {
         { { 0x6D, 0x00, 0x20 }, 6 }, /* ADC abs */
         { { 0x24, 0x10 }, 4 },       /* BIT zp writes V in cycle 3 */
         { { 0x67, 0x10 }, 7 },       /* RRA zp adds late: edges from its first write are lost */
+        { { 0xE7, 0x10 }, 7 },       /* ISC zp likewise */
         { { 0x28 }, 5 },             /* PLP, cycle 4 */
         { { 0x40 }, 5 },             /* RTI, cycle 4 of 6 */
     };
@@ -3018,7 +3023,7 @@ int main(void) {
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_shift_and_combine() || !test_accumulator_modify() ||
+        !test_memory_modify() || !test_modify_and_combine() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

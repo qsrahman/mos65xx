@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "perfect6502_chip.h"
+#include "test_bus.h"
 
 #define RUNS_PER_OPCODE 16
 #define INTERRUPT_RUNS 1000
@@ -255,11 +256,9 @@ static unsigned compare_opcodes(void) {
     unsigned opcode;
 
     for (opcode = 0; opcode < 256; ++opcode) {
-        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
         int run;
 
-        if (info->undocumented && info->op != M6502_OP_SLO && info->op != M6502_OP_RLA &&
-            info->op != M6502_OP_SRE && info->op != M6502_OP_RRA) {
+        if (!m6502_test_implemented((uint8_t)opcode)) {
             continue;
         }
         for (run = 0; run < RUNS_PER_OPCODE; ++run) {
@@ -380,6 +379,7 @@ static const struct {
     { 1, { 0xB8 } },                               /* CLV */
     { 2, { 0x69, 0x7F } },                         /* ADC */
     { 2, { 0x67, 0x10 } },                         /* RRA, which adds */
+    { 2, { 0xE7, 0x10 } },                         /* ISC, which subtracts */
     { 3, { 0xED, 0xF0, 0x12 } },                   /* SBC abs */
     { 2, { 0x24, 0x10 } },                         /* BIT zp */
     { 3, { 0x2C, 0xF0, 0x12 } },                   /* BIT abs */

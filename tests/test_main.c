@@ -901,6 +901,7 @@ static bool test_indexed_reads_at_page_boundaries(void) {
         { M6502_OP_LDY, 0x55, 0x22, 0xC3, 0xA4 }, { M6502_OP_AND, 0x41, 0x22, 0x33, 0x24 },
         { M6502_OP_ORA, 0xD7, 0x22, 0x33, 0xA4 }, { M6502_OP_EOR, 0x96, 0x22, 0x33, 0xA4 },
         { M6502_OP_CMP, 0x55, 0x22, 0x33, 0xA4 }, { M6502_OP_LAX, 0xC3, 0xC3, 0x33, 0xA4 },
+        { M6502_OP_NOP, 0x55, 0x22, 0x33, 0x24 },
     };
     const uint8_t value = UINT8_C(0xC3);
     const m6502_registers_t start = immediate_start(UINT8_C(0x24));
@@ -961,7 +962,7 @@ static bool test_indexed_reads_at_page_boundaries(void) {
             count += side;
         }
     }
-    CHECK(count == 33);
+    CHECK(count == 45);
     return true;
 }
 
@@ -1697,6 +1698,53 @@ static bool test_combined_register_opcodes(void) {
         CHECK(check_memory_read(0xA7, 0x0080, 0x00, start, want));
         CHECK(check_memory_read(0xAF, 0x1234, 0x00, start, want));
     }
+    return true;
+}
+
+/*
+ * The unofficial NOPs that do not index: each makes the reads of its addressing mode and changes
+ * nothing. The indexed ones are with the other indexed reads.
+ */
+static bool test_unofficial_nops(void) {
+    const m6502_registers_t start = immediate_start(0xE7);
+    unsigned count = 0;
+    unsigned opcode;
+
+    for (opcode = 0; opcode <= 0xFF; ++opcode) {
+        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
+        const uint8_t op8 = (uint8_t)opcode;
+
+        if (!info->undocumented || info->op != M6502_OP_NOP) {
+            continue;
+        }
+        ++count;
+        if (info->mode == M6502_ADDRESSING_IMMEDIATE) {
+            CHECK(check_immediate(op8, 0x80, start, start));
+        } else if (info->mode == M6502_ADDRESSING_ZERO_PAGE) {
+            CHECK(check_memory_read(op8, 0x0080, 0x80, start, start));
+        } else if (info->mode == M6502_ADDRESSING_ABSOLUTE) {
+            CHECK(check_memory_read(op8, 0x1234, 0x80, start, start));
+        } else if (info->mode == M6502_ADDRESSING_IMPLIED) {
+            /* The byte after the opcode is read and thrown away; PC stays on it. */
+            m6502_test_bus_t spy;
+            m6502_test_bus_event_t trace[2];
+            m6502_bus_t bus;
+            m6502_t cpu;
+            m6502_step_result_t step;
+
+            CHECK(m6502_test_bus_init(&spy, trace, 2));
+            bus = m6502_test_bus_callbacks(&spy);
+            spy.memory[0x8000] = op8;
+            CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+            cpu.regs = start;
+            CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 2);
+            CHECK(spy.trace_count == 2 && trace[1].addr == 0x8001);
+            CHECK(trace[1].access == M6502_ACCESS_DUMMY && trace[1].rw == M6502_BUS_READ);
+            CHECK(cpu.regs.a == start.a && cpu.regs.x == start.x && cpu.regs.y == start.y);
+            CHECK(cpu.regs.p == start.p && cpu.regs.sp == start.sp && cpu.regs.pc == 0x8001);
+        }
+    }
+    CHECK(count == 27);
     return true;
 }
 
@@ -3075,7 +3123,7 @@ int main(void) {
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_accumulator_modify() ||
+        !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
         !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||

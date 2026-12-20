@@ -1241,13 +1241,12 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     const m6502_opcode_info_t* info = m6502_get_opcode_info(cpu->opcode);
 
     /*
-     * The unofficial NOPs, the unstable opcodes and JAM are not implemented yet. They fail without
-     * touching the bus, rather than inventing an access or silently fetching again. The stack and
-     * control-flow operations have sequences of their own; every other operation follows from its
-     * addressing mode.
+     * The unstable opcodes and JAM are not implemented yet. They fail without touching the bus,
+     * rather than inventing an access or silently fetching again. The stack and control-flow
+     * operations have sequences of their own; every other operation follows from its addressing
+     * mode.
      */
-    if (info->unstable || info->op == M6502_OP_KIL ||
-        (info->undocumented && info->op == M6502_OP_NOP)) {
+    if (info->unstable || info->op == M6502_OP_KIL) {
         return M6502_ERROR_INVALID_STATE;
     }
     switch (info->op) {

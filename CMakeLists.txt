@@ -71,7 +71,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     if(M6502_SINGLESTEP_DIR)
         # Add each opcode here as it is implemented.
         add_test(NAME m6502_singlestep
-            COMMAND m6502_singlestep "${M6502_SINGLESTEP_DIR}" 00 01 03 05 06 07 08 09 0a 0b 0d 0e 0f 10 11 13 15 16 17 18 19 1b 1d 1e 1f 20 21 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 33 35 36 37 38 39 3b 3d 3e 3f 40 41 43 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 53 55 56 57 58 59 5b 5d 5e 5f 60 61 63 65 66 67 68 69 6a 6b 6c 6d 6e 6f 70 71 73 75 76 77 78 79 7b 7d 7e 7f 81 83 84 85 86 87 88 8a 8c 8d 8e 8f 90 91 94 95 96 97 98 99 9a 9d a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ac ad ae af b0 b1 b3 b4 b5 b6 b7 b8 b9 ba bc bd be bf c0 c1 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf d0 d1 d3 d5 d6 d7 d8 d9 db dd de df e0 e1 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef f0 f1 f3 f5 f6 f7 f8 f9 fb fd fe ff)
+            COMMAND m6502_singlestep "${M6502_SINGLESTEP_DIR}" 00 01 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 11 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 23 24 25 26 27 28 29 2a 2b 2c 2d 2e 2f 30 31 33 34 35 36 37 38 39 3a 3b 3c 3d 3e 3f 40 41 43 44 45 46 47 48 49 4a 4b 4c 4d 4e 4f 50 51 53 54 55 56 57 58 59 5a 5b 5c 5d 5e 5f 60 61 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f 70 71 73 74 75 76 77 78 79 7a 7b 7c 7d 7e 7f 80 81 82 83 84 85 86 87 88 89 8a 8c 8d 8e 8f 90 91 94 95 96 97 98 99 9a 9d a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ac ad ae af b0 b1 b3 b4 b5 b6 b7 b8 b9 ba bc bd be bf c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf d0 d1 d3 d4 d5 d6 d7 d8 d9 da db dc dd de df e0 e1 e2 e3 e4 e5 e6 e7 e8 e9 ea eb ec ed ee ef f0 f1 f3 f4 f5 f6 f7 f8 f9 fa fb fc fd fe ff)
     endif()
 
     # Klaus Dormann's tests are GPL-3.0 and stay outside the repository.

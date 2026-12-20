@@ -189,12 +189,12 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **8.3.3** ANC and ALR (`$0B $2B $4B`). Match SingleStepTests. perfect6502 loses the AND, so it is compared with `#$FF` only.
   - [x] **8.3.4** ARR, binary and decimal (`$6B`). Matches SingleStepTests; perfect6502, with `#$FF` only, confirms the decimal correction and SO timing.
   - [x] **8.3.5** AXS and the SBC alias (`$CB $EB`). Match SingleStepTests and perfect6502.
-- [ ] **8.4 — Unofficial NOPs:** Implement each unofficial NOP encoding according to its addressing form and bus accesses.
+- [x] **8.4 — Unofficial NOPs:** Implement each unofficial NOP encoding according to its addressing form and bus accesses.
   **Gate:** Every byte is covered; operand and dummy reads are verified rather than replaced by PC skips.
-  - [ ] **8.4.1** Implied NOPs (`$1A $3A $5A $7A $DA $FA`).
-  - [ ] **8.4.2** Immediate NOPs (`$80 $82 $89 $C2 $E2`).
-  - [ ] **8.4.3** Zero-page and zero-page,X NOPs (`$04 $44 $64 $14 $34 $54 $74 $D4 $F4`).
-  - [ ] **8.4.4** Absolute and absolute,X NOPs (`$0C $1C $3C $5C $7C $DC $FC`).
+  - [x] **8.4.1** Implied NOPs (`$1A $3A $5A $7A $DA $FA`). Match SingleStepTests and perfect6502.
+  - [x] **8.4.2** Immediate NOPs (`$80 $82 $89 $C2 $E2`). Match SingleStepTests and perfect6502.
+  - [x] **8.4.3** Zero-page and zero-page,X NOPs (`$04 $44 $64 $14 $34 $54 $74 $D4 $F4`). Match SingleStepTests and perfect6502.
+  - [x] **8.4.4** Absolute and absolute,X NOPs (`$0C $1C $3C $5C $7C $DC $FC`). Match SingleStepTests and perfect6502.
 
 ### 9. Unstable instructions and JAM
 

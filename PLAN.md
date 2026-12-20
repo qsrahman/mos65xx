@@ -217,8 +217,10 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 ### 10. Exhaustive compatibility validation
 
-- [ ] **10.1 — Full SingleStepTests run:** Run the step 2.5 runner over all non-empty applicable vectors for all 256 opcodes, and record empty/missing opcode files and other exclusions.
+- [x] **10.1 — Full SingleStepTests run:** Run the step 2.5 runner over all non-empty applicable vectors for all 256 opcodes, and record empty/missing opcode files and other exclusions.
   **Gate:** Record upstream commit, dataset version, command, and results; retain local regression tests for uncovered behavior.
+  **Result** (2026-12-20, core commit `f08c6cc`, Apple clang 21.0.0, `SingleStepTests/65x02` dataset `6502/v1` at commit `2f6980a2d95757486c7bee24355c360e40e2a224`): `cmake -S . -B build -DM6502_SINGLESTEP_DIR=<dir>`, build, `ctest --test-dir build -R singlestep -V`. 256 of 256 opcode files pass, 10,000 cases each (2,560,000), in Release and in a strict sanitizer Debug build. No file is empty or missing and no case is skipped.
+  Not compared: the access kind of a cycle, beyond whether it is an opcode fetch, and P's U and B bits, which are normalized. The vectors use the default `unstable_magic` only, and drive no reset, IRQ, NMI, RDY or SO. The local tests cover those and pass in a default offline build, as `ctest --test-dir build` runs them.
 - [ ] **10.2 — External functional suites:** Run available Klaus Dormann, decimal, interrupt, and Tom Seddon tests without making external assets mandatory.
   **Gate:** Record exact commands, versions, pass/fail counts, and unavailable suites.
   **Result** (2026-12-20, Apple clang 21.0.0, ca65 V2.18, Klaus Dormann commit `7954e2d`): `cmake -S . -B build -DM6502_KLAUS_DIR=<dir>`, build, `ctest --test-dir build -R klaus`. Functional (96,241,412 cycles), decimal (53,953,873) and interrupt (2,962) pass, 3 of 3, in Release and in a strict sanitizer Debug build. The interrupt test's "unexpected B-flag!" and "lost an interrupt" checks are replaced by NOPs: unchanged, the core and perfect6502 `09fc542` stop at the same one (`$075C`, then `$06F3`). Tom Seddon's suite is not available locally and has not been run.

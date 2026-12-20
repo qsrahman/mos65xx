@@ -167,7 +167,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **7.5.3** SO falling edge setting V.
 - [x] **7.6 — Control-sequence regression:** Re-run reset, interrupt, stack, and control-flow traces together.
   **Gate:** All sequences pass with no boundary simplifications or regressions.
-- [ ] **7.7 — Official opcode audit:** Review all 151 documented encodings for metadata, length, state effects, cycles, and trace fixtures after control-flow behavior is available.
+- [x] **7.7 — Official opcode audit:** Review all 151 documented encodings for metadata, length, state effects, cycles, and trace fixtures after control-flow behavior is available.
   **Gate:** Every documented encoding has an explicit passing local test before undocumented semantics begin.
 
 ### 8. Stable undocumented instructions

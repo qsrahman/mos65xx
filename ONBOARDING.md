@@ -577,6 +577,10 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `modes` | Short mode codes with their enum value and length |
 | `entry_matches` | Decodes one grid token and compares it with a table row |
 | `test_opcode_table` | Checks all 256 rows and the totals (151 documented, 105 undocumented and so on) |
+| `audit_t`, `audit` | One hand-written row per documented encoding: the expected registers, PC and stored byte |
+| `cycle_t`, `addressed_cycles`, `special_cycles` | The expected bus cycles, by addressing mode, or listed per stack and control-flow instruction |
+| `check_encoding` | Runs one encoding and compares metadata, every bus cycle and the state afterwards |
+| `test_documented_opcodes` | Every documented opcode has a row and passes it |
 
 Writing the table twice catches typing mistakes: both copies would need the same error.
 

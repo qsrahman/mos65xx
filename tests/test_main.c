@@ -1129,19 +1129,20 @@ static bool test_documented_reads_are_complete(void) {
     return true;
 }
 
-/* Runs one branch placed at pc; target is where a taken branch must land, in the same page. */
+/* Runs one branch placed at pc; target is where a taken branch must land. */
 static bool check_branch(uint8_t opcode, uint8_t p, uint16_t pc, uint8_t offset, bool taken,
                          uint16_t target) {
     const uint16_t next = (uint16_t)(pc + 2U);
-    const size_t cycles = taken ? 3 : 2;
+    const bool crossed = taken && (target >> 8) != (next >> 8);
+    const size_t cycles = taken ? 3 + crossed : 2;
     m6502_test_bus_t spy;
-    m6502_test_bus_event_t trace[3];
+    m6502_test_bus_event_t trace[4];
     m6502_bus_t bus;
     m6502_t cpu;
     m6502_registers_t start = immediate_start(p);
     m6502_step_result_t step;
 
-    CHECK(m6502_test_bus_init(&spy, trace, 3));
+    CHECK(m6502_test_bus_init(&spy, trace, 4));
     bus = m6502_test_bus_callbacks(&spy);
     spy.memory[pc] = opcode;
     spy.memory[(uint16_t)(pc + 1U)] = offset;
@@ -1159,6 +1160,12 @@ static bool check_branch(uint8_t opcode, uint8_t p, uint16_t pc, uint8_t offset,
     if (taken) {
         CHECK(trace[2].addr == next && trace[2].access == M6502_ACCESS_DUMMY);
         CHECK(!trace[2].sync && trace[2].rw == M6502_BUS_READ);
+    }
+    if (crossed) {
+        /* The low byte has moved to the target's but the page has not. */
+        CHECK(trace[3].addr == (uint16_t)((next & 0xFF00U) | (target & 0x00FFU)));
+        CHECK(trace[3].access == M6502_ACCESS_DUMMY && !trace[3].sync);
+        CHECK(trace[3].rw == M6502_BUS_READ);
     }
     CHECK(cpu.regs.pc == (taken ? target : next));
     CHECK(cpu.regs.a == start.a && cpu.regs.x == start.x && cpu.regs.y == start.y);
@@ -1215,25 +1222,52 @@ static bool test_branch_offsets(void) {
     return true;
 }
 
+static bool test_branch_page_crossing(void) {
+    /* BNE with Z clear. The page is judged from the next instruction, not from the branch. */
+    const struct {
+        uint16_t pc;
+        uint8_t offset;
+        uint16_t target;
+    } cases[] = {
+        { UINT16_C(0x80F0), UINT8_C(0x0E), UINT16_C(0x8100) }, /* first byte of the next page */
+        { UINT16_C(0x8090), UINT8_C(0x7F), UINT16_C(0x8111) },
+        { UINT16_C(0x807D), UINT8_C(0x80), UINT16_C(0x7FFF) }, /* last byte of the previous one */
+        { UINT16_C(0x8000), UINT8_C(0x80), UINT16_C(0x7F82) },
+        { UINT16_C(0xFFF0), UINT8_C(0x20), UINT16_C(0x0012) }, /* forward past $FFFF */
+        { UINT16_C(0x0000), UINT8_C(0x80), UINT16_C(0xFF82) }, /* backward past $0000 */
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        CHECK(check_branch(UINT8_C(0xD0), UINT8_C(0x24), cases[i].pc, cases[i].offset, true,
+                           cases[i].target));
+    }
+    /* The branch itself straddles a page, but its target shares a page with the next one. */
+    CHECK(check_branch(UINT8_C(0xD0), UINT8_C(0x24), UINT16_C(0x80FE), UINT8_C(0x10), true,
+                       UINT16_C(0x8110)));
+    return true;
+}
+
 static bool test_rdy_holds_the_branch_reads(void) {
-    const uint16_t addresses[] = { UINT16_C(0x8001), UINT16_C(0x8002) };
+    /* A backward branch into the previous page: cycle 4 reads with the old page still in PC. */
+    const uint16_t addresses[] = { UINT16_C(0x8001), UINT16_C(0x8002), UINT16_C(0x8082) };
     m6502_test_bus_t spy;
-    m6502_test_bus_event_t trace[5];
+    m6502_test_bus_event_t trace[7];
     m6502_bus_t bus;
     m6502_t cpu;
     m6502_cycle_info_t cycle;
     m6502_tick_result_t result;
     size_t i;
 
-    CHECK(m6502_test_bus_init(&spy, trace, 5));
+    CHECK(m6502_test_bus_init(&spy, trace, 7));
     bus = m6502_test_bus_callbacks(&spy);
     spy.memory[UINT16_C(0x8000)] = UINT8_C(0xD0);
-    spy.memory[UINT16_C(0x8001)] = UINT8_C(0x10);
+    spy.memory[UINT16_C(0x8001)] = UINT8_C(0x80);
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     cpu.regs.pc = UINT16_C(0x8000);
     CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
 
-    for (i = 0; i < 2; ++i) {
+    for (i = 0; i < 3; ++i) {
         const uint16_t pc = cpu.regs.pc;
 
         CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
@@ -1244,28 +1278,8 @@ static bool test_rdy_holds_the_branch_reads(void) {
         CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
         CHECK(!cycle.held && cycle.addr == addresses[i]);
     }
-    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE && cpu.regs.pc == UINT16_C(0x8012));
-    CHECK(spy.trace_count == 5 && !spy.overflow);
-    return true;
-}
-
-/* Until plan step 4.2, a crossing branch must stop instead of landing on a wrong address. */
-static bool test_page_crossing_branch_is_not_implemented(void) {
-    m6502_test_bus_t spy;
-    m6502_test_bus_event_t trace[3];
-    m6502_bus_t bus;
-    m6502_t cpu;
-    m6502_step_result_t step = { 0 };
-
-    CHECK(m6502_test_bus_init(&spy, trace, 3));
-    bus = m6502_test_bus_callbacks(&spy);
-    spy.memory[UINT16_C(0x8000)] = UINT8_C(0xD0);
-    spy.memory[UINT16_C(0x8001)] = UINT8_C(0x80);
-    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
-    cpu.regs.pc = UINT16_C(0x8000);
-
-    CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
-    CHECK(spy.trace_count == 3 && !spy.overflow && cpu.regs.pc == UINT16_C(0x8002));
+    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE && cpu.regs.pc == UINT16_C(0x7F82));
+    CHECK(spy.trace_count == 7 && !spy.overflow);
     return true;
 }
 
@@ -1423,7 +1437,7 @@ int main(void) {
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
         !test_compares() || !test_branch_conditions() || !test_branch_offsets() ||
-        !test_rdy_holds_the_branch_reads() || !test_page_crossing_branch_is_not_implemented() ||
+        !test_rdy_holds_the_branch_reads() || !test_branch_page_crossing() ||
         !test_documented_reads_are_complete() || !test_bit() ||
         !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads() ||
         !test_indexed_loads() || !test_indirect_lda() || !test_rdy_holds_the_indexed_reads()) {

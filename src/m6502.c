@@ -461,12 +461,21 @@ static bool branch_taken(const m6502_t* cpu) {
 
 /*
  * Cycle 2 fetches the offset and ends a branch not taken. A taken branch spends cycle 3 reading
- * the next instruction byte while it adds the offset. A target in another page needs a fourth
- * cycle, which m6502_tick does not implement yet (plan step 4.2).
+ * the next instruction byte while it adds the offset. The offset goes into PC's low byte first, so
+ * a target in another page takes a fourth cycle: a read from the wrong page while PCH is fixed.
  */
 static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
     uint16_t target;
+
+    if (cpu->step == 3) {
+        if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+            return M6502_TICK_PROGRESS;
+        }
+        cpu->regs.pc = cpu->addr;
+        cpu->step = 0;
+        return M6502_TICK_INSTRUCTION_COMPLETE;
+    }
 
     if (cpu->step == 1) {
         if (!fetch_operand(cpu, cycle_out, &value)) {
@@ -488,6 +497,7 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     target = (uint16_t)(cpu->regs.pc + cpu->data - (cpu->data >= 0x80U ? 0x100 : 0));
     if ((target & 0xFF00U) != (cpu->regs.pc & 0xFF00U)) {
         cpu->addr = target;
+        cpu->regs.pc = (uint16_t)((cpu->regs.pc & 0xFF00U) | (target & 0x00FFU));
         cpu->step = 3;
         return M6502_TICK_PROGRESS;
     }
@@ -601,10 +611,6 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xB0:
         case 0xD0:
         case 0xF0:
-            /* The page-crossing cycle is plan step 4.2; fail rather than run it wrongly. */
-            if (cpu->step == 3) {
-                return M6502_ERROR_INVALID_STATE;
-            }
             *result_out = tick_branch(cpu, cycle_out);
             break;
         case 0xEA:

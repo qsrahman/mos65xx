@@ -50,14 +50,14 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **3.1.2** LDX and LDY immediate (`$A2 $A0`).
   - [x] **3.1.3** AND, ORA and EOR immediate (`$29 $09 $49`).
   - [x] **3.1.4** CMP, CPX and CPY immediate, with the shared compare flags (`$C9 $E0 $C0`).
-- [ ] **3.2 — Zero-page and absolute reads:** Add the non-indexed memory read templates, then apply them to all documented loads, logical operations, `BIT`, and comparisons using those modes.
+- [x] **3.2 — Zero-page and absolute reads:** Add the non-indexed memory read templates, then apply them to all documented loads, logical operations, `BIT`, and comparisons using those modes.
   **Gate:** Each applicable opcode encoding is tested; trace and flag results match the specification.
   - [x] **3.2.1** Zero-page read sequence, using LDA only (`$A5`).
   - [x] **3.2.2** Absolute read sequence, using LDA only (`$AD`).
   - [x] **3.2.3** LDX and LDY, zero page and absolute (`$A6 $A4 $AE $AC`).
   - [x] **3.2.4** AND, ORA and EOR, zero page and absolute (`$25 $05 $45 $2D $0D $4D`).
   - [x] **3.2.5** CMP, CPX and CPY, zero page and absolute (`$C5 $E4 $C4 $CD $EC $CC`).
-  - [ ] **3.2.6** BIT, zero page and absolute (`$24 $2C`).
+  - [x] **3.2.6** BIT, zero page and absolute (`$24 $2C`).
 - [ ] **3.3 — Zero-page indexed reads:** Add zero-page indexed read sequencing, including the base-page dummy read and 8-bit address wrap.
   **Gate:** Test both index registers where applicable, `$FF` wrap, and exact bus order.
   - [ ] **3.3.1** Zero-page,X sequence with its dummy read and wrap, using LDA only (`$B5`).

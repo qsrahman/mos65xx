@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -20,10 +20,10 @@ m6502_tick
         $09 $29 $49
         $A0 $A2 $A9
         $C0 $C9 $E0   → tick_immediate       (cycle 2)
-        $05 $25 $45
+        $05 $24 $25 $45
         $A4 $A5 $A6
         $C4 $C5 $E4   → tick_zeropage        (cycles 2 and 3)
-        $0D $2D $4D
+        $0D $2C $2D $4D
         $AC $AD $AE
         $CC $CD $EC   → tick_absolute        (cycles 2 to 4)
         $EA           → tick_nop             (cycle 2)
@@ -221,9 +221,17 @@ The flag part of `CMP`, `CPX` and `CPY`. It sets C if the register is greater th
 A = $01, operand $02:  difference $FF → C clear, Z clear, N set
 ```
 
+### `test_bits`
+
+The flags of `BIT`. N and V are bits 7 and 6 of the value read; Z is set if `A & value` is 0. No register changes.
+
+```text
+A = $01, value $C1:  A & value = $01 → Z clear, N set, V set
+```
+
 ### `execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits` and skips `set_nz`. It does no bus access, so later addressing modes can use it unchanged.
 
 ### `fetch_operand`
 
@@ -383,6 +391,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_memory_loads` | `LDA`, `LDX` and `LDY` from three zero-page and three absolute addresses |
 | `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page and absolute modes |
 | `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes |
+| `test_bit` | Trace, N, V, Z and untouched registers for `BIT` in zero page and absolute |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `main` | Runs every test; exit status 1 on the first failure |

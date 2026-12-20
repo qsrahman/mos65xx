@@ -179,6 +179,16 @@ static uint8_t compare(m6502_t* cpu, uint8_t reg, uint8_t value) {
     return (uint8_t)(reg - value);
 }
 
+/* BIT copies bits 7 and 6 of the value into N and V, but takes Z from the AND with A. */
+static void test_bits(m6502_t* cpu, uint8_t value) {
+    uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0xC2));
+
+    if ((cpu->regs.a & value) == 0) {
+        p |= UINT8_C(0x02);
+    }
+    cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0xC0)));
+}
+
 /* What an instruction does with the value it has read. The addressing sequence is separate. */
 static void execute_read(m6502_t* cpu, uint8_t value) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
@@ -212,6 +222,9 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
         case M6502_OP_CPY:
             value = compare(cpu, cpu->regs.y, value);
             break;
+        case M6502_OP_BIT:
+            test_bits(cpu, value);
+            return;
         default:
             return;
     }
@@ -316,6 +329,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
             *result_out = tick_immediate(cpu, cycle_out);
             break;
         case 0x05:
+        case 0x24:
         case 0x25:
         case 0x45:
         case 0xA4:
@@ -327,6 +341,7 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
             *result_out = tick_zeropage(cpu, cycle_out);
             break;
         case 0x0D:
+        case 0x2C:
         case 0x2D:
         case 0x4D:
         case 0xAC:

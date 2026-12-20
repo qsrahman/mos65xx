@@ -791,6 +791,33 @@ static bool test_compares(void) {
     return true;
 }
 
+static bool test_bit(void) {
+    /* N, V and Z start opposite to the result; C and D stay set to show they play no part. */
+    const struct {
+        uint8_t a, value, p_before, p_after;
+    } cases[] = {
+        { UINT8_C(0xFF), UINT8_C(0x00), UINT8_C(0xED), UINT8_C(0x2F) },
+        { UINT8_C(0x01), UINT8_C(0xC1), UINT8_C(0x2F), UINT8_C(0xED) },
+        /* N and V come from the value even when A masks those bits out. */
+        { UINT8_C(0x00), UINT8_C(0xC0), UINT8_C(0x2D), UINT8_C(0xEF) },
+        { UINT8_C(0xFF), UINT8_C(0x80), UINT8_C(0x6F), UINT8_C(0xAD) },
+        { UINT8_C(0xFF), UINT8_C(0x40), UINT8_C(0xAF), UINT8_C(0x6D) },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        m6502_registers_t start = immediate_start(cases[i].p_before);
+        m6502_registers_t want;
+
+        start.a = cases[i].a;
+        want = start;
+        want.p = cases[i].p_after;
+        CHECK(check_memory_read(UINT8_C(0x24), UINT16_C(0x0010), cases[i].value, start, want));
+        CHECK(check_memory_read(UINT8_C(0x2C), UINT16_C(0x1234), cases[i].value, start, want));
+    }
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -877,7 +904,7 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_rdy_holds_the_zeropage_reads() ||
+        !test_compares() || !test_bit() || !test_rdy_holds_the_zeropage_reads() ||
         !test_rdy_holds_the_absolute_reads()) {
         return 1;
     }

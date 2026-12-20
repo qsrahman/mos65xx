@@ -501,7 +501,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page, absolute, zero page,X, absolute indexed and indirect modes |
 | `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes, and `CMP` zero page,X, absolute indexed and indirect |
 | `test_bit` | Trace, N, V, Z and untouched registers for `BIT` in zero page and absolute |
-| `test_documented_reads_are_complete` | All 58 documented load, logic, `BIT` and compare opcodes run, in the table's minimum and maximum cycles |
+| `test_documented_memory_operations_are_complete` | All 99 documented load, store, logic, `BIT`, compare, shift, `INC` and `DEC` opcodes run, in the table's minimum and maximum cycles |
 | `check_branch` | Helper: one branch with its full trace |
 | `test_branch_conditions` | All eight branches, taken and not taken |
 | `test_branch_offsets` | Signed offsets, both page ends and PC wrap |
@@ -511,8 +511,9 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `check_write` | Helper: one store or memory read-modify-write with its full trace |
 | `test_stores` | All 13 stores on both sides of their boundary |
 | `modify_cases` | Old value, result and flags, two per operation |
-| `test_memory_modify` | All 12 zero-page and absolute read-modify-write opcodes, including both writes |
+| `test_memory_modify` | All 24 memory read-modify-write opcodes, including both writes |
 | `test_accumulator_modify` | The four shifts and rotates on A |
+| `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

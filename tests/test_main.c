@@ -1145,9 +1145,10 @@ static bool test_bit(void) {
 }
 
 /*
- * Every documented load, logic, bit-test and compare encoding must run, in the table's minimum cycles with no page crossing and its maximum with one.
+ * Every documented load, store, logic, bit-test, compare, shift, increment and decrement encoding
+ * must run, in the table's minimum cycles with no page crossing and its maximum with one.
  */
-static bool test_documented_reads_are_complete(void) {
+static bool test_documented_memory_operations_are_complete(void) {
     /*
      * With zero memory and X = Y = 0 no index can cross a page. With $FF memory and X = Y = $FF
      * every absolute and pointer base ends in $FF, so every indexed address crosses.
@@ -1174,6 +1175,15 @@ static bool test_documented_reads_are_complete(void) {
             case M6502_OP_CMP:
             case M6502_OP_CPX:
             case M6502_OP_CPY:
+            case M6502_OP_STA:
+            case M6502_OP_STX:
+            case M6502_OP_STY:
+            case M6502_OP_ASL:
+            case M6502_OP_LSR:
+            case M6502_OP_ROL:
+            case M6502_OP_ROR:
+            case M6502_OP_INC:
+            case M6502_OP_DEC:
                 break;
             default:
                 continue;
@@ -1202,7 +1212,7 @@ static bool test_documented_reads_are_complete(void) {
             CHECK(cpu.regs.pc == 0x8000 + info->length && !spy.overflow);
         }
     }
-    CHECK(count == 58);
+    CHECK(count == 99);
     return true;
 }
 
@@ -1375,8 +1385,8 @@ static void expect_cycle(m6502_test_bus_event_t* trace, size_t* count, uint16_t 
 static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t written,
                         m6502_registers_t start, m6502_registers_t want) {
     const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
-    const bool modify =
-        info->op != M6502_OP_STA && info->op != M6502_OP_STX && info->op != M6502_OP_STY;
+    const bool modify = info->op != M6502_OP_STA && info->op != M6502_OP_STX &&
+                        info->op != M6502_OP_STY;
     const uint16_t far = (uint16_t)(0x12FFU + side);
     const uint8_t near = (uint8_t)(0xFFU + side);
     uint8_t operand[2] = { 0, 0 };
@@ -1417,8 +1427,7 @@ static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t writ
         case M6502_ADDRESSING_ABSOLUTE_X:
         case M6502_ADDRESSING_ABSOLUTE_Y:
             effective = far;
-            base =
-                (uint16_t)(far - (info->mode == M6502_ADDRESSING_ABSOLUTE_X ? start.x : start.y));
+            base = (uint16_t)(far - (info->mode == M6502_ADDRESSING_ABSOLUTE_X ? start.x : start.y));
             fixes_page = true;
             break;
         case M6502_ADDRESSING_INDEXED_INDIRECT:
@@ -1461,7 +1470,8 @@ static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t writ
         expect_cycle(expected, &cycles, (uint16_t)(0x8001 + i), operand[i], M6502_BUS_READ,
                      M6502_ACCESS_OPERAND_FETCH);
     }
-    if (info->mode == M6502_ADDRESSING_ZERO_PAGE_X || info->mode == M6502_ADDRESSING_ZERO_PAGE_Y ||
+    if (info->mode == M6502_ADDRESSING_ZERO_PAGE_X ||
+        info->mode == M6502_ADDRESSING_ZERO_PAGE_Y ||
         info->mode == M6502_ADDRESSING_INDEXED_INDIRECT) {
         expect_cycle(expected, &cycles, operand[0], spy.memory[operand[0]], M6502_BUS_READ,
                      M6502_ACCESS_DUMMY);
@@ -1558,8 +1568,7 @@ static bool test_memory_modify(void) {
     for (opcode = 0; opcode <= 0xFF; ++opcode) {
         const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
 
-        if (info->undocumented ||
-            (info->mode != M6502_ADDRESSING_ZERO_PAGE && info->mode != M6502_ADDRESSING_ABSOLUTE)) {
+        if (info->undocumented || info->mode == M6502_ADDRESSING_ACCUMULATOR) {
             continue;
         }
         for (i = 0; i < sizeof modify_cases / sizeof modify_cases[0]; ++i) {
@@ -1577,7 +1586,7 @@ static bool test_memory_modify(void) {
             }
         }
     }
-    CHECK(count == 12 * 2); /* 12 memory encodings, two cases each */
+    CHECK(count == 24 * 2); /* 24 memory encodings, two cases each */
     return true;
 }
 
@@ -1616,6 +1625,49 @@ static bool test_accumulator_modify(void) {
         CHECK(cpu.regs.x == start.x && cpu.regs.y == start.y && cpu.regs.sp == start.sp);
         CHECK(cpu.regs.pc == UINT16_C(0x8001));
     }
+    return true;
+}
+
+/* ASL $12F0,X: RDY holds each of the reads and neither of the writes. */
+static bool test_rdy_holds_reads_but_not_writes(void) {
+    const uint16_t reads[] = { UINT16_C(0x8001), UINT16_C(0x8002), UINT16_C(0x1212),
+                               UINT16_C(0x1312) };
+    m6502_test_bus_t spy;
+    m6502_test_bus_event_t trace[11];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t result;
+    size_t i;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 11));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[UINT16_C(0x8000)] = UINT8_C(0x1E);
+    spy.memory[UINT16_C(0x8001)] = UINT8_C(0xF0);
+    spy.memory[UINT16_C(0x8002)] = UINT8_C(0x12);
+    spy.memory[UINT16_C(0x1312)] = UINT8_C(0x41);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs.pc = UINT16_C(0x8000);
+    cpu.regs.x = UINT8_C(0x22);
+    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+
+    for (i = 0; i < 4; ++i) {
+        CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
+        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+        CHECK(cycle.held && cycle.addr == reads[i] && result == M6502_TICK_PROGRESS);
+        CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
+        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+        CHECK(!cycle.held && cycle.addr == reads[i] && cycle.rw == M6502_BUS_READ);
+    }
+    CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+    CHECK(!cycle.held && cycle.rw == M6502_BUS_WRITE && cycle.data == UINT8_C(0x41));
+    CHECK(result == M6502_TICK_PROGRESS);
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+    CHECK(!cycle.held && cycle.rw == M6502_BUS_WRITE && cycle.data == UINT8_C(0x82));
+    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
+    CHECK(spy.memory[UINT16_C(0x1312)] == UINT8_C(0x82));
+    CHECK(spy.trace_count == 11 && !spy.overflow);
     return true;
 }
 
@@ -1772,9 +1824,10 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_stores() || !test_memory_modify() || !test_accumulator_modify() ||
-        !test_branch_conditions() || !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
-        !test_branch_page_crossing() || !test_documented_reads_are_complete() || !test_bit() ||
+        !test_compares() || !test_stores() || !test_memory_modify() ||
+        !test_accumulator_modify() || !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() || !test_branch_offsets() ||
+        !test_rdy_holds_the_branch_reads() || !test_branch_page_crossing() ||
+        !test_documented_memory_operations_are_complete() || !test_bit() ||
         !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads() ||
         !test_indexed_loads() || !test_indirect_lda() || !test_indexed_reads_at_page_boundaries() ||
         !test_rdy_holds_the_indexed_reads()) {

@@ -712,8 +712,12 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
             *result_out = tick_absolute(cpu, cycle_out);
             break;
         case 0x15:
+        case 0x16:
         case 0x35:
+        case 0x36:
         case 0x55:
+        case 0x56:
+        case 0x76:
         case 0x94:
         case 0x95:
         case 0x96:
@@ -721,14 +725,20 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xB5:
         case 0xB6:
         case 0xD5:
+        case 0xD6:
+        case 0xF6:
             *result_out = tick_zeropage_indexed(cpu, cycle_out);
             break;
         case 0x19:
         case 0x1D:
+        case 0x1E:
         case 0x39:
         case 0x3D:
+        case 0x3E:
         case 0x59:
         case 0x5D:
+        case 0x5E:
+        case 0x7E:
         case 0x99:
         case 0x9D:
         case 0xB9:
@@ -737,6 +747,8 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xBE:
         case 0xD9:
         case 0xDD:
+        case 0xDE:
+        case 0xFE:
             *result_out = tick_absolute_indexed(cpu, cycle_out);
             break;
         case 0x01:

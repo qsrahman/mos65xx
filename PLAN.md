@@ -73,7 +73,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **3.5.1** `(zero-page,X)` sequence with pointer wrap, using LDA only (`$A1`).
   - [x] **3.5.2** `(zero-page),Y` sequence with and without a page crossing, using LDA only (`$B1`).
   - [x] **3.5.3** AND, ORA, EOR and CMP in both indirect modes (`$21 $31 $01 $11 $41 $51 $C1 $D1`).
-- [ ] **3.6 — Complete documented read families:** Apply the validated addressing templates to every documented read/load/logic/bit-test/compare encoding.
+- [x] **3.6 — Complete documented read families:** Apply the validated addressing templates to every documented read/load/logic/bit-test/compare encoding.
   **Gate:** Every encoding in scope has semantic and trace coverage; all previous tests pass.
 
 ### 4. Branches and indexed-read audit

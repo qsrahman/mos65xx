@@ -456,6 +456,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_logic` | Trace, A, N, Z and PC for `AND`, `ORA` and `EOR` in immediate, zero-page, absolute, zero page,X, absolute indexed and indirect modes |
 | `test_compares` | Trace, C, N, Z and untouched registers for `CMP`, `CPX` and `CPY` in immediate, zero-page and absolute modes, and `CMP` zero page,X, absolute indexed and indirect |
 | `test_bit` | Trace, N, V, Z and untouched registers for `BIT` in zero page and absolute |
+| `test_documented_reads_are_complete` | All 58 documented load, logic, `BIT` and compare opcodes run, in the table's minimum and maximum cycles |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

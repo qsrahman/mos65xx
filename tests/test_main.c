@@ -1,5 +1,6 @@
 #include <m6502.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "test_bus.h"
 
@@ -1065,6 +1066,69 @@ static bool test_bit(void) {
     return true;
 }
 
+/*
+ * Every documented load, logic, bit-test and compare encoding must run, in the table's minimum
+ * cycles with no page crossing and its maximum with one.
+ */
+static bool test_documented_reads_are_complete(void) {
+    /*
+     * With zero memory and X = Y = 0 no index can cross a page. With $FF memory and X = Y = $FF
+     * every absolute and pointer base ends in $FF, so every indexed address crosses.
+     */
+    const uint8_t fills[] = { UINT8_C(0x00), UINT8_C(0xFF) };
+    unsigned count = 0;
+    unsigned opcode;
+    size_t i;
+
+    for (opcode = 0; opcode <= 0xFF; ++opcode) {
+        const m6502_opcode_info_t* info = m6502_get_opcode_info((uint8_t)opcode);
+
+        if (info->undocumented) {
+            continue;
+        }
+        switch (info->op) {
+            case M6502_OP_LDA:
+            case M6502_OP_LDX:
+            case M6502_OP_LDY:
+            case M6502_OP_AND:
+            case M6502_OP_ORA:
+            case M6502_OP_EOR:
+            case M6502_OP_BIT:
+            case M6502_OP_CMP:
+            case M6502_OP_CPX:
+            case M6502_OP_CPY:
+                break;
+            default:
+                continue;
+        }
+        ++count;
+
+        for (i = 0; i < 2; ++i) {
+            m6502_test_bus_t spy;
+            m6502_test_bus_event_t trace[6];
+            m6502_bus_t bus;
+            m6502_t cpu;
+            m6502_step_result_t step;
+
+            CHECK(m6502_test_bus_init(&spy, trace, 6));
+            bus = m6502_test_bus_callbacks(&spy);
+            memset(spy.memory, fills[i], sizeof spy.memory);
+            spy.memory[UINT16_C(0x8000)] = (uint8_t)opcode;
+            CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+            cpu.regs.pc = UINT16_C(0x8000);
+            cpu.regs.x = fills[i];
+            cpu.regs.y = fills[i];
+
+            CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK);
+            CHECK(step.outcome == M6502_STEP_INSTRUCTION_COMPLETE);
+            CHECK(step.cycles == (i == 0 ? info->min_cycles : info->max_cycles));
+            CHECK(cpu.regs.pc == 0x8000 + info->length && !spy.overflow);
+        }
+    }
+    CHECK(count == 58);
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -1218,9 +1282,9 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_bit() || !test_rdy_holds_the_zeropage_reads() ||
-        !test_rdy_holds_the_absolute_reads() || !test_indexed_loads() || !test_indirect_lda() ||
-        !test_rdy_holds_the_indexed_reads()) {
+        !test_compares() || !test_documented_reads_are_complete() || !test_bit() ||
+        !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads() ||
+        !test_indexed_loads() || !test_indirect_lda() || !test_rdy_holds_the_indexed_reads()) {
         return 1;
     }
     return 0;

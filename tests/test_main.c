@@ -596,39 +596,6 @@ static bool test_immediate_loads(void) {
     return true;
 }
 
-static bool test_immediate_logic(void) {
-    /* As for the loads, N and Z start opposite to what the result must leave. */
-    const struct {
-        uint8_t opcode, a, operand, result, p_before, p_after;
-    } cases[] = {
-        { UINT8_C(0x29), UINT8_C(0xF0), UINT8_C(0x0F), UINT8_C(0x00), UINT8_C(0xED),
-          UINT8_C(0x6F) },
-        { UINT8_C(0x29), UINT8_C(0xC3), UINT8_C(0xA5), UINT8_C(0x81), UINT8_C(0x6F),
-          UINT8_C(0xED) },
-        { UINT8_C(0x09), UINT8_C(0x00), UINT8_C(0x00), UINT8_C(0x00), UINT8_C(0xED),
-          UINT8_C(0x6F) },
-        { UINT8_C(0x09), UINT8_C(0x41), UINT8_C(0x82), UINT8_C(0xC3), UINT8_C(0x6F),
-          UINT8_C(0xED) },
-        { UINT8_C(0x49), UINT8_C(0x5A), UINT8_C(0x5A), UINT8_C(0x00), UINT8_C(0xED),
-          UINT8_C(0x6F) },
-        { UINT8_C(0x49), UINT8_C(0xFF), UINT8_C(0xF0), UINT8_C(0x0F), UINT8_C(0xEF),
-          UINT8_C(0x6D) },
-    };
-    size_t i;
-
-    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
-        m6502_registers_t start = immediate_start(cases[i].p_before);
-        m6502_registers_t want;
-
-        start.a = cases[i].a;
-        want = start;
-        want.a = cases[i].result;
-        want.p = cases[i].p_after;
-        CHECK(check_immediate(cases[i].opcode, cases[i].operand, start, want));
-    }
-    return true;
-}
-
 static bool test_immediate_compares(void) {
     /* C, N and Z start opposite to the result; D and V stay set to show they play no part. */
     const struct {
@@ -779,6 +746,44 @@ static bool test_memory_loads(void) {
     return true;
 }
 
+static bool test_logic(void) {
+    /* As for the loads, N and Z start opposite to what the result must leave. */
+    const struct {
+        uint8_t opcode, a, operand, result, p_before, p_after;
+    } cases[] = {
+        { UINT8_C(0x29), UINT8_C(0xF0), UINT8_C(0x0F), UINT8_C(0x00), UINT8_C(0xED),
+          UINT8_C(0x6F) },
+        { UINT8_C(0x29), UINT8_C(0xC3), UINT8_C(0xA5), UINT8_C(0x81), UINT8_C(0x6F),
+          UINT8_C(0xED) },
+        { UINT8_C(0x09), UINT8_C(0x00), UINT8_C(0x00), UINT8_C(0x00), UINT8_C(0xED),
+          UINT8_C(0x6F) },
+        { UINT8_C(0x09), UINT8_C(0x41), UINT8_C(0x82), UINT8_C(0xC3), UINT8_C(0x6F),
+          UINT8_C(0xED) },
+        { UINT8_C(0x49), UINT8_C(0x5A), UINT8_C(0x5A), UINT8_C(0x00), UINT8_C(0xED),
+          UINT8_C(0x6F) },
+        { UINT8_C(0x49), UINT8_C(0xFF), UINT8_C(0xF0), UINT8_C(0x0F), UINT8_C(0xEF),
+          UINT8_C(0x6D) },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        m6502_registers_t start = immediate_start(cases[i].p_before);
+        m6502_registers_t want;
+
+        start.a = cases[i].a;
+        want = start;
+        want.a = cases[i].result;
+        want.p = cases[i].p_after;
+        CHECK(check_immediate(cases[i].opcode, cases[i].operand, start, want));
+        /* In this opcode group zero page is 4 below the immediate opcode and absolute 4 above. */
+        CHECK(check_memory_read((uint8_t)(cases[i].opcode - 4), UINT16_C(0x0010), cases[i].operand,
+                                start, want));
+        CHECK(check_memory_read((uint8_t)(cases[i].opcode + 4), UINT16_C(0x1234), cases[i].operand,
+                                start, want));
+    }
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -864,9 +869,9 @@ int main(void) {
         !test_nop_completes_in_two_cycles() || !test_rdy_holds_the_nop_dummy_read() ||
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
-        !test_immediate_logic() || !test_immediate_compares() ||
-        !test_rdy_holds_the_operand_fetch() || !test_memory_loads() ||
-        !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads()) {
+        !test_immediate_compares() || !test_rdy_holds_the_operand_fetch() || !test_memory_loads() ||
+        !test_logic() || !test_rdy_holds_the_zeropage_reads() ||
+        !test_rdy_holds_the_absolute_reads()) {
         return 1;
     }
     return 0;

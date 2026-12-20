@@ -99,12 +99,12 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   - [x] **5.2.1** Zero-page indexed stores (`$95 $96 $94`).
   - [x] **5.2.2** STA absolute,X and absolute,Y (`$9D $99`).
   - [x] **5.2.3** STA in both indirect modes (`$81 $91`).
-- [ ] **5.3 — Non-indexed memory RMW:** Implement shifts/rotates and `INC`/`DEC` for accumulator, zero-page, and absolute forms.
+- [x] **5.3 — Non-indexed memory RMW:** Implement shifts/rotates and `INC`/`DEC` for accumulator, zero-page, and absolute forms.
   **Gate:** Bus trace proves read, old-value write, and new-value write are separate cycles.
-  - [ ] **5.3.1** Accumulator shifts and rotates (`$0A $4A $2A $6A`).
-  - [ ] **5.3.2** The read, write-old, write-new sequence, using ASL zero page only (`$06`).
-  - [ ] **5.3.3** LSR, ROL, ROR, INC and DEC zero page (`$46 $26 $66 $E6 $C6`).
-  - [ ] **5.3.4** The absolute forms of all six (`$0E $4E $2E $6E $EE $CE`).
+  - [x] **5.3.1** Accumulator shifts and rotates (`$0A $4A $2A $6A`).
+  - [x] **5.3.2** The read, write-old, write-new sequence, using ASL zero page only (`$06`).
+  - [x] **5.3.3** LSR, ROL, ROR, INC and DEC zero page (`$46 $26 $66 $E6 $C6`).
+  - [x] **5.3.4** The absolute forms of all six (`$0E $4E $2E $6E $EE $CE`).
 - [ ] **5.4 — Indexed memory RMW:** Add indexed RMW address templates and cover every applicable documented encoding.
   **Gate:** Exact cycle and double-write traces pass, including side-effectful test-bus writes.
   - [ ] **5.4.1** Zero-page,X read-modify-write (`$16 $56 $36 $76 $F6 $D6`).

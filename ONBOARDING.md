@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -25,13 +25,14 @@ m6502_tick
         (zero page,X)        → tick_indexed_indirect (from cycle 2)
         (zero page),Y        → tick_indirect_indexed (from cycle 2)
         branches             → tick_branch           (cycles 2 to 4)
+        shifts on A          → tick_accumulator      (cycle 2)
         NOP $EA              → tick_nop              (cycle 2)
         anything else        → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
                                   and writes through write_cycle
 ```
 
-Stores use the same function as the reads of their addressing mode. Which of them an opcode is decides what happens at the effective address, so the cycle counts depend on it.
+Stores, shifts, increments and decrements use the same function as the reads of their addressing mode. Which of them an opcode is decides what happens at the effective address, so the cycle counts depend on it.
 
 ## Files
 
@@ -130,7 +131,7 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `step` | Cycles of the current sequence already done; 0 means fetch next |
 | `addr` | The effective address being built or used (reset keeps the low vector byte here; a branch its target) |
 | `base` | The unindexed address of an indexed sequence |
-| `data` | A branch offset carried between ticks |
+| `data` | A byte carried between ticks: a branch offset, or the value being modified |
 | `initialized` | Set by `m6502_init` |
 | `jammed` | The CPU has locked up; nothing sets it yet |
 | `reset_pending` | A reset sequence is scheduled or running |
@@ -286,21 +287,36 @@ $1234: 80   tick 4: data read, A = $80, N set → complete
 
 The write counterpart of `read_cycle`: calls your `write`, counts the cycle and fills the cycle info. RDY does not stall it.
 
-### `store_value`
+### `store_value`, `execute_modify`, `shift_left`, `shift_right`
 
-Picks the register a store writes: A, X or Y.
+`store_value` picks the register a store writes: A, X or Y. `execute_modify` turns an old value into a new one for `ASL`, `LSR`, `ROL`, `ROR`, `INC` and `DEC`, setting the flags. The shifts and rotates go through `shift_left` or `shift_right`, which put the outgoing bit into C.
 
 ### `operation_class` and `operation_class_t`
 
-Sorts an opcode into read or write. This is what separates the access from the addressing mode.
+Sorts an opcode into read, write or read-modify-write. This is what separates the access from the addressing mode.
 
 ### `tick_access`
 
-The cycle at the effective address in `addr`: a read followed by `execute_read`, or a write of `store_value`. It ends the instruction.
+The cycles at the effective address in `addr`; the caller says which `step` is the first of them.
+
+| Class | Cycles |
+|---|---|
+| Read | one read, then `execute_read` |
+| Write | one write of `store_value` |
+| Read-modify-write | read into `data`; write it back unchanged (a dummy write); write the result of `execute_modify` |
+
+```text
+ASL $10, value $41
+$8000: 06   tick 1: fetch
+$8001: 10   tick 2: operand read, addr = $0010
+$0010: 41   tick 3: data read
+$0010: 41   tick 4: write the old value, C clear, N set
+$0010: 82   tick 5: write the new value → complete
+```
 
 ### `tick_indexed_access`
 
-The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
+The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
 
 ### `tick_absolute_indexed`
 
@@ -342,6 +358,10 @@ $0011: 12   tick 4: pointer high, base = $12F0, addr = $1323
 $1223: ..   tick 5: dummy read, the carry is still missing
 $1323: 80   tick 6: data read → complete
 ```
+
+### `tick_accumulator`
+
+Cycle 2 of a shift or rotate on A: a dummy read at PC, like `NOP`, then `execute_modify` on A.
 
 ### `branch_taken`
 
@@ -488,8 +508,11 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_rdy_holds_the_branch_reads` | RDY on cycles 2 to 4 of a page-crossing branch |
 | `test_branch_page_crossing` | Forward and backward crossings, `$FFFF` wrap both ways |
 | `expect_cycle` | Helper: append one expected bus cycle |
-| `check_write` | Helper: one store with its full trace |
+| `check_write` | Helper: one store or memory read-modify-write with its full trace |
 | `test_stores` | All 13 stores on both sides of their boundary |
+| `modify_cases` | Old value, result and flags, two per operation |
+| `test_memory_modify` | All 12 zero-page and absolute read-modify-write opcodes, including both writes |
+| `test_accumulator_modify` | The four shifts and rotates on A |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

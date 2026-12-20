@@ -259,8 +259,49 @@ static uint8_t store_value(const m6502_t* cpu) {
     }
 }
 
+/* Shifts and rotates put the bit that falls off into C; N and Z come from the result. */
+static uint8_t shift_left(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
+    const uint8_t result = (uint8_t)((value << 1) | carry_in);
+
+    cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value >> 7));
+    set_nz(cpu, result);
+    return result;
+}
+
+static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
+    const uint8_t result = (uint8_t)((value >> 1) | (carry_in << 7));
+
+    cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value & 0x01U));
+    set_nz(cpu, result);
+    return result;
+}
+
+/* What a read-modify-write instruction, on memory or on A, makes of the old value. */
+static uint8_t execute_modify(m6502_t* cpu, uint8_t value) {
+    const uint8_t carry = cpu->regs.p & 0x01U;
+
+    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+        case M6502_OP_ASL:
+            return shift_left(cpu, value, 0);
+        case M6502_OP_LSR:
+            return shift_right(cpu, value, 0);
+        case M6502_OP_ROL:
+            return shift_left(cpu, value, carry);
+        case M6502_OP_ROR:
+            return shift_right(cpu, value, carry);
+        case M6502_OP_INC:
+            value = (uint8_t)(value + 1U);
+            break;
+        default: /* DEC */
+            value = (uint8_t)(value - 1U);
+            break;
+    }
+    set_nz(cpu, value);
+    return value;
+}
+
 /* What an instruction does at its effective address, whichever way it got the address. */
-typedef enum { OPERATION_READ, OPERATION_WRITE } operation_class_t;
+typedef enum { OPERATION_READ, OPERATION_WRITE, OPERATION_MODIFY } operation_class_t;
 
 static operation_class_t operation_class(uint8_t opcode) {
     switch (m6502_get_opcode_info(opcode)->op) {
@@ -268,22 +309,47 @@ static operation_class_t operation_class(uint8_t opcode) {
         case M6502_OP_STX:
         case M6502_OP_STY:
             return OPERATION_WRITE;
+        case M6502_OP_ASL:
+        case M6502_OP_LSR:
+        case M6502_OP_ROL:
+        case M6502_OP_ROR:
+        case M6502_OP_INC:
+        case M6502_OP_DEC:
+            return OPERATION_MODIFY;
         default:
             return OPERATION_READ;
     }
 }
 
-/* The cycle at the effective address in cpu->addr, which ends the instruction. */
-static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+/*
+ * The cycles at the effective address in cpu->addr; first_step is the step of the first of them.
+ * A read or a store takes one. A read-modify-write takes three: it reads the value, writes the same
+ * value back while computing the new one, then writes that.
+ */
+static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                                       uint8_t first_step) {
+    const operation_class_t kind = operation_class(cpu->opcode);
     uint8_t value;
 
-    if (operation_class(cpu->opcode) == OPERATION_WRITE) {
+    if (kind == OPERATION_WRITE) {
         write_cycle(cpu, cpu->addr, store_value(cpu), M6502_ACCESS_DATA, cycle_out);
-    } else {
+    } else if (cpu->step == first_step) {
         if (!read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
             return M6502_TICK_PROGRESS;
         }
+        if (kind == OPERATION_MODIFY) {
+            cpu->data = value;
+            cpu->step = (uint8_t)(first_step + 1U);
+            return M6502_TICK_PROGRESS;
+        }
         execute_read(cpu, value);
+    } else if (cpu->step == first_step + 1) {
+        write_cycle(cpu, cpu->addr, cpu->data, M6502_ACCESS_DUMMY, cycle_out);
+        cpu->data = execute_modify(cpu, cpu->data);
+        cpu->step = (uint8_t)(first_step + 2U);
+        return M6502_TICK_PROGRESS;
+    } else {
+        write_cycle(cpu, cpu->addr, cpu->data, M6502_ACCESS_DATA, cycle_out);
     }
     cpu->step = 0;
     return M6502_TICK_INSTRUCTION_COMPLETE;
@@ -315,7 +381,7 @@ static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle
     uint8_t value;
 
     if (cpu->step != 1) {
-        return tick_access(cpu, cycle_out);
+        return tick_access(cpu, cycle_out, 2);
     }
     if (fetch_operand(cpu, cycle_out, &value)) {
         cpu->addr = value;
@@ -332,7 +398,7 @@ static m6502_tick_result_t tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_
     uint8_t value;
 
     if (cpu->step >= 3) {
-        return tick_access(cpu, cycle_out);
+        return tick_access(cpu, cycle_out, 3);
     }
     if (cpu->step == 1) {
         if (fetch_operand(cpu, cycle_out, &value)) {
@@ -355,7 +421,7 @@ static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle
     uint8_t value;
 
     if (cpu->step >= 3) {
-        return tick_access(cpu, cycle_out);
+        return tick_access(cpu, cycle_out, 3);
     }
     if (fetch_operand(cpu, cycle_out, &value)) {
         cpu->addr = cpu->step == 1 ? value : (uint16_t)(cpu->addr | ((uint16_t)value << 8));
@@ -376,10 +442,10 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     uint8_t discarded;
 
     if (cpu->step != provisional_step) {
-        return tick_access(cpu, cycle_out);
+        return tick_access(cpu, cycle_out, (uint8_t)(provisional_step + 1U));
     }
     if (provisional == cpu->addr && operation_class(cpu->opcode) == OPERATION_READ) {
-        return tick_access(cpu, cycle_out);
+        return tick_access(cpu, cycle_out, provisional_step);
     }
     if (read_cycle(cpu, provisional, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
         cpu->step = (uint8_t)(provisional_step + 1U);
@@ -448,7 +514,7 @@ static m6502_tick_result_t tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_
             }
             break;
         default:
-            return tick_access(cpu, cycle_out);
+            return tick_access(cpu, cycle_out, 5);
     }
     return M6502_TICK_PROGRESS;
 }
@@ -484,6 +550,18 @@ static m6502_tick_result_t tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_
             return tick_indexed_access(cpu, cycle_out, 4);
     }
     return M6502_TICK_PROGRESS;
+}
+
+/* The shifts and rotates on A spend their second cycle like NOP and change A during it. */
+static m6502_tick_result_t tick_accumulator(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t discarded;
+
+    if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
+        return M6502_TICK_PROGRESS;
+    }
+    cpu->regs.a = execute_modify(cpu, cpu->regs.a);
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
 /* Each branch tests one flag, for set or for clear. */
@@ -592,9 +670,13 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
             *result_out = tick_immediate(cpu, cycle_out);
             break;
         case 0x05:
+        case 0x06:
         case 0x24:
         case 0x25:
+        case 0x26:
         case 0x45:
+        case 0x46:
+        case 0x66:
         case 0x84:
         case 0x85:
         case 0x86:
@@ -603,13 +685,19 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xA6:
         case 0xC4:
         case 0xC5:
+        case 0xC6:
         case 0xE4:
+        case 0xE6:
             *result_out = tick_zeropage(cpu, cycle_out);
             break;
         case 0x0D:
+        case 0x0E:
         case 0x2C:
         case 0x2D:
+        case 0x2E:
         case 0x4D:
+        case 0x4E:
+        case 0x6E:
         case 0x8C:
         case 0x8D:
         case 0x8E:
@@ -618,7 +706,9 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xAE:
         case 0xCC:
         case 0xCD:
+        case 0xCE:
         case 0xEC:
+        case 0xEE:
             *result_out = tick_absolute(cpu, cycle_out);
             break;
         case 0x15:
@@ -674,6 +764,12 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         case 0xD0:
         case 0xF0:
             *result_out = tick_branch(cpu, cycle_out);
+            break;
+        case 0x0A:
+        case 0x2A:
+        case 0x4A:
+        case 0x6A:
+            *result_out = tick_accumulator(cpu, cycle_out);
             break;
         case 0xEA:
             *result_out = tick_nop(cpu, cycle_out);

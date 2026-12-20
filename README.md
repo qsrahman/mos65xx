@@ -40,6 +40,14 @@ ctest --test-dir build --output-on-failure
 
 Two checks of the interrupt test are skipped. They expect that an NMI taking over a `BRK` loses nothing, which the test's source says a real NMOS 6502 may not do; perfect6502 fails them in the same way.
 
+The optional [Tom Seddon tests](https://github.com/tom-seddon/6502-tests) check decimal arithmetic and the stable undocumented opcodes. They are GPL-3.0 and not included. Download `releases/6502-tests-generic.20221022T231937.dat` from commit `6ecccbfebdb9e10588b1019166bcb5b3b6e617bc` into a directory and point CMake at it:
+
+```sh
+cmake -S . -B build -DM6502_SEDDON_DIR=/path/to/6502-tests
+cmake --build build --parallel
+ctest --test-dir build -R seddon -V
+```
+
 The optional netlist comparison runs the same programs and input-line changes on [perfect6502](https://github.com/mist64/perfect6502), a transistor-level simulation, and compares every bus cycle. It was written against commit `09fc542877a84318291aa42dab143a3e2c3db974`. Its netlist data is CC BY-NC-SA 3.0 (non-commercial): it is not included here and is linked only into the test program, never into the library. Point CMake at your own checkout:
 
 ```sh

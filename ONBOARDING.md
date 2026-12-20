@@ -53,6 +53,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
 | `tests/test_klaus.c` | Optional runner for Klaus Dormann's test programs |
+| `tests/test_seddon.c` | Optional runner for Tom Seddon's tests |
 | `tests/klaus/` | Builds two of those programs: a CMake script, an `as65` to `ca65` conversion and two linker layouts |
 | `tests/perfect6502_chip.h` and `.c` | The interface to that simulation |
 | `tests/perfect6502_sim.c` | Compiles its simulator with zeroed memory, working around an upstream uninitialised field |
@@ -728,6 +729,15 @@ Each dataset case gives a starting state, the expected final state and every bus
 | `main` | `m6502_singlestep DIRECTORY [OPCODE...]`; with no opcode, all 256 |
 
 The parser accepts only the dataset's exact layout, so a format change fails loudly instead of being skipped.
+
+### `tests/test_seddon.c`: Tom Seddon's test runner
+
+| Name | What it does |
+|---|---|
+| `bus_read`, `bus_write` | Flat 64 KB memory |
+| `main` | Loads the image at `$2000`, runs it, counts instruction fetches at its begin, pass and fail hooks until its finish hook, and prints what reaches its character hook |
+
+`m6502_seddon IMAGE` passes if the image finishes, at least one test ran and every one that began passed. CMake adds the test when `M6502_SEDDON_DIR` is set.
 
 ### `tests/test_klaus.c`: the test program runner
 

@@ -13,6 +13,7 @@ set(M6502_SINGLESTEP_DIR "" CACHE PATH "SingleStepTests 65x02 6502/v1 directory;
 
 set(M6502_PERFECT6502_DIR "" CACHE PATH "perfect6502 checkout; empty skips the netlist comparison")
 set(M6502_KLAUS_DIR "" CACHE PATH "Klaus Dormann's test files; empty skips them")
+set(M6502_SEDDON_DIR "" CACHE PATH "Directory with Tom Seddon's generic test image; empty skips it")
 
 set(M6502_WARNING_FLAGS)
 if(MSVC)
@@ -101,6 +102,21 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
             COMMAND m6502_klaus "${klaus_out}/interrupt.bin" 0x0400 0x06F5 --feedback)
         set_tests_properties(m6502_klaus_decimal m6502_klaus_interrupt
             PROPERTIES FIXTURES_REQUIRED klaus)
+    endif()
+
+    # Tom Seddon's tests are GPL-3.0 and stay outside the repository.
+    add_executable(m6502_seddon tests/test_seddon.c)
+    set_target_properties(m6502_seddon PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_compile_options(m6502_seddon PRIVATE ${M6502_WARNING_FLAGS})
+    target_compile_definitions(m6502_seddon PRIVATE $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>)
+    target_link_libraries(m6502_seddon PRIVATE m6502)
+    if(M6502_SEDDON_DIR)
+        add_test(NAME m6502_seddon
+            COMMAND m6502_seddon "${M6502_SEDDON_DIR}/6502-tests-generic.20221022T231937.dat")
     endif()
 
     # The netlist data is CC BY-NC-SA 3.0: it stays in its own checkout and is linked into this

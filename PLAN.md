@@ -227,12 +227,12 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 ### 11. Developer diagnostics
 
-- [ ] **11.1 — Cycle trace utility:** Add a compact, caller-buffer-based formatter for cycle and CPU diagnostic state.
+- [x] **11.1 — Cycle trace utility:** Add a compact, caller-buffer-based formatter for cycle and CPU diagnostic state.
   **Gate:** Tests validate fields, bounds, and that formatting does not mutate execution.
-- [ ] **11.2 — Disassembler:** Add side-effect-safe disassembly for all opcode metadata using optional `peek`; return an explicit error if it is absent, never fall back to `read`.
+- [x] **11.2 — Disassembler:** Add side-effect-safe disassembly for all opcode metadata using optional `peek`; return an explicit error if it is absent, never fall back to `read`.
   **Gate:** Test each addressing form, unofficial/JAM/unstable labels, output bounds, and absence of execution reads.
-  - [ ] **11.2.1** Disassemble implied, accumulator, immediate and zero-page forms, including the missing-`peek` error.
-  - [ ] **11.2.2** The remaining addressing forms and the unofficial, JAM and unstable labels.
+  - [x] **11.2.1** Disassemble implied, accumulator, immediate and zero-page forms, including the missing-`peek` error.
+  - [x] **11.2.2** The remaining addressing forms and the unofficial, JAM and unstable labels.
 
 ### 12. Example and release readiness
 
@@ -247,7 +247,7 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 A SwiftUI app for writing, assembling and running 6502 programs. It lives in a separate repository and uses only the public API, so the library stays C17 with no dependencies. It targets macOS only and is not part of the completion rule below. Start after step 12.
 
-Step 13.1 was done early, after step 7.7, to make the core easier to try. It is in `../mos65xx-monitor`.
+Steps 13.1 and 13.3, with the library steps 11.1 and 11.2 they use, were done early, after step 7.7, to make the core easier to try. The app is in `../mos65xx-monitor`; step 13.2 is still to do.
 
 - [x] **13.1 — Machine and execution controls:** Link the library, define a flat 64 KB machine with a text output address and a key input address, and load a raw binary at a chosen address. Add reset, run, pause, instruction and cycle stepping, registers and a memory view. Emulation runs off the main thread with one owner for the CPU instance.
   **Gate:** A sample binary loads, runs, produces its output and can be paused and stepped; machine tests pass without the UI.
@@ -260,12 +260,12 @@ Step 13.1 was done early, after step 7.7, to make the core easier to try. It is 
   - [ ] **13.2.1** Run `ca65` and `ld65` on a source file and load the result.
   - [ ] **13.2.2** The source editor.
   - [ ] **13.2.3** Assembler and linker errors shown on their lines.
-- [ ] **13.3 — Debugger views:** Add disassembly (step 11.2), the cycle trace (step 11.1), breakpoints, and IRQ, NMI and RDY controls.
+- [x] **13.3 — Debugger views:** Add disassembly (step 11.2), the cycle trace (step 11.1), breakpoints, and IRQ, NMI and RDY controls.
   **Gate:** Breakpoints stop on the expected opcode fetch, and the trace matches the core's per-cycle information.
-  - [ ] **13.3.1** Disassembly view.
-  - [ ] **13.3.2** Breakpoints.
-  - [ ] **13.3.3** Cycle trace view.
-  - [ ] **13.3.4** IRQ, NMI and RDY controls.
+  - [x] **13.3.1** Disassembly view.
+  - [x] **13.3.2** Breakpoints.
+  - [x] **13.3.3** Cycle trace view.
+  - [x] **13.3.4** IRQ, NMI and RDY controls.
 
 ## Completion rule
 

@@ -14,6 +14,8 @@
 
 bool test_opcode_table(void); /* test_cpu.c */
 bool test_documented_opcodes(void);
+bool test_disassembly(void);
+bool test_trace_formatting(void);
 
 static uint8_t test_read(void* context, uint16_t address, m6502_access_kind_t kind) {
     (void)context;
@@ -2952,7 +2954,8 @@ static bool test_rdy_holds_the_absolute_reads(void) {
 int main(void) {
     if (!test_initialization_and_getters() || !test_invalid_initialization_and_outputs() ||
         !test_bus_spy_records_accesses() || !test_reset_sequence() || !test_rdy_holds_reads() ||
-        !test_opcode_table() || !test_documented_opcodes() || !test_fetch_starts_an_instruction() ||
+        !test_opcode_table() || !test_documented_opcodes() || !test_disassembly() ||
+        !test_trace_formatting() || !test_fetch_starts_an_instruction() ||
         !test_nop_completes_in_two_cycles() || !test_rdy_holds_the_nop_dummy_read() ||
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||

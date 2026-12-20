@@ -670,3 +670,140 @@ bool test_documented_opcodes(void) {
     }
     return passed;
 }
+
+/* Disassembles bytes placed at address and compares the text and the length. */
+static bool disassembles(m6502_test_bus_t* spy, const m6502_t* cpu, uint16_t address,
+                         const uint8_t* bytes, uint8_t length, const char* want) {
+    char text[M6502_DISASSEMBLY_SIZE];
+    uint8_t got = 0;
+    uint8_t i;
+
+    for (i = 0; i < length; ++i) {
+        spy->memory[(uint16_t)(address + i)] = bytes[i];
+    }
+    if (m6502_disassemble(cpu, address, text, sizeof text, &got) != M6502_OK || got != length ||
+        strcmp(text, want) != 0) {
+        fprintf(stderr, "disassembly of $%02X: want \"%s\"\n", (unsigned)bytes[0], want);
+        return false;
+    }
+    return true;
+}
+
+bool test_disassembly(void) {
+    static const struct {
+        uint16_t address;
+        uint8_t bytes[3];
+        uint8_t length;
+        const char* text;
+    } cases[] = {
+        { 0x8000, { 0xEA }, 1, "NOP" },
+        { 0x8000, { 0x0A }, 1, "ASL A" },
+        { 0x8000, { 0xA9, 0x10 }, 2, "LDA #$10" },
+        { 0x8000, { 0xA5, 0x10 }, 2, "LDA $10" },
+        { 0x8000, { 0xB5, 0x10 }, 2, "LDA $10,X" },
+        { 0x8000, { 0xB6, 0x10 }, 2, "LDX $10,Y" },
+        { 0x8000, { 0xAD, 0x34, 0x12 }, 3, "LDA $1234" },
+        { 0x8000, { 0xBD, 0x34, 0x12 }, 3, "LDA $1234,X" },
+        { 0x8000, { 0xB9, 0x34, 0x12 }, 3, "LDA $1234,Y" },
+        { 0x8000, { 0x6C, 0x34, 0x12 }, 3, "JMP ($1234)" },
+        { 0x8000, { 0xA1, 0x10 }, 2, "LDA ($10,X)" },
+        { 0x8000, { 0xB1, 0x10 }, 2, "LDA ($10),Y" },
+        { 0x8000, { 0xD0, 0x02 }, 2, "BNE $8004" },
+        { 0x8000, { 0xD0, 0xFE }, 2, "BNE $8000" },
+        { 0xFFFF, { 0xAD, 0x34, 0x12 }, 3, "LDA $1234" }, /* operand wraps to $0000 */
+        { 0x8000, { 0x07, 0x10 }, 2, "*SLO $10" },
+        { 0x8000, { 0xEB, 0x10 }, 2, "*USBC #$10" },
+        { 0x8000, { 0x1A }, 1, "*NOP" },
+        { 0x8000, { 0x02 }, 1, "*KIL ; JAM" },
+        { 0x8000, { 0x93, 0x10 }, 2, "*AHX ($10),Y ; unstable" },
+    };
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_event_t trace[1];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    char text[M6502_DISASSEMBLY_SIZE] = "untouched";
+    uint8_t length = 9;
+    size_t i;
+    int opcode;
+
+    if (!m6502_test_bus_init(&spy, trace, 1)) {
+        return false;
+    }
+    bus = m6502_test_bus_callbacks(&spy);
+    if (m6502_init(&cpu, &bus, NULL) != M6502_OK) {
+        return false;
+    }
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        if (!disassembles(&spy, &cpu, cases[i].address, cases[i].bytes, cases[i].length,
+                          cases[i].text)) {
+            return false;
+        }
+    }
+    /* Every opcode fits the advertised buffer. */
+    for (opcode = 0; opcode < 256; ++opcode) {
+        spy.memory[0x8000] = (uint8_t)opcode;
+        if (m6502_disassemble(&cpu, 0x8000, text, sizeof text, &length) != M6502_OK) {
+            fprintf(stderr, "opcode $%02X does not disassemble\n", (unsigned)opcode);
+            return false;
+        }
+    }
+
+    spy.memory[0x8000] = 0xEA;
+    length = 9;
+    memcpy(text, "untouched", sizeof "untouched");
+    if (m6502_disassemble(&cpu, 0x8000, text, 3, &length) != M6502_ERROR_BUFFER_TOO_SMALL ||
+        m6502_disassemble(&cpu, 0x8000, NULL, sizeof text, &length) != M6502_ERROR_NULL_ARGUMENT ||
+        m6502_disassemble(&cpu, 0x8000, text, sizeof text, NULL) != M6502_ERROR_NULL_ARGUMENT) {
+        return false;
+    }
+    bus.peek = NULL;
+    if (m6502_init(&cpu, &bus, NULL) != M6502_OK ||
+        m6502_disassemble(&cpu, 0x8000, text, sizeof text, &length) != M6502_ERROR_NO_PEEK) {
+        return false;
+    }
+    /* No failure wrote anything, and nothing above used the read callback. */
+    return strcmp(text, "untouched") == 0 && length == 9 && spy.cycles == 0;
+}
+
+bool test_trace_formatting(void) {
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_event_t events[2];
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_t before;
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t result;
+    m6502_trace_t record;
+    char text[M6502_TRACE_SIZE] = "untouched";
+
+    if (!m6502_test_bus_init(&spy, events, 2)) {
+        return false;
+    }
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[0x8000] = 0xA9;
+    if (m6502_init(&cpu, &bus, NULL) != M6502_OK) {
+        return false;
+    }
+    cpu.regs = (m6502_registers_t){ .a = 1, .x = 2, .y = 3, .sp = 0xFD, .p = 0x24, .pc = 0x8000 };
+    if (m6502_tick(&cpu, &cycle, &result) != M6502_OK) {
+        return false;
+    }
+    before = cpu;
+    if (m6502_get_trace(&cpu, &cycle, &record) != M6502_OK ||
+        m6502_format_trace(&record, text, 8) != M6502_ERROR_BUFFER_TOO_SMALL ||
+        strcmp(text, "untouched") != 0 ||
+        m6502_format_trace(&record, text, sizeof text) != M6502_OK ||
+        strcmp(text, "1 R $8000 $A9 OPCODE  PC=8001 A=01 X=02 Y=03 SP=FD P=24 OP=A9 STEP=1 SYNC") !=
+            0 ||
+        memcmp(&before, &cpu, sizeof cpu) != 0 || spy.cycles != 1) {
+        fprintf(stderr, "trace line: %s\n", text);
+        return false;
+    }
+    /* The longest line still fits. */
+    record.cycle.cycle = UINT64_MAX;
+    record.cycle.access = M6502_ACCESS_OPERAND_FETCH;
+    record.cycle.held = true;
+    return m6502_format_trace(&record, text, sizeof text) == M6502_OK &&
+           m6502_format_trace(NULL, text, sizeof text) == M6502_ERROR_NULL_ARGUMENT &&
+           m6502_get_trace(&cpu, NULL, &record) == M6502_ERROR_NULL_ARGUMENT;
+}

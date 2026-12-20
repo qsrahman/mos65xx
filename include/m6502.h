@@ -2,6 +2,7 @@
 #define M6502_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define M6502_DEFAULT_UNSTABLE_MAGIC UINT8_C(0xEE)
@@ -12,7 +13,9 @@ typedef enum {
     M6502_ERROR_NULL_ARGUMENT,
     M6502_ERROR_INVALID_BUS,
     M6502_ERROR_NOT_INITIALIZED,
-    M6502_ERROR_INVALID_STATE
+    M6502_ERROR_INVALID_STATE,
+    M6502_ERROR_NO_PEEK,          // The operation needs the bus's peek callback.
+    M6502_ERROR_BUFFER_TOO_SMALL  // The text does not fit in the caller's buffer.
 } m6502_error_t;
 
 typedef enum {
@@ -234,6 +237,18 @@ typedef struct {
     bool so;             // True if the SO line is asserted.
 } m6502_t;
 
+/* What one cycle did and where it left the CPU; a host can keep these and format them later. */
+typedef struct {
+    m6502_cycle_info_t cycle;
+    m6502_registers_t regs;
+    uint8_t opcode;  // Opcode of the instruction in progress or just finished.
+    uint8_t step;    // Cycles of it completed; 0 when the next cycle fetches.
+} m6502_trace_t;
+
+/* Buffers of these sizes hold any disassembled instruction and any trace line. */
+#define M6502_DISASSEMBLY_SIZE 24
+#define M6502_TRACE_SIZE 128
+
 /* bus, cpu are required; config may be null to select defaults. */
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config);
 
@@ -269,6 +284,18 @@ m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
 m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out);
 m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out);
 m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out);
+
+/*
+ * Writes the instruction at address as text, such as "LDA ($10),Y", and its length in bytes.
+ * Undocumented opcodes start with '*'. Reads only through peek, never read.
+ */
+m6502_error_t m6502_disassemble(const m6502_t* cpu, uint16_t address, char* out, size_t size,
+                                uint8_t* length_out);
+
+/* Call after m6502_tick with the cycle it reported. */
+m6502_error_t m6502_get_trace(const m6502_t* cpu, const m6502_cycle_info_t* cycle,
+                              m6502_trace_t* out);
+m6502_error_t m6502_format_trace(const m6502_trace_t* trace, char* out, size_t size);
 
 /* Returns read-only metadata for every opcode byte. */
 const m6502_opcode_info_t* m6502_get_opcode_info(uint8_t opcode);

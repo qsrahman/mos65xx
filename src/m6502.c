@@ -160,20 +160,6 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     return M6502_TICK_PROGRESS;
 }
 
-/*
- * NOP has nothing to execute, but the NMOS part still reads the byte after the opcode and discards
- * it, leaving PC there so that the same byte is fetched next.
- */
-static m6502_tick_result_t tick_nop(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
-    uint8_t discarded;
-
-    if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
-        return M6502_TICK_PROGRESS;
-    }
-    cpu->step = 0;
-    return M6502_TICK_INSTRUCTION_COMPLETE;
-}
-
 /* Loads and most other results set Z and N from the value and leave every other flag alone. */
 static void set_nz(m6502_t* cpu, uint8_t value) {
     uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0x82));
@@ -552,14 +538,82 @@ static m6502_tick_result_t tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_
     return M6502_TICK_PROGRESS;
 }
 
-/* The shifts and rotates on A spend their second cycle like NOP and change A during it. */
-static m6502_tick_result_t tick_accumulator(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+/* The instructions with no operand, other than the stack and interrupt ones. */
+static void execute_implied(m6502_t* cpu) {
+    m6502_registers_t* regs = &cpu->regs;
+
+    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+        case M6502_OP_TAX:
+            set_nz(cpu, regs->x = regs->a);
+            break;
+        case M6502_OP_TAY:
+            set_nz(cpu, regs->y = regs->a);
+            break;
+        case M6502_OP_TXA:
+            set_nz(cpu, regs->a = regs->x);
+            break;
+        case M6502_OP_TYA:
+            set_nz(cpu, regs->a = regs->y);
+            break;
+        case M6502_OP_TSX:
+            set_nz(cpu, regs->x = regs->sp);
+            break;
+        case M6502_OP_TXS:
+            regs->sp = regs->x; /* The one transfer that leaves the flags alone. */
+            break;
+        case M6502_OP_INX:
+            set_nz(cpu, ++regs->x);
+            break;
+        case M6502_OP_INY:
+            set_nz(cpu, ++regs->y);
+            break;
+        case M6502_OP_DEX:
+            set_nz(cpu, --regs->x);
+            break;
+        case M6502_OP_DEY:
+            set_nz(cpu, --regs->y);
+            break;
+        case M6502_OP_CLC:
+            regs->p &= 0xFEU;
+            break;
+        case M6502_OP_SEC:
+            regs->p |= 0x01U;
+            break;
+        case M6502_OP_CLI:
+            regs->p &= 0xFBU;
+            break;
+        case M6502_OP_SEI:
+            regs->p |= 0x04U;
+            break;
+        case M6502_OP_CLD:
+            regs->p &= 0xF7U;
+            break;
+        case M6502_OP_SED:
+            regs->p |= 0x08U;
+            break;
+        case M6502_OP_CLV:
+            regs->p &= 0xBFU;
+            break;
+        default:
+            break; /* NOP */
+    }
+}
+
+/*
+ * An implied or accumulator instruction has no operand, but the NMOS part still reads the byte
+ * after the opcode and discards it, leaving PC there so that the same byte is fetched next.
+ */
+static m6502_tick_result_t tick_implied(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t discarded;
 
     if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
         return M6502_TICK_PROGRESS;
     }
-    cpu->regs.a = execute_modify(cpu, cpu->regs.a);
+    if (m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ACCUMULATOR) {
+        cpu->regs.a = execute_modify(cpu, cpu->regs.a);
+    } else {
+        execute_implied(cpu);
+    }
     cpu->step = 0;
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
@@ -778,13 +832,28 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
             *result_out = tick_branch(cpu, cycle_out);
             break;
         case 0x0A:
+        case 0x18:
         case 0x2A:
+        case 0x38:
         case 0x4A:
+        case 0x58:
         case 0x6A:
-            *result_out = tick_accumulator(cpu, cycle_out);
-            break;
+        case 0x78:
+        case 0x88:
+        case 0x8A:
+        case 0x98:
+        case 0x9A:
+        case 0xA8:
+        case 0xAA:
+        case 0xB8:
+        case 0xBA:
+        case 0xC8:
+        case 0xCA:
+        case 0xD8:
+        case 0xE8:
         case 0xEA:
-            *result_out = tick_nop(cpu, cycle_out);
+        case 0xF8:
+            *result_out = tick_implied(cpu, cycle_out);
             break;
         default:
             return M6502_ERROR_INVALID_STATE;

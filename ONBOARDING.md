@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, and `NOP`. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate loads, logic operations and compares, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, and the implied instructions. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -25,8 +25,7 @@ m6502_tick
         (zero page,X)        → tick_indexed_indirect (from cycle 2)
         (zero page),Y        → tick_indirect_indexed (from cycle 2)
         branches             → tick_branch           (cycles 2 to 4)
-        shifts on A          → tick_accumulator      (cycle 2)
-        NOP $EA              → tick_nop              (cycle 2)
+        implied, shifts on A → tick_implied          (cycle 2)
         anything else        → M6502_ERROR_INVALID_STATE
                                   every tick_* reads through read_cycle
                                   and writes through write_cycle
@@ -198,15 +197,6 @@ I is set even if RDY holds the first cycle. PC changes only once both vector byt
 
 The first cycle of every instruction: reads the opcode at PC. If not held, it remembers the opcode, advances PC and sets `step = 1`. It does not decode anything; the next tick does.
 
-### `tick_nop`
-
-Cycle 2 of `NOP`. The chip still reads the byte after the opcode, then throws it away. PC is not advanced, so that byte is fetched again as the next opcode.
-
-```text
-$8000: EA   tick 1: fetch, PC → $8001
-$8001: ..   tick 2: dummy read, PC stays $8001 → complete
-```
-
 ### `set_nz`
 
 Updates N and Z from a result and leaves the other six flags alone. `~$82` clears bits 7 and 1; Z is set if the value is 0; bit 7 of the value is copied straight into N.
@@ -359,9 +349,18 @@ $1223: ..   tick 5: dummy read, the carry is still missing
 $1323: 80   tick 6: data read → complete
 ```
 
-### `tick_accumulator`
+### `execute_implied`
 
-Cycle 2 of a shift or rotate on A: a dummy read at PC, like `NOP`, then `execute_modify` on A.
+What the operand-less instructions do: the transfers, `INX`, `INY`, `DEX`, `DEY` and the flag set and clear instructions. All of them set N and Z from the result except `TXS` and the flag instructions. `NOP` does nothing.
+
+### `tick_implied`
+
+Cycle 2 of an implied or accumulator instruction. The chip still reads the byte after the opcode, then throws it away; PC is not advanced, so that byte is fetched again as the next opcode. A shift or rotate on A then goes to `execute_modify`, everything else to `execute_implied`.
+
+```text
+$8000: EA   tick 1: fetch, PC → $8001
+$8001: ..   tick 2: dummy read, PC stays $8001 → complete
+```
 
 ### `branch_taken`
 
@@ -514,6 +513,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_memory_modify` | All 24 memory read-modify-write opcodes, including both writes |
 | `test_accumulator_modify` | The four shifts and rotates on A |
 | `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
+| `test_implied_instructions` | Trace, registers and flags for the 18 implied opcodes |
 | `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
 | `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |

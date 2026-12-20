@@ -1385,8 +1385,8 @@ static void expect_cycle(m6502_test_bus_event_t* trace, size_t* count, uint16_t 
 static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t written,
                         m6502_registers_t start, m6502_registers_t want) {
     const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
-    const bool modify = info->op != M6502_OP_STA && info->op != M6502_OP_STX &&
-                        info->op != M6502_OP_STY;
+    const bool modify =
+        info->op != M6502_OP_STA && info->op != M6502_OP_STX && info->op != M6502_OP_STY;
     const uint16_t far = (uint16_t)(0x12FFU + side);
     const uint8_t near = (uint8_t)(0xFFU + side);
     uint8_t operand[2] = { 0, 0 };
@@ -1427,7 +1427,8 @@ static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t writ
         case M6502_ADDRESSING_ABSOLUTE_X:
         case M6502_ADDRESSING_ABSOLUTE_Y:
             effective = far;
-            base = (uint16_t)(far - (info->mode == M6502_ADDRESSING_ABSOLUTE_X ? start.x : start.y));
+            base =
+                (uint16_t)(far - (info->mode == M6502_ADDRESSING_ABSOLUTE_X ? start.x : start.y));
             fixes_page = true;
             break;
         case M6502_ADDRESSING_INDEXED_INDIRECT:
@@ -1470,8 +1471,7 @@ static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t writ
         expect_cycle(expected, &cycles, (uint16_t)(0x8001 + i), operand[i], M6502_BUS_READ,
                      M6502_ACCESS_OPERAND_FETCH);
     }
-    if (info->mode == M6502_ADDRESSING_ZERO_PAGE_X ||
-        info->mode == M6502_ADDRESSING_ZERO_PAGE_Y ||
+    if (info->mode == M6502_ADDRESSING_ZERO_PAGE_X || info->mode == M6502_ADDRESSING_ZERO_PAGE_Y ||
         info->mode == M6502_ADDRESSING_INDEXED_INDIRECT) {
         expect_cycle(expected, &cycles, operand[0], spy.memory[operand[0]], M6502_BUS_READ,
                      M6502_ACCESS_DUMMY);
@@ -1671,6 +1671,71 @@ static bool test_rdy_holds_reads_but_not_writes(void) {
     return true;
 }
 
+static bool test_implied_instructions(void) {
+    /*
+     * Registers before and after. N and Z start opposite to the result where an instruction sets
+     * them, and the flag instructions start with every other flag set.
+     */
+    const struct {
+        uint8_t opcode;
+        uint8_t a, x, y, sp, p;
+        uint8_t a_after, x_after, y_after, sp_after, p_after;
+    } cases[] = {
+        /* TAX, TAY, TXA, TYA */
+        { 0xAA, 0x80, 0x22, 0x33, 0x44, 0x26, 0x80, 0x80, 0x33, 0x44, 0xA4 },
+        { 0xA8, 0x00, 0x22, 0x33, 0x44, 0xA4, 0x00, 0x22, 0x00, 0x44, 0x26 },
+        { 0x8A, 0x55, 0x00, 0x33, 0x44, 0xA4, 0x00, 0x00, 0x33, 0x44, 0x26 },
+        { 0x98, 0x55, 0x22, 0x80, 0x44, 0x26, 0x80, 0x22, 0x80, 0x44, 0xA4 },
+        /* TSX sets N and Z; TXS does not */
+        { 0xBA, 0x55, 0x22, 0x33, 0x80, 0x26, 0x55, 0x80, 0x33, 0x80, 0xA4 },
+        { 0x9A, 0x55, 0x00, 0x33, 0x44, 0xA4, 0x55, 0x00, 0x33, 0x00, 0xA4 },
+        /* INX, INY, DEX, DEY, with wraps; C stays set */
+        { 0xE8, 0x55, 0xFF, 0x33, 0x44, 0xA5, 0x55, 0x00, 0x33, 0x44, 0x27 },
+        { 0xC8, 0x55, 0x22, 0x7F, 0x44, 0x27, 0x55, 0x22, 0x80, 0x44, 0xA5 },
+        { 0xCA, 0x55, 0x00, 0x33, 0x44, 0x27, 0x55, 0xFF, 0x33, 0x44, 0xA5 },
+        { 0x88, 0x55, 0x22, 0x01, 0x44, 0xA5, 0x55, 0x22, 0x00, 0x44, 0x27 },
+        /* CLC, SEC, CLI, SEI, CLD, SED, CLV */
+        { 0x18, 0x55, 0x22, 0x33, 0x44, 0xEF, 0x55, 0x22, 0x33, 0x44, 0xEE },
+        { 0x38, 0x55, 0x22, 0x33, 0x44, 0xEE, 0x55, 0x22, 0x33, 0x44, 0xEF },
+        { 0x58, 0x55, 0x22, 0x33, 0x44, 0xEF, 0x55, 0x22, 0x33, 0x44, 0xEB },
+        { 0x78, 0x55, 0x22, 0x33, 0x44, 0xEB, 0x55, 0x22, 0x33, 0x44, 0xEF },
+        { 0xD8, 0x55, 0x22, 0x33, 0x44, 0xEF, 0x55, 0x22, 0x33, 0x44, 0xE7 },
+        { 0xF8, 0x55, 0x22, 0x33, 0x44, 0xE7, 0x55, 0x22, 0x33, 0x44, 0xEF },
+        { 0xB8, 0x55, 0x22, 0x33, 0x44, 0xEF, 0x55, 0x22, 0x33, 0x44, 0xAF },
+        /* NOP */
+        { 0xEA, 0x55, 0x22, 0x33, 0x44, 0xEF, 0x55, 0x22, 0x33, 0x44, 0xEF },
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof cases / sizeof cases[0]; ++i) {
+        m6502_test_bus_t spy;
+        m6502_test_bus_event_t trace[2];
+        m6502_bus_t bus;
+        m6502_t cpu;
+        m6502_step_result_t step;
+
+        CHECK(m6502_test_bus_init(&spy, trace, 2));
+        bus = m6502_test_bus_callbacks(&spy);
+        spy.memory[UINT16_C(0x8000)] = cases[i].opcode;
+        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+        cpu.regs = immediate_start(cases[i].p);
+        cpu.regs.a = cases[i].a;
+        cpu.regs.x = cases[i].x;
+        cpu.regs.y = cases[i].y;
+        cpu.regs.sp = cases[i].sp;
+
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 2);
+        CHECK(spy.trace_count == 2 && !spy.overflow);
+        CHECK(trace[0].access == M6502_ACCESS_OPCODE_FETCH && trace[0].sync);
+        CHECK(trace[1].addr == UINT16_C(0x8001) && trace[1].access == M6502_ACCESS_DUMMY);
+        CHECK(trace[1].rw == M6502_BUS_READ && !trace[1].sync);
+        CHECK(cpu.regs.a == cases[i].a_after && cpu.regs.x == cases[i].x_after);
+        CHECK(cpu.regs.y == cases[i].y_after && cpu.regs.sp == cases[i].sp_after);
+        CHECK(cpu.regs.p == cases[i].p_after && cpu.regs.pc == UINT16_C(0x8001));
+    }
+    return true;
+}
+
 static bool test_rdy_holds_the_zeropage_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[5];
@@ -1824,13 +1889,14 @@ int main(void) {
         !test_run_consumes_exactly_the_budget() || !test_step_stops_at_boundaries() ||
         !test_wrapper_errors_leave_outputs() || !test_immediate_loads() ||
         !test_rdy_holds_the_operand_fetch() || !test_memory_loads() || !test_logic() ||
-        !test_compares() || !test_stores() || !test_memory_modify() ||
-        !test_accumulator_modify() || !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() || !test_branch_offsets() ||
-        !test_rdy_holds_the_branch_reads() || !test_branch_page_crossing() ||
-        !test_documented_memory_operations_are_complete() || !test_bit() ||
-        !test_rdy_holds_the_zeropage_reads() || !test_rdy_holds_the_absolute_reads() ||
-        !test_indexed_loads() || !test_indirect_lda() || !test_indexed_reads_at_page_boundaries() ||
-        !test_rdy_holds_the_indexed_reads()) {
+        !test_compares() || !test_implied_instructions() || !test_stores() ||
+        !test_memory_modify() || !test_accumulator_modify() ||
+        !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
+        !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||
+        !test_branch_page_crossing() || !test_documented_memory_operations_are_complete() ||
+        !test_bit() || !test_rdy_holds_the_zeropage_reads() ||
+        !test_rdy_holds_the_absolute_reads() || !test_indexed_loads() || !test_indirect_lda() ||
+        !test_indexed_reads_at_page_boundaries() || !test_rdy_holds_the_indexed_reads()) {
         return 1;
     }
     return 0;

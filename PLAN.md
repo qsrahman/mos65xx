@@ -112,12 +112,12 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
 
 ### 6. Arithmetic and implied instructions
 
-- [ ] **6.1 — Register transfers and flags:** Implement transfer, register increment/decrement, flag set/clear, and official `NOP` operations with implied-cycle reads.
+- [x] **6.1 — Register transfers and flags:** Implement transfer, register increment/decrement, flag set/clear, and official `NOP` operations with implied-cycle reads.
   **Gate:** Every encoding has semantic and bus-cycle coverage.
-  - [ ] **6.1.1** TAX, TAY, TXA and TYA (`$AA $A8 $8A $98`).
-  - [ ] **6.1.2** TSX and TXS (`$BA $9A`).
-  - [ ] **6.1.3** INX, INY, DEX and DEY (`$E8 $C8 $CA $88`).
-  - [ ] **6.1.4** Flag set and clear instructions (`$18 $38 $58 $78 $D8 $F8 $B8`).
+  - [x] **6.1.1** TAX, TAY, TXA and TYA (`$AA $A8 $8A $98`).
+  - [x] **6.1.2** TSX and TXS (`$BA $9A`).
+  - [x] **6.1.3** INX, INY, DEX and DEY (`$E8 $C8 $CA $88`).
+  - [x] **6.1.4** Flag set and clear instructions (`$18 $38 $58 $78 $D8 $F8 $B8`).
 - [ ] **6.2 — Binary ADC/SBC:** Implement binary arithmetic and comparison edge cases, preserving unrelated status bits.
   **Gate:** Focused tests cover carry, borrow, overflow, and N/Z.
   - [ ] **6.2.1** Binary ADC immediate (`$69`).

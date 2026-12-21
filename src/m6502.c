@@ -16,6 +16,7 @@ m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_confi
         .bus = *bus,
         .config.unstable_magic =
             config == NULL ? M6502_DEFAULT_UNSTABLE_MAGIC : config->unstable_magic,
+        .config.quiet_held_reads = config != NULL && config->quiet_held_reads,
         .regs.p = UINT8_C(0x24),
         .rdy = true,
         .initialized = true,
@@ -49,6 +50,7 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     // Registers keep their values and the input lines stay as the host is driving them.
     cpu->jammed = false;
     cpu->high_fixed = false;
+    cpu->mask_lost = false;
     cpu->held = false;
     cpu->so_blocked = false;
     cpu->interrupting = false;
@@ -78,7 +80,10 @@ static uint8_t normalized_status(uint8_t status) {
  */
 static bool read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
                        m6502_cycle_info_t* cycle_out, uint8_t* data) {
-    *data = cpu->bus.read(cpu->bus.context, addr, access);
+    /* A quiet CPU makes no access in a held cycle; the caller ignores the data of one anyway. */
+    *data = cpu->rdy || !cpu->config.quiet_held_reads
+                ? cpu->bus.read(cpu->bus.context, addr, access)
+                : UINT8_C(0);
 
     cpu->cycles += UINT64_C(1);
     cpu->held = !cpu->rdy;
@@ -189,6 +194,7 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
             return M6502_TICK_PROGRESS;
         }
         cpu->opcode = opcode;
+        cpu->mask_lost = false;
         cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
         cpu->step = 1;
         if (m6502_get_opcode_info(opcode)->op == M6502_OP_KIL) {
@@ -562,11 +568,14 @@ static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     if (m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_TAS) {
         cpu->regs.sp = value;
     }
-    value &= (uint8_t)((cpu->base >> 8) + 1U);
+    const uint8_t masked = (uint8_t)(value & (uint8_t)((cpu->base >> 8) + 1U));
+
     if (((cpu->base ^ cpu->addr) & 0xFF00U) != 0) {
-        cpu->addr = (uint16_t)(((unsigned)value << 8) | (cpu->addr & 0x00FFU));
+        cpu->addr = (uint16_t)(((unsigned)masked << 8) | (cpu->addr & 0x00FFU));
     }
-    write_cycle(cpu, cpu->addr, value, M6502_ACCESS_DATA, cycle_out);
+    /* RDY held the read before: the addition has settled by now, and the value goes out whole. */
+    write_cycle(cpu, cpu->addr, cpu->mask_lost ? value : masked, M6502_ACCESS_DATA, cycle_out);
+    cpu->mask_lost = false;
 }
 
 static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
@@ -709,6 +718,7 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
         cpu->high_fixed = false;
     } else {
         cpu->high_fixed = provisional != cpu->addr;
+        cpu->mask_lost = true;
     }
     return M6502_TICK_PROGRESS;
 }
@@ -1484,8 +1494,8 @@ m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted) {
         return error;
     }
 
-    /* NMI is edge-triggered. Edges during reset are dropped, not queued (SPECS 11.2). */
-    if (asserted && !cpu->nmi && !cpu->reset_pending) {
+    /* NMI is edge-triggered. An edge before reset's seventh cycle is dropped (SPECS 11.2). */
+    if (asserted && !cpu->nmi && !(cpu->reset_pending && cpu->step < 6)) {
         cpu->nmi_pending = true;
     }
     cpu->nmi = asserted;
@@ -1511,6 +1521,105 @@ m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
         cpu->so_edge = true;
     }
     cpu->so = asserted;
+    return M6502_OK;
+}
+
+m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
+    m6502_error_t error = validate_call(cpu, out);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+    *out = (m6502_snapshot_t){
+        .regs = cpu->regs,
+        .cycles = cpu->cycles,
+        .addr = cpu->addr,
+        .base = cpu->base,
+        .opcode = cpu->opcode,
+        .step = cpu->step,
+        .data = cpu->data,
+        .jammed = cpu->jammed,
+        .high_fixed = cpu->high_fixed,
+        .mask_lost = cpu->mask_lost,
+        .held = cpu->held,
+        .so_edge = cpu->so_edge,
+        .so_blocked = cpu->so_blocked,
+        .interrupting = cpu->interrupting,
+        .irq_seen = cpu->irq_seen,
+        .irq_due = cpu->irq_due,
+        .nmi_seen = cpu->nmi_seen,
+        .nmi_due = cpu->nmi_due,
+        .reset_pending = cpu->reset_pending,
+        .irq = cpu->irq,
+        .nmi = cpu->nmi,
+        .nmi_pending = cpu->nmi_pending,
+        .rdy = cpu->rdy,
+        .so = cpu->so,
+    };
+    return M6502_OK;
+}
+
+/*
+ * What a CPU can be in: a step its sequence has (reset 0-6, a jam 1-5, otherwise below the
+ * opcode's longest run), status with U set and B clear, and no jam while resetting. The rest are
+ * free: addresses, data and the flags can be anything.
+ */
+m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot) {
+    const m6502_opcode_info_t* info;
+    bool step_exists;
+
+    if (snapshot == NULL) {
+        return M6502_ERROR_NULL_ARGUMENT;
+    }
+    info = m6502_get_opcode_info(snapshot->opcode);
+    if (snapshot->reset_pending) {
+        step_exists = !snapshot->jammed && snapshot->step <= 6;
+    } else if (snapshot->jammed) {
+        step_exists = info->op == M6502_OP_KIL && snapshot->step >= 1 && snapshot->step <= 5;
+    } else {
+        step_exists = snapshot->step < info->max_cycles;
+    }
+    if (!step_exists || snapshot->regs.p != normalized_status(snapshot->regs.p) ||
+        (snapshot->interrupting && snapshot->opcode != 0x00)) {
+        return M6502_ERROR_INVALID_SNAPSHOT;
+    }
+    return M6502_OK;
+}
+
+m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot) {
+    m6502_error_t error = validate_call(cpu, snapshot);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+    error = m6502_check_snapshot(snapshot);
+    if (error != M6502_OK) {
+        return error;
+    }
+    cpu->regs = snapshot->regs;
+    cpu->cycles = snapshot->cycles;
+    cpu->addr = snapshot->addr;
+    cpu->base = snapshot->base;
+    cpu->opcode = snapshot->opcode;
+    cpu->step = snapshot->step;
+    cpu->data = snapshot->data;
+    cpu->jammed = snapshot->jammed;
+    cpu->high_fixed = snapshot->high_fixed;
+    cpu->mask_lost = snapshot->mask_lost;
+    cpu->held = snapshot->held;
+    cpu->so_edge = snapshot->so_edge;
+    cpu->so_blocked = snapshot->so_blocked;
+    cpu->interrupting = snapshot->interrupting;
+    cpu->irq_seen = snapshot->irq_seen;
+    cpu->irq_due = snapshot->irq_due;
+    cpu->nmi_seen = snapshot->nmi_seen;
+    cpu->nmi_due = snapshot->nmi_due;
+    cpu->reset_pending = snapshot->reset_pending;
+    cpu->irq = snapshot->irq;
+    cpu->nmi = snapshot->nmi;
+    cpu->nmi_pending = snapshot->nmi_pending;
+    cpu->rdy = snapshot->rdy;
+    cpu->so = snapshot->so;
     return M6502_OK;
 }
 

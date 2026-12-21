@@ -25,7 +25,7 @@ This document defines processor behavior and API requirements. `PLAN.md` guides 
 For this project, **cycle-accurate** means *CPU bus-cycle accurate* for the selected NMOS 6502 profile:
 
 - One call to `m6502_tick` on a valid initialized CPU advances exactly one CPU clock cycle and performs exactly one externally visible bus read or bus write.
-- Reset cycles, RDY-held read cycles, and the locked JAM bus state are bus cycles too; they do not silently become callback-free idle cycles.
+- Reset cycles, RDY-held read cycles, and the locked JAM bus state are bus cycles too; they do not silently become callback-free idle cycles, unless the host opts in with `quiet_held_reads` (§8.5), which skips the read callback of a held cycle and nothing else.
 - The bus operation occurs at the correct address and in the correct order.
 - Dummy reads and writes are real bus operations and must reach the host bus callbacks. They are not optimized away.
 - A read-modify-write instruction exposes both writes: the old value is written back, followed by the modified value.
@@ -157,7 +157,7 @@ For `AHX`, `TAS`, `SHX`, and `SHY`, use this canonical deterministic model. Let 
 - `SHX`: `value = X & mask`.
 - `SHY`: `value = Y & mask`.
 
-If indexing crosses a page boundary, the canonical profile uses `(value << 8) | L` as the write address (the high byte is corrupted by the value); otherwise use the normal effective address. The instruction's dummy read and final write still occur on their specified cycles. This is a deterministic emulator convention for the selected profile; reference the test corpus and document the known physical-chip variation. Do not infer the behavior from a generic `STA` implementation.
+If indexing crosses a page boundary, the canonical profile uses `(value << 8) | L` as the write address (the high byte is corrupted by the masked value); otherwise use the normal effective address. If RDY held the dummy read before the write for at least one tick, the chip's addition has settled: the mask is not applied and the value is stored whole (`A & X`, `SP`, `X` or `Y`), while the address is formed as above. This follows the `perfect6502` netlist. The instruction's dummy read and final write still occur on their specified cycles. This is a deterministic emulator convention for the selected profile; reference the test corpus and document the known physical-chip variation. Do not infer the behavior from a generic `STA` implementation.
 
 The four high-byte stores preserve flags. Falstad's Visual6502-derived analysis describes the bus behavior behind XAA/LXA and LAS; the formulas above are deterministic profile choices, not claims about every physical die. Testing and reference policy are in §16.
 
@@ -243,7 +243,7 @@ Power-on values of several NMOS 6502 registers are not a portable hardware guara
 
 `m6502_reset` shall schedule or restart the NMOS reset sequence; it shall not read the reset vector immediately. The API abstracts the external RES pin's assertion/release interval and starts the seven-cycle sequence on the next tick. With RDY ready, those seven ticks are: two dummy reads at the current PC, three stack-page dummy reads at `$0100 | SP` with SP decremented after each read, then separate reads of `$FFFC` and `$FFFD`. RDY may extend the elapsed tick count by holding a reset read cycle, as specified in §11.5. The first reset tick sets I and preserves D, A, X, Y, C, N, V, and Z; the software-visible U/B representation remains normalized as specified in §6.2. Starting from deterministic SP `$00`, the stack-page reads are `$0100`, `$01FF`, and `$01FE`, leaving SP `$FD`.
 
-A reset request exits JAM state, clears the pending NMI latch, and begins or restarts the seven-cycle reset sequence. For this API profile, new NMI edges while the reset sequence is active are not queued; the host must present a new edge after reset completes. Do not emulate reset as an instantaneous vector assignment.
+A reset request exits JAM state, clears the pending NMI latch, and begins or restarts the seven-cycle reset sequence. New NMI edges before the sequence's seventh cycle are not queued (§11.2). Do not emulate reset as an instantaneous vector assignment.
 
 ## 7. Memory bus and per-cycle integration
 
@@ -333,7 +333,7 @@ The API should expose a small `m6502_cycle_info_t` snapshot for the cycle just e
 - Access kind.
 - Whether the cycle is an opcode-fetch/SYNC cycle.
 - Whether the cycle was held by RDY (`ready=false`).
-- JAM cycles are identified by their access/result metadata and RDY-held cycles by the held indicator; each still performs a read callback.
+- JAM cycles are identified by their access/result metadata and RDY-held cycles by the held indicator; each still performs a read callback unless `quiet_held_reads` is set.
 
 This structure is diagnostic; the host should not need to decode it to make the CPU run. `m6502_tick` may return an enum indicating normal progress, instruction completion, reset completion, IRQ or NMI entry completion, or JAM, but it must always account for exactly one elapsed CPU cycle when called on a valid initialized CPU.
 
@@ -355,7 +355,8 @@ Expected public types:
 
 - `m6502_t`: caller-owned CPU instance/state.
 - `m6502_bus_t`: caller-provided memory callbacks and context.
-- `m6502_config_t`: compatibility settings including `unstable_magic`.
+- `m6502_config_t`: compatibility settings: `unstable_magic`, and `quiet_held_reads`, off by default, which makes a cycle that RDY holds skip its read callback (its cycle information still reports held, with data 0) for hosts where another device owns the bus then.
+- `m6502_snapshot_t`: the CPU's whole state, including a state in the middle of an instruction, for saving and restoring it at any cycle.
 - `m6502_registers_t`: register snapshot/view.
 - `m6502_cycle_info_t`: per-cycle bus trace information.
 - `m6502_tick_result_t`: per-tick status.
@@ -400,8 +401,13 @@ m6502_error_t m6502_get_registers(
 m6502_error_t m6502_get_status(const m6502_t *cpu, uint8_t *out);
 m6502_error_t m6502_get_cycle_count(const m6502_t *cpu, uint64_t *out);
 m6502_error_t m6502_is_jammed(const m6502_t *cpu, bool *out);
+m6502_error_t m6502_get_snapshot(const m6502_t *cpu, m6502_snapshot_t *out);
+m6502_error_t m6502_set_snapshot(m6502_t *cpu, const m6502_snapshot_t *snapshot);
+m6502_error_t m6502_check_snapshot(const m6502_snapshot_t *snapshot);
 const m6502_opcode_info_t *m6502_get_opcode_info(uint8_t opcode);
 ```
+
+A snapshot holds the registers, the cycle count, the line levels and the sequencing state, but not the bus, the config or the memory, which are the host's. Restoring one taken from the same library version continues exactly where the CPU was. `m6502_set_snapshot` and `m6502_check_snapshot` return `M6502_ERROR_INVALID_SNAPSHOT`, and the former changes nothing, for a state the CPU cannot be in: a step its sequence does not have, status bits that cannot be set, or a jam during reset. Every state they accept runs without an error.
 
 The exact public state layout is an API design decision for Phase 1. Prefer a caller-allocated state type with no heap allocation. Do not add mutable global CPU state.
 
@@ -539,7 +545,7 @@ Canonical NMI clarification:
 - If NMI wins a pending IRQ/BRK entry before vector-low selection, it replaces the IRQ/BRK vector with `$FFFA/$FFFB` while preserving the original stack push sequence.
 - The vector-low read is the hijack boundary. An NMI edge after vector-low selection is too late to change the current vector. If the line remains active after the high-vector read, the event is re-latched and serviced after the handler's first instruction; if it is no longer active, that late edge may be lost. Test both sides of the boundary.
 - Counting the cycles of BRK, IRQ and NMI entry from 1: an edge in cycles 1–4 takes over a BRK or IRQ; an edge in cycles 5 or 6 of an entry going to `$FFFE` is kept only if the line is still active in the first cycle 7; an entry going to `$FFFA` loses every new edge through cycle 6. NMI is not polled in cycles 5 and 6, so the handler's first instruction runs unless RDY holds cycle 7.
-- Reset clears the pending NMI latch. Edges occurring during reset are ignored until the reset vector has completed; then subsequent qualifying edges are latched normally.
+- Reset clears the pending NMI latch. An edge before the seventh reset cycle is dropped; one presented from the seventh cycle on (a tick that RDY holds keeps its number) is latched and serviced after the first instruction. This follows the `perfect6502` netlist.
 
 ### 11.3 BRK
 
@@ -558,13 +564,13 @@ See §6.4 for reset timing, bus sequence, register effects, and API boundaries.
 
 ### 11.5 RDY and SO
 
-When `ready=false` (physical RDY low), repeat the current read callback without advancing its micro-operation; count each held tick. One case differs: when the held read is made before a carry has reached the high byte of its address, the high byte is fixed during that held tick. This applies to the first indexed read of a page-crossing load, the same read of an indexed store or read-modify-write that crosses a page, and the last cycle of a branch crossing forward into the next page. Later ticks, held or not, read the corrected address; the discarded read is still made there once RDY is high, so the number of cycles is unchanged. A branch crossing backward repeats its wrong-page read unchanged. Do not stall writes. Reset reads follow the same rule (§6.4). SO sets V on a falling edge; a rising edge does not clear it. Test both lines at cycle boundaries.
+When `ready=false` (physical RDY low), repeat the current read callback without advancing its micro-operation; count each held tick. One case differs: when the held read is made before a carry has reached the high byte of its address, the high byte is fixed during that held tick. This applies to the first indexed read of a page-crossing load, the same read of an indexed store or read-modify-write that crosses a page, and the last cycle of a branch crossing forward into the next page. Later ticks, held or not, read the corrected address; the discarded read is still made there once RDY is high, so the number of cycles is unchanged. A branch crossing backward repeats its wrong-page read unchanged. Do not stall writes. With `quiet_held_reads` the held read's callback is not called; everything else here is unchanged. Reset reads follow the same rule (§6.4). SO sets V on a falling edge; a rising edge does not clear it. Test both lines at cycle boundaries.
 
 `asserted` is the low level of the SO pin, so the edge is a change from not asserted to asserted. An edge given before a tick sets V after that tick's work, so the next tick is the first to see it; it costs no cycle and RDY does not delay it. The edge is lost in the tick in which an instruction writes V. After `ADC`, `SBC` and `CLV` it is also lost in the following opcode fetch; after `CLV`, if RDY holds that fetch, in every held tick and the tick that completes it.
 
 ### 11.6 Reference basis
 
-The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual, and the high-byte fix during a held read follows the `perfect6502` netlist (commit `09fc542877a84318291aa42dab143a3e2c3db974`). The JAM bus sequence in §10.7 follows the SingleStepTests `6502/v1` vectors (commit `2f6980a2d95757486c7bee24355c360e40e2a224`), which agree with Falstad's Visual6502-derived analysis that the locked bus settles on `$FFFF`; that analysis does not list the earlier cycles; the netlist comparison confirms them. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`; the late-edge, held-cycle and two-poll rules of §11.1–§11.2 were measured on the `perfect6502` netlist at that commit, as were the SO timing rules of §11.5. This API specifies cycle-level, not half-cycle, timing. NMI behavior during reset is an explicit profile choice, not a universal hardware claim.
+The reset contract in §6.4 follows the MOS MCS6500 Family Programming Manual; the API omits surrounding startup cycles shown in the Visual6502-derived trace. RDY behavior follows the MCS6500 Hardware Manual, and the high-byte fix during a held read follows the `perfect6502` netlist (commit `09fc542877a84318291aa42dab143a3e2c3db974`). The JAM bus sequence in §10.7 follows the SingleStepTests `6502/v1` vectors (commit `2f6980a2d95757486c7bee24355c360e40e2a224`), which agree with Falstad's Visual6502-derived analysis that the locked bus settles on `$FFFF`; that analysis does not list the earlier cycles; the netlist comparison confirms them. Interrupt polling and vector hijacking follow Peddle, cross-checked against Visual6502 and `perfect6502`; the late-edge, held-cycle and two-poll rules of §11.1–§11.2 were measured on the `perfect6502` netlist at that commit, as were the SO timing rules of §11.5. This API specifies cycle-level, not half-cycle, timing. The NMI rule during reset, and the mask lost after an RDY stall in §4.5, were measured on the same netlist.
 
 ## 12. Opcode metadata
 

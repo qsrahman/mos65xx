@@ -50,6 +50,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/test_main.c` | API and bus-trace tests, and the test program's `main` |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
+| `tests/test_snapshot.c` | Snapshots taken at every cycle of random programs and restored into a second CPU, rejected snapshots, random accepted ones run under the sanitizers, and `quiet_held_reads` |
 | `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every opcode but the JAMs |
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
@@ -78,6 +79,7 @@ What every API call returns. It says whether the **call** worked, not what the C
 | `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; only a corrupted `step` causes this |
 | `M6502_ERROR_NO_PEEK` | The call needs the bus's `peek` callback and it is null |
 | `M6502_ERROR_BUFFER_TOO_SMALL` | The text does not fit the caller's buffer |
+| `M6502_ERROR_INVALID_SNAPSHOT` | The snapshot holds a state the CPU cannot be in |
 
 ### `m6502_access_kind_t`
 
@@ -93,7 +95,7 @@ The three callbacks plus `context`, a pointer of your own that is handed back to
 
 ### `m6502_config_t`
 
-Settings chosen at start-up. Only `unstable_magic` (see above).
+Settings chosen at start-up: `unstable_magic` (see above) and `quiet_held_reads`, which makes `read_cycle` skip the read callback in a held cycle.
 
 ### `m6502_registers_t`
 
@@ -154,6 +156,7 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `initialized` | Set by `m6502_init` |
 | `jammed` | The CPU has locked up on a JAM opcode; only reset clears it |
 | `high_fixed` | RDY held the read before an indexed address was fixed, so later reads use the fixed address |
+| `mask_lost` | RDY held the indexed read before a `SHX`, `SHY`, `AHX` or `TAS` write, so its value is stored unmasked; cleared at each opcode fetch |
 | `reset_pending` | A reset sequence is scheduled or running |
 | `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
 | `nmi_pending` | An NMI edge has arrived and not been serviced |
@@ -197,12 +200,12 @@ out  1110 0101   ($E5)
 
 The **only** place the bus is read, so it is the only place that deals with cycle counting and RDY.
 
-1. Calls your `read` callback and stores the byte in `*data`.
+1. Calls your `read` callback and stores the byte in `*data`; with `quiet_held_reads` and RDY low it makes no call and stores 0.
 2. Counts the cycle.
 3. Fills `cycle_out`, if you passed one.
 4. Returns `false` if RDY is low.
 
-A `false` return means "this cycle happened, but the CPU is stalled". The caller must change nothing, so the next tick repeats the same read. The read really does reach the bus each time, as on the chip.
+A `false` return means "this cycle happened, but the CPU is stalled". The caller must change nothing, so the next tick repeats the same read. Unless `quiet_held_reads` is set, the read really does reach the bus each time, as on the chip.
 
 ### `tick_reset`
 
@@ -339,7 +342,7 @@ The write counterpart of `read_cycle`: calls your `write`, counts the cycle and 
 
 ### `write_masked`
 
-The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one. If indexing crossed a page, the result also replaces the high byte of the write address. `TAS` loads SP with `A & X` first.
+The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one. If indexing crossed a page, the result also replaces the high byte of the write address. `TAS` loads SP with `A & X` first. If `mask_lost` is set the value is written unmasked; the address is formed from the masked one either way.
 
 ### `store_value`, `execute_modify`, `shift_left`, `shift_right`
 
@@ -540,7 +543,7 @@ Stores the IRQ level (`true` = asserted); `poll_interrupts` reads it. Like the o
 
 ### `m6502_set_nmi_line`
 
-NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nmi_pending`; holding the line does nothing more. Edges arriving during a reset are dropped. The level is always stored.
+NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nmi_pending`; holding the line does nothing more. An edge is dropped while reset has not yet reached its seventh cycle (`reset_pending` and `step < 6`); from the seventh cycle on it is latched. The level is always stored.
 
 ### `m6502_set_rdy_line`
 
@@ -565,6 +568,10 @@ Returns `cycles`.
 ### `m6502_is_jammed`
 
 Returns `jammed`.
+
+### `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot`
+
+`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupting` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
 
 ### Diagnostics: `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace`
 
@@ -666,7 +673,8 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_combined_register_opcodes` | `ANC`, `ALR`, `ARR` in both modes, `AXS`, `$EB`, and the unindexed `LAX` forms |
 | `test_unofficial_nops` | All 27 unofficial `NOP`s are counted; those that do not index have their reads checked |
 | `test_unstable_reads` | `XAA` and `LXA` under four magic values, and `LAS` on both sides of a page |
-| `check_masked`, `test_masked_stores` | `SHX`, `SHY`, `AHX` and `TAS` with and without a page crossing, with the full trace |
+| `check_masked_run`, `check_masked`, `test_masked_stores`, `test_masked_stores_after_an_rdy_stall` | `SHX`, `SHY`, `AHX` and `TAS` with and without a page crossing, with the full trace, and with RDY held on the read before the write |
+| `test_nmi_edge_during_reset` | An NMI edge at each cycle of reset: dropped before the seventh, taken after one instruction from the seventh on |
 | `test_jam` | All 12 JAMs: the locked reads, RDY, IRQ and NMI, the wrappers and reset |
 | `test_reset_at_every_cycle` | Reset in any cycle of every opcode, also during interrupt entry and after an RDY hold, leaves the CPU running like a freshly initialized one |
 | `test_accumulator_modify` | The four shifts and rotates on A |

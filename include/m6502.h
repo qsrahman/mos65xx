@@ -19,7 +19,8 @@ typedef enum {
     M6502_ERROR_NOT_INITIALIZED,
     M6502_ERROR_INVALID_STATE,    // The CPU struct was changed from outside and cannot go on.
     M6502_ERROR_NO_PEEK,          // The operation needs the bus's peek callback.
-    M6502_ERROR_BUFFER_TOO_SMALL  // The text does not fit in the caller's buffer.
+    M6502_ERROR_BUFFER_TOO_SMALL, // The text does not fit in the caller's buffer.
+    M6502_ERROR_INVALID_SNAPSHOT  // The snapshot holds a state the CPU cannot be in.
 } m6502_error_t;
 
 typedef enum {
@@ -48,9 +49,19 @@ typedef struct {
     m6502_bus_peek_fn peek;
 } m6502_bus_t;
 
-/* A null config selects defaults; every unstable_magic byte value is valid. */
+/*
+ * A null config selects defaults; every unstable_magic byte value is valid. A zero-initialized
+ * config has unstable_magic 0 and quiet_held_reads false.
+ */
 typedef struct {
     uint8_t unstable_magic;  // Chip-dependent constant mixed into XAA and LXA.
+    /*
+     * A read cycle RDY holds repeats on the real chip's pins, and by default the read callback is
+     * called again for each held cycle. With this set it is not called at all: the cycle's info
+     * still reports held, with data 0. Use it when something else owns the bus then, as the VIC-II
+     * does in a C64, and a repeated read must not reach a device.
+     */
+    bool quiet_held_reads;
 } m6502_config_t;
 
 /* Status snapshots keep U set and B clear. */
@@ -228,6 +239,7 @@ typedef struct {
     bool initialized;   // True if the CPU has been initialized.
     bool jammed;        // True if the CPU is jammed.
     bool high_fixed;    // RDY held an unfixed indexed read, so its address is now the fixed one.
+    bool mask_lost;     // RDY held the indexed read before a high-byte store: no mask on its value.
     bool held;          // RDY held the cycle just run.
     bool so_edge;       // The SO line became asserted and V is not yet set for it.
     bool so_blocked;    // ADC, SBC or CLV just wrote V, which can lose the next SO edge.
@@ -256,6 +268,40 @@ typedef struct {
 #define M6502_DISASSEMBLY_SIZE 24
 #define M6502_TRACE_SIZE 128
 
+/*
+ * Everything the CPU is in the middle of, so that a host can save it at any cycle and restore it
+ * later, in the same library version. The fields are the CPU's internal sequencing: save and
+ * restore them whole, and do not assume what they mean or edit them. The bus, the config and the
+ * memory are the host's, and are not in it; the input line levels are, so that an NMI edge that
+ * has already been seen is not seen again.
+ */
+typedef struct {
+    m6502_registers_t regs;
+    uint64_t cycles;
+    uint16_t addr;
+    uint16_t base;
+    uint8_t opcode;
+    uint8_t step;
+    uint8_t data;
+    bool jammed;
+    bool high_fixed;
+    bool mask_lost;
+    bool held;
+    bool so_edge;
+    bool so_blocked;
+    bool interrupting;
+    bool irq_seen;
+    bool irq_due;
+    bool nmi_seen;
+    bool nmi_due;
+    bool reset_pending;
+    bool irq;
+    bool nmi;
+    bool nmi_pending;
+    bool rdy;
+    bool so;
+} m6502_snapshot_t;
+
 /* bus, cpu are required; config may be null to select defaults. */
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config);
 
@@ -282,8 +328,8 @@ m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
 /*
  * IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. Change them
  * between ticks. A call made from a bus callback is seen by the cycle in progress, so the line then
- * counts for that cycle rather than the next. NMI acts on the change to asserted, and one made while
- * a reset is pending or running is dropped.
+ * counts for that cycle rather than the next. NMI acts on the change to asserted, and one made
+ * before the seventh cycle of a reset is dropped.
  */
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted);
 m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);
@@ -293,6 +339,18 @@ m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
 m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out);
 m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out);
 m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out);
+
+/* Copies the CPU's whole state out, at an instruction boundary or in the middle of one. */
+m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out);
+/*
+ * Restores a snapshot, or returns M6502_ERROR_INVALID_SNAPSHOT and changes nothing if it holds a
+ * state the CPU cannot be in (a step its instruction does not have, status bits that cannot be
+ * set, a jam during reset). Whatever it accepts, the CPU then runs safely. The config and bus stay
+ * as they were.
+ */
+m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot);
+/* Whether m6502_set_snapshot would accept it, for checking before anything else is changed. */
+m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot);
 
 /*
  * Writes the instruction at address as text, such as "LDA ($10),Y", and its length in bytes.

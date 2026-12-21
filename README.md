@@ -4,7 +4,7 @@ A reusable, dependency-free C17 library for the original NMOS MOS Technology 650
 
 All 256 opcodes are implemented: the 151 documented ones, with NMOS decimal mode, and the 105 undocumented ones, including the unstable ones and JAM. So are reset, IRQ and NMI, RDY and the SO pin.
 
-Real chips do not agree on the unstable opcodes. This library gives them one fixed behavior (`SPECS.md` §4.5): `XAA` and `LXA` mix in `m6502_config_t.unstable_magic` (default `$EE`), `LAS` loads A, X and SP with the operand ANDed with SP, and `SHX`, `SHY`, `AHX` and `TAS` always mask with the address's high byte plus one, even when RDY stalls them, where real chips can lose the mask. Do not rely on any of them matching a particular chip.
+Real chips do not agree on the unstable opcodes. This library gives them one fixed behavior (`SPECS.md` §4.5): `XAA` and `LXA` mix in `m6502_config_t.unstable_magic` (default `$EE`), `LAS` loads A, X and SP with the operand ANDed with SP, and `SHX`, `SHY`, `AHX` and `TAS` mask with the address's high byte plus one, except that a store whose preceding read RDY held goes out unmasked, as on the netlist. Do not rely on any of them matching a particular chip.
 
 ## Use
 
@@ -21,12 +21,14 @@ target_link_libraries(your_program PRIVATE m6502)
 | Run | `m6502_tick` for one cycle, `m6502_step_instruction`, `m6502_run` for an exact number of cycles |
 | Drive the input lines | `m6502_set_irq_line`, `m6502_set_nmi_line`, `m6502_set_rdy_line`, `m6502_set_so_line` |
 | Inspect | `m6502_get_registers`, `m6502_get_status`, `m6502_get_cycle_count`, `m6502_is_jammed` |
+| Save and restore at any cycle | `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot` (the bus, config and memory are yours to save) |
 | Debug | `m6502_disassemble` (needs the `peek` callback), `m6502_get_trace`, `m6502_format_trace`, `m6502_get_opcode_info` |
 
 [examples/flat_memory.c](examples/flat_memory.c) is a small host: it owns the memory and a peripheral, and drives the CPU one cycle at a time.
 
 ## Limits
 
+- A cycle that RDY holds repeats its read on the bus, as on the chip, and calls your `read` callback each time. A host where another device owns the bus then, such as a C64's VIC-II, sets `m6502_config_t.quiet_held_reads`: the callback is not called, and the cycle's info reports held with data 0.
 - Timing is per cycle. The library does not model half cycles or transistors, and is not identical to every NMOS chip revision.
 - `m6502_reset` stands for a whole pulse on the RES pin: the seven-cycle sequence starts on the next tick.
 - Unstable opcodes have the one fixed behavior described above.

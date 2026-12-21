@@ -63,7 +63,7 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
-    add_executable(m6502_tests tests/test_main.c tests/test_cpu.c tests/test_bus.c)
+    add_executable(m6502_tests tests/test_main.c tests/test_cpu.c tests/test_snapshot.c tests/test_bus.c)
     set_target_properties(m6502_tests PROPERTIES
         C_STANDARD 17
         C_STANDARD_REQUIRED ON

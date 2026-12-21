@@ -13,6 +13,11 @@
     } while (0)
 
 bool test_opcode_table(void); /* test_cpu.c */
+bool test_snapshot_round_trip(void); /* test_snapshot.c */
+bool test_snapshot_rejects_impossible_states(void);
+bool test_accepted_random_snapshots_run_safely(void);
+bool test_quiet_held_reads(void);
+bool test_quiet_held_cpu_still_writes(void);
 bool test_documented_opcodes(void);
 bool test_disassembly(void);
 bool test_trace_formatting(void);
@@ -1799,9 +1804,13 @@ static bool test_unstable_reads(void) {
     return true;
 }
 
-/* One SHX, SHY, AHX or TAS: the whole bus trace and the registers. */
-static bool check_masked(uint8_t opcode, uint16_t base, uint8_t index, uint8_t a, uint8_t x,
-                         uint8_t y, uint16_t address, uint8_t stored) {
+/*
+ * One SHX, SHY, AHX or TAS: the whole bus trace and the registers. With hold, RDY is low for one
+ * extra tick of the read before the write, so the write is one cycle later and its value is not
+ * masked.
+ */
+static bool check_masked_run(uint8_t opcode, uint16_t base, uint8_t index, uint8_t a, uint8_t x,
+                             uint8_t y, uint16_t address, uint8_t stored, bool hold) {
     const m6502_opcode_info_t* info = m6502_get_opcode_info(opcode);
     const bool indirect = info->mode == M6502_ADDRESSING_INDIRECT_INDEXED;
     const uint16_t effective = (uint16_t)(base + index);
@@ -1832,16 +1841,93 @@ static bool check_masked(uint8_t opcode, uint16_t base, uint8_t index, uint8_t a
     reads[count - 1] = provisional;
     CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
     cpu.regs = start;
-    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == count + 1);
-    CHECK(spy.trace_count == count + 1 && !spy.overflow);
+    if (hold) {
+        m6502_tick_result_t result;
+
+        for (i = 0; i < count - 1; ++i) {
+            CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+        }
+        CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
+        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+        CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == 2);
+    } else {
+        CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.cycles == count + 1);
+    }
+    CHECK(spy.trace_count == count + 1 + (hold ? 1U : 0U) && !spy.overflow);
     for (i = 0; i < count; ++i) {
         CHECK(trace[i].addr == reads[i] && trace[i].rw == M6502_BUS_READ);
     }
     CHECK(trace[count - 1].access == M6502_ACCESS_DUMMY);
-    CHECK(trace[count].addr == address && trace[count].data == stored);
-    CHECK(trace[count].rw == M6502_BUS_WRITE && trace[count].access == M6502_ACCESS_DATA);
+    if (hold) {
+        CHECK(trace[count].rw == M6502_BUS_READ && trace[count].access == M6502_ACCESS_DUMMY);
+    }
+    CHECK(trace[spy.trace_count - 1].addr == address && trace[spy.trace_count - 1].data == stored);
+    CHECK(trace[spy.trace_count - 1].rw == M6502_BUS_WRITE &&
+          trace[spy.trace_count - 1].access == M6502_ACCESS_DATA);
     CHECK(cpu.regs.a == a && cpu.regs.x == x && cpu.regs.y == y && cpu.regs.p == start.p);
     CHECK(cpu.regs.sp == (info->op == M6502_OP_TAS ? (uint8_t)(a & x) : start.sp));
+    return true;
+}
+
+static bool check_masked(uint8_t opcode, uint16_t base, uint8_t index, uint8_t a, uint8_t x,
+                         uint8_t y, uint16_t address, uint8_t stored) {
+    return check_masked_run(opcode, base, index, a, x, y, address, stored, false);
+}
+
+/* RDY held on the read before the write: the value goes out whole, and the address is as before. */
+static bool test_masked_stores_after_an_rdy_stall(void) {
+    CHECK(check_masked_run(0x9E, 0x1210, 0x05, 0x00, 0xF5, 0x05, 0x1215, 0xF5, true)); /* SHX */
+    CHECK(check_masked_run(0x9C, 0x1210, 0x05, 0x00, 0x05, 0x37, 0x1215, 0x37, true)); /* SHY */
+    CHECK(check_masked_run(0x9F, 0x1210, 0x05, 0x57, 0xF5, 0x05, 0x1215, 0x55, true)); /* AHX */
+    CHECK(check_masked_run(0x93, 0x1210, 0x05, 0x57, 0xF5, 0x05, 0x1215, 0x55, true)); /* (zp),Y */
+    CHECK(check_masked_run(0x9B, 0x1210, 0x05, 0x57, 0xF5, 0x05, 0x1215, 0x55, true)); /* TAS */
+    /* Across a page, the masked value still replaces the address's high byte. */
+    CHECK(check_masked_run(0x9E, 0x12F0, 0x20, 0x00, 0xF5, 0x20, 0x1110, 0xF5, true));
+    CHECK(check_masked_run(0x93, 0x12F0, 0x20, 0x57, 0xF5, 0x20, 0x1110, 0x55, true));
+    return true;
+}
+
+/* An NMI edge before reset's seventh cycle is dropped; one in the seventh is taken after the first
+ * instruction. Both match the perfect6502 netlist. */
+static bool test_nmi_edge_during_reset(void) {
+    unsigned first;
+
+    for (first = 0; first <= 8; ++first) {
+        static m6502_test_bus_t spy;
+        static m6502_test_bus_event_t trace[64];
+        m6502_bus_t bus;
+        m6502_t cpu;
+        unsigned cycle;
+        int vector_read = -1;
+        size_t i;
+
+        CHECK(m6502_test_bus_init(&spy, trace, 64));
+        bus = m6502_test_bus_callbacks(&spy);
+        memset(spy.memory, 0xEA, sizeof spy.memory);
+        spy.memory[0xFFFA] = 0x00;
+        spy.memory[0xFFFB] = 0x50;
+        spy.memory[0xFFFC] = 0x00;
+        spy.memory[0xFFFD] = 0x40;
+        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK && m6502_reset(&cpu) == M6502_OK);
+        for (cycle = 0; cycle < 30; ++cycle) {
+            m6502_tick_result_t result;
+
+            CHECK(m6502_set_nmi_line(&cpu, cycle >= first) == M6502_OK);
+            CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
+        }
+        for (i = 0; i < spy.trace_count; ++i) {
+            if (trace[i].rw == M6502_BUS_READ && trace[i].addr == 0xFFFA && vector_read < 0) {
+                vector_read = (int)i;
+            }
+        }
+        if (first < 6) {
+            CHECK(vector_read < 0);
+        } else {
+            /* The NMI sequence follows one NOP, or two if the edge came after it started. */
+            CHECK(vector_read == (first < 8 ? 14 : 16));
+        }
+    }
     return true;
 }
 
@@ -2687,7 +2773,12 @@ static bool test_rdy_on_every_read_cycle(void) {
                     CHECK(held.regs.a == plain.regs.a && held.regs.x == plain.regs.x);
                     CHECK(held.regs.y == plain.regs.y && held.regs.sp == plain.regs.sp);
                     CHECK(held.regs.p == plain.regs.p && held.regs.pc == plain.regs.pc);
-                    CHECK(memcmp(held.bus.memory, plain.bus.memory, sizeof plain.bus.memory) == 0);
+                    /* A stall before a masked store's write unmasks its value (tested above). */
+                    if (!(m6502_get_opcode_info((uint8_t)opcode)->unstable && k + 2 == cycles &&
+                          at->access == M6502_ACCESS_DUMMY)) {
+                        CHECK(memcmp(held.bus.memory, plain.bus.memory, sizeof plain.bus.memory) ==
+                              0);
+                    }
                     fixed += unfixed ? 1U : 0U;
                 }
             }
@@ -3388,7 +3479,10 @@ int main(void) {
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
         !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
-        !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_unstable_reads() || !test_masked_stores() ||
+        !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_unstable_reads() || !test_masked_stores() || !test_masked_stores_after_an_rdy_stall() ||
+        !test_nmi_edge_during_reset() || !test_snapshot_round_trip() ||
+        !test_snapshot_rejects_impossible_states() || !test_accepted_random_snapshots_run_safely() ||
+        !test_quiet_held_reads() || !test_quiet_held_cpu_still_writes() ||
         !test_jam() || !test_reset_at_every_cycle() || !test_accumulator_modify() ||
         !test_rdy_holds_reads_but_not_writes() || !test_branch_conditions() ||
         !test_branch_offsets() || !test_rdy_holds_the_branch_reads() ||

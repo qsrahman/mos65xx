@@ -340,9 +340,13 @@ $1234: 80   tick 4: data read, A = $80, N set → complete
 
 The write counterpart of `read_cycle`: calls your `write`, counts the cycle and fills the cycle info. RDY does not stall it.
 
+### `masked_address`
+
+The address `SHX`, `SHY`, `AHX` and `TAS` write to. If indexing crossed a page, the register (`store_value`) ANDed with the high byte of the unindexed address plus one replaces the high byte of `addr`; otherwise it is `addr`.
+
 ### `write_masked`
 
-The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one. If indexing crossed a page, the result also replaces the high byte of the write address. `TAS` loads SP with `A & X` first. If `mask_lost` is set the value is written unmasked; the address is formed from the masked one either way.
+The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one, and the write goes to `masked_address`. `TAS` loads SP with `A & X` first. If `mask_lost` is set the value is written unmasked; the address is formed from the masked one either way.
 
 ### `store_value`, `execute_modify`, `shift_left`, `shift_right`
 
@@ -375,7 +379,7 @@ $0010: 82   tick 5: write the new value → complete
 
 The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
 
-If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `high_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access.
+If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `high_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access. Before the write of `SHX`, `SHY`, `AHX` and `TAS` that address is `masked_address`, as on the netlist.
 
 ### `tick_absolute_indexed`
 
@@ -783,7 +787,7 @@ Built only with `M6502_PERFECT6502_DIR`. The chip and the core run the same memo
 | `find_landing` | Run the core alone to find where an instruction goes next |
 | `overlaps_dump` | Whether a register dump would overwrite a range |
 | `build_case` | Random memory and registers, one instruction, and a register dump where it goes |
-| `compare_opcodes` | 16 programs per opcode, half of them with RDY dropping, except `LAS` (the netlist gets it wrong) and the JAMs. `ANC`, `ALR` and `ARR` always get `#$FF`, because the netlist loses their AND, and the masked stores run with RDY high, because it drops their mask |
+| `compare_opcodes` | 16 programs per opcode, half of them with RDY dropping, except `LAS` (the netlist gets it wrong) and the JAMs. `ANC`, `ALR` and `ARR` always get `#$FF`, because the netlist loses their AND |
 | `compare_jams` | All 12 JAMs with IRQ, NMI and RDY changing |
 | `compare_sweep` | Every opcode but `LAS` with IRQ, NMI, SO or RDY changing at each cycle around it, alone and in pairs. Run by `m6502_perfect6502 --sweep`, not by CTest, as it takes minutes |
 | `compare_reset_line` | RES held during a program |

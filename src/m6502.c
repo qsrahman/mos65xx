@@ -558,10 +558,19 @@ static operation_class_t operation_class(uint8_t opcode) {
  * value back while computing the new one, then writes that.
  */
 /*
- * The write of SHX, SHY, AHX and TAS (SPECS.md 4.5). The register is ANDed with the unindexed
- * address's high byte plus one, and if indexing crossed a page, that result also replaces the high
- * byte of the address. TAS first loads SP with A & X.
+ * The address of the write of SHX, SHY, AHX and TAS (SPECS.md 4.5): if indexing crossed a page, the
+ * register ANDed with the unindexed address's high byte plus one replaces the high byte.
  */
+static uint16_t masked_address(const m6502_t* cpu) {
+    if (((cpu->base ^ cpu->addr) & 0xFF00U) == 0) {
+        return cpu->addr;
+    }
+    const uint8_t masked = (uint8_t)(store_value(cpu) & (uint8_t)((cpu->base >> 8) + 1U));
+
+    return (uint16_t)(((unsigned)masked << 8) | (cpu->addr & 0x00FFU));
+}
+
+/* The write of SHX, SHY, AHX and TAS. TAS first loads SP with A & X. */
 static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value = store_value(cpu);
 
@@ -570,9 +579,7 @@ static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     }
     const uint8_t masked = (uint8_t)(value & (uint8_t)((cpu->base >> 8) + 1U));
 
-    if (((cpu->base ^ cpu->addr) & 0xFF00U) != 0) {
-        cpu->addr = (uint16_t)(((unsigned)masked << 8) | (cpu->addr & 0x00FFU));
-    }
+    cpu->addr = masked_address(cpu);
     /* RDY held the read before: the addition has settled by now, and the value goes out whole. */
     write_cycle(cpu, cpu->addr, cpu->mask_lost ? value : masked, M6502_ACCESS_DATA, cycle_out);
     cpu->mask_lost = false;
@@ -710,9 +717,14 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     }
     /*
      * The chip fixes the high byte even while RDY holds this read: its repeats use the fixed
-     * address, and the discarded read still has to happen once RDY is high.
+     * address, and the discarded read still has to happen once RDY is high. Before the write of
+     * SHX, SHY, AHX and TAS the fixed address is already the masked one.
      */
-    if (read_cycle(cpu, cpu->high_fixed ? cpu->addr : provisional, M6502_ACCESS_DUMMY, cycle_out,
+    const bool masked_write = operation_class(cpu->opcode) == OPERATION_WRITE &&
+                              m6502_get_opcode_info(cpu->opcode)->unstable;
+    const uint16_t fixed = masked_write ? masked_address(cpu) : cpu->addr;
+
+    if (read_cycle(cpu, cpu->high_fixed ? fixed : provisional, M6502_ACCESS_DUMMY, cycle_out,
                    &discarded)) {
         cpu->step = (uint8_t)(provisional_step + 1U);
         cpu->high_fixed = false;

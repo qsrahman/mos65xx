@@ -300,8 +300,6 @@ static unsigned compare_sweep(unsigned states) {
 
     for (opcode = 0; opcode < 256; ++opcode) {
         const m6502_operation_t op = m6502_get_opcode_info((uint8_t)opcode)->op;
-        const bool masked = op == M6502_OP_SHX || op == M6502_OP_SHY || op == M6502_OP_AHX ||
-                            op == M6502_OP_TAS;
         bool bad = false;
 
         if (op == M6502_OP_LAS) {
@@ -343,9 +341,6 @@ static unsigned compare_sweep(unsigned states) {
                 const unsigned line = changes[c].line;
                 unsigned from;
 
-                if (masked && line >= 3) {
-                    continue; /* the netlist drops the mask when RDY holds the read before */
-                }
                 for (from = test_start - 3; from < test_start + 11; ++from) {
                     const span_t span = { from, from + changes[c].length };
                     inputs_t inputs = { 0 };
@@ -389,12 +384,6 @@ static unsigned compare_opcodes(void) {
 
     for (opcode = 0; opcode < 256; ++opcode) {
         const m6502_operation_t op = m6502_get_opcode_info((uint8_t)opcode)->op;
-        /*
-         * The netlist, like real chips, loses the mask of SHX, SHY, AHX and TAS when RDY holds the
-         * read before their write. The canonical profile does not, so they run with RDY high.
-         */
-        const bool masked = op == M6502_OP_SHX || op == M6502_OP_SHY || op == M6502_OP_AHX ||
-                            op == M6502_OP_TAS;
         int run;
 
         /*
@@ -408,7 +397,7 @@ static unsigned compare_opcodes(void) {
             inputs_t inputs = { 0 };
             const unsigned cycles = build_case(image, (uint8_t)opcode);
 
-            if (run % 2 != 0 && !masked) {
+            if (run % 2 != 0) {
                 inputs.rdy_seed = next_random(&random_state) | 1U;
             }
             ++programs;

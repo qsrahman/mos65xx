@@ -1860,7 +1860,9 @@ static bool check_masked_run(uint8_t opcode, uint16_t base, uint8_t index, uint8
     }
     CHECK(trace[count - 1].access == M6502_ACCESS_DUMMY);
     if (hold) {
+        /* The read repeated after the hold is already at the address the write goes to. */
         CHECK(trace[count].rw == M6502_BUS_READ && trace[count].access == M6502_ACCESS_DUMMY);
+        CHECK(trace[count].addr == address);
     }
     CHECK(trace[spy.trace_count - 1].addr == address && trace[spy.trace_count - 1].data == stored);
     CHECK(trace[spy.trace_count - 1].rw == M6502_BUS_WRITE &&
@@ -2732,15 +2734,13 @@ static bool test_rdy_on_every_read_cycle(void) {
                 unsigned holds;
 
                 /*
-                 * The one write of a masked store goes to a corrupted address. A held read before
-                 * it moves to the ordinary fixed address, so compare with that one.
+                 * The one write of a masked store goes to a corrupted address, and a held read
+                 * before it moves straight to that address: next is the write's.
                  */
-                if (m6502_get_opcode_info((uint8_t)opcode)->unstable && k + 2 == cycles &&
-                    at->access == M6502_ACCESS_DUMMY && next != at->addr) {
-                    next = (uint16_t)(at->addr + 0x100U);
-                }
-                unfixed =
-                    at->access == M6502_ACCESS_DUMMY && (uint16_t)(next - at->addr) == 0x100U;
+                unfixed = at->access == M6502_ACCESS_DUMMY &&
+                          ((uint16_t)(next - at->addr) == 0x100U ||
+                           (m6502_get_opcode_info((uint8_t)opcode)->unstable && k + 2 == cycles &&
+                            next != at->addr));
 
                 if (at->rw != M6502_BUS_READ) {
                     size_t i;

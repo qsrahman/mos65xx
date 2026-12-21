@@ -56,6 +56,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
 | `tests/test_klaus.c` | Optional runner for Klaus Dormann's test programs |
 | `tests/test_seddon.c` | Optional runner for Tom Seddon's tests |
+| `tests/images.cmake` | The entry and trap addresses of the fake6502 test images, which `m6502_klaus` also runs |
 | `tests/klaus/` | Builds two of those programs: a CMake script, an `as65` to `ca65` conversion and two linker layouts |
 | `tests/perfect6502_chip.h` and `.c` | The interface to that simulation |
 | `tests/perfect6502_sim.c` | Compiles its simulator with zeroed memory, working around an upstream uninitialised field |
@@ -764,6 +765,8 @@ Built always, run only with `M6502_KLAUS_DIR`. Each program is a 64 KB image tha
 | `bus_read` | Reads memory, answering reset's vector reads with the start address |
 | `bus_write` | Writes memory; a write to the feedback register drives IRQ and NMI |
 | `main` | `m6502_klaus IMAGE START SUCCESS [--feedback] [--zero ADDRESS]` |
+
+`M6502_IMAGES_DIR` points at the `tests` directory of fake6502, and `tests/images.cmake` calls the `m6502_image_test` function, defined in `CMakeLists.txt`, once per image with its start and success addresses. Each becomes a test that runs `m6502_klaus` on the image.
 
 `tests/klaus/assemble.cmake` builds the decimal and interrupt images before those tests run. It switches on the decimal test's N, V and Z checks, ends it in a trap, and replaces two interrupt checks with `NOP`s; `README.md` says why.
 

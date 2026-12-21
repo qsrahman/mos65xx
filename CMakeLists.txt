@@ -14,6 +14,7 @@ set(M6502_SINGLESTEP_DIR "" CACHE PATH "SingleStepTests 65x02 6502/v1 directory;
 set(M6502_PERFECT6502_DIR "" CACHE PATH "perfect6502 checkout; empty skips the netlist comparison")
 set(M6502_KLAUS_DIR "" CACHE PATH "Klaus Dormann's test files; empty skips them")
 set(M6502_SEDDON_DIR "" CACHE PATH "Directory with Tom Seddon's generic test image; empty skips it")
+set(M6502_IMAGES_DIR "" CACHE PATH "The tests directory of fake6502, with the Lorenz and other images; empty skips them")
 
 set(M6502_WARNING_FLAGS)
 if(MSVC)
@@ -116,6 +117,17 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
             COMMAND m6502_klaus "${klaus_out}/interrupt.bin" 0x0400 0x06F5 --feedback)
         set_tests_properties(m6502_klaus_decimal m6502_klaus_interrupt
             PROPERTIES FIXTURES_REQUIRED klaus)
+    endif()
+
+    # The test images collected in the tests directory of github.com/ivop/fake6502 (the Lorenz suite
+    # for undocumented opcodes among them) run on the same runner. They stay outside the repository.
+    if(M6502_IMAGES_DIR)
+        function(m6502_image_test image start success)
+            get_filename_component(name "${image}" NAME_WE)
+            add_test(NAME m6502_image_${name}
+                COMMAND m6502_klaus "${M6502_IMAGES_DIR}/${image}" ${start} ${success})
+        endfunction()
+        include(tests/images.cmake)
     endif()
 
     # Tom Seddon's tests are GPL-3.0 and stay outside the repository.

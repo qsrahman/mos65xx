@@ -84,6 +84,14 @@ cmake --build build --parallel
 ctest --test-dir build -R seddon -V
 ```
 
+The test images in the `tests` directory of [fake6502](https://github.com/ivop/fake6502) (BSD-2-Clause) run the same way: the Lorenz programs for the undocumented opcodes, and the decimal, `LAS`, Avery Lee, Bird, ttl6502 and AllSuiteA tests. They are not included. Point CMake at that directory:
+
+```sh
+cmake -S . -B build -DM6502_IMAGES_DIR=/path/to/fake6502/tests
+cmake --build build --parallel
+ctest --test-dir build -R m6502_image
+```
+
 The optional netlist comparison runs the same programs and input-line changes on [perfect6502](https://github.com/mist64/perfect6502), a transistor-level simulation, and compares every bus cycle. It was written against commit `09fc542877a84318291aa42dab143a3e2c3db974`. Its netlist data is CC BY-NC-SA 3.0 (non-commercial): it is not included here and is linked only into the test program, never into the library. Point CMake at your own checkout:
 
 ```sh

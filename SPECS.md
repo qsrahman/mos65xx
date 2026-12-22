@@ -628,9 +628,16 @@ m6502/
 │   ├── internal.h           # declarations the CPU files share; not API
 │   └── opcodes.c            # authoritative 256-entry opcode metadata table
 ├── tests/
-│   ├── test_main.c
-│   ├── test_cpu.c           # functional, arithmetic, opcode, and state tests
-│   └── test_bus.c           # bus-spy and per-cycle trace tests
+│   ├── test_main.c          # start-up and API tests, and main
+│   ├── test_reads.c         # loads, compares, branches
+│   ├── test_writes.c        # stores, read-modify-write, unofficial opcodes, JAM
+│   ├── test_arithmetic.c    # ADC and SBC, binary and decimal
+│   ├── test_stack.c         # stack, jumps, calls, BRK and RTI
+│   ├── test_interrupts.c    # IRQ, NMI, SO and reset
+│   ├── test_common.c, .h    # the CHECK macro and helpers the test files share
+│   ├── test_cpu.c           # opcode table and audit
+│   ├── test_snapshot.c      # snapshots and quiet held reads
+│   └── test_bus.c           # the bus spy
 └── examples/
     └── flat_memory.c        # minimal 64 KB host-memory integration example
 ```
@@ -640,7 +647,7 @@ The layout rules are intentional:
 - Keep one public header (`include/m6502.h`) containing the public types and API. Do not create separate public headers for the bus, registers, flags, opcodes, or debug helpers.
 - Split the CPU implementation by role, as in the layout above, not by instruction family: one file per kind of work, never one per opcode. Helpers used in one file are `static`. The few shared between files are declared in `src/internal.h` and carry the `m6502_` prefix, so a static link does not collide with the host's names.
 - Keep only the large declarative opcode table in `src/opcodes.c`; do not create one file per opcode or opcode family.
-- Keep tests in a small number of cohesive files. The initial split between CPU behavior and bus traces is sufficient; do not create one test directory/file per subsystem.
+- Keep tests in a few cohesive files by subject, as in the layout above, so that none grows past what a reviewer can read. Do not create one test directory or file per opcode or per function; a helper goes in `test_common.c` only when two files use it.
 - The one private header, `src/internal.h`, exists because the split files are separate compilation units. Add nothing to it that only one file uses.
 - Do not create duplicate architecture, instruction-set, and testing documents that restate this specification. Add a focused document only when it records information that does not belong here or in the README.
 

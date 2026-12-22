@@ -54,7 +54,13 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `src/internal.h` | What the CPU files share; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
-| `tests/test_main.c` | API and bus-trace tests, and the test program's `main` |
+| `tests/test_main.c` | Start-up, getter, reset, RDY and stepping tests, and the test program's `main` |
+| `tests/test_reads.c` | Loads, logic, compares, `BIT` and branches, with RDY holding their reads |
+| `tests/test_writes.c` | Stores, read-modify-write, unofficial opcodes, masked stores, JAM and implied instructions |
+| `tests/test_arithmetic.c` | `ADC` and `SBC`, binary and decimal, and `decimal_disabled` |
+| `tests/test_stack.c` | Pushes, pulls, jumps, calls, `BRK` and `RTI`, and RDY across them |
+| `tests/test_interrupts.c` | IRQ, NMI, SO and reset, and RDY with them |
+| `tests/test_common.c`, `.h` | `CHECK`, the list of tests `main` runs, and the check helpers more than one file uses |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
 | `tests/test_snapshot.c` | Snapshots taken at every cycle of random programs and restored into a second CPU, rejected snapshots, random accepted ones run under the sanitizers, and `quiet_held_reads` |
 | `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every opcode but the JAMs |
@@ -661,7 +667,9 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 
 Writing the table twice catches typing mistakes: both copies would need the same error.
 
-### `tests/test_main.c`: behavior and bus traces
+### `tests/test_*.c`: behavior and bus traces
+
+The tests below are split by subject across `test_main.c`, `test_reads.c`, `test_writes.c`, `test_arithmetic.c`, `test_stack.c` and `test_interrupts.c`; the file table above says what each holds, and `test_common.h` declares them all. `main` in `test_main.c` runs them in a table. The helpers `same_trace`, `immediate_start` and the `check_*` read functions live in `test_common.c` because several files use them.
 
 | Name | What it checks |
 |---|---|

@@ -188,7 +188,7 @@ m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
 }
 
 /**
- * Handle the RTS (Return from Subroutine) and RTI (Return from Interrupt) instruction sequence.
+ * Handle the JSR (Jump to Subroutine) instruction sequence.
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
@@ -228,7 +228,7 @@ m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
 }
 
 /**
- * Handle the JSR (Jump to Subroutine) instruction sequence.
+ * Handle the RTS (Return from Subroutine) and RTI (Return from Interrupt) instruction sequence.
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.

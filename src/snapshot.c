@@ -45,13 +45,13 @@ m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
 
 /**
  * Check if a snapshot represents a valid CPU state.
- * @param snapshot Pointer to the snapshot to check.
- * @return M6502_OK if the snapshot is valid, or an error code on failure.
- */
-/*
+ *
  * What a CPU can be in: a step its sequence has (reset 0-6, a jam 1-5, otherwise below the
  * opcode's longest run), status with U set and B clear, and no jam while resetting. The rest are
  * free: addresses, data and the flags can be anything.
+ *
+ * @param snapshot Pointer to the snapshot to check.
+ * @return M6502_OK if the snapshot is valid, or an error code on failure.
  */
 m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot) {
     const m6502_opcode_info_t* info;

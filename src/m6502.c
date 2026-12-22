@@ -98,7 +98,8 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
  * Normalize the status register for reading.
  * @param status The raw status register value.
  * @return The normalized status register value.
- * @note The U (bit 5) always reads as 1. The B (bit 4) is not a register bit; it exists only in pushed copies.
+ * @note The U (bit 5) always reads as 1. The B (bit 4) is not a register bit; it exists only in
+ *     pushed copies.
  */
 uint8_t m6502_normalized_status(uint8_t status) {
     return (uint8_t)((status | UINT8_C(0x20)) & (uint8_t)~UINT8_C(0x10));
@@ -112,8 +113,9 @@ uint8_t m6502_normalized_status(uint8_t status) {
  * @param cycle_out Optional pointer to receive cycle information.
  * @param data Pointer to receive the read data.
  * @return True if the cycle completed, false if it was held.
- * @note A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. Returns false
- * for a held cycle, and the caller must then change nothing so that the next tick reads again.
+ * @note A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. Returns
+ * false for a held cycle, and the caller must then change nothing so that the next tick reads
+ * again.
  */
 bool m6502_read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
                        m6502_cycle_info_t* cycle_out, uint8_t* data) {
@@ -169,8 +171,8 @@ void m6502_write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_k
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Optional pointer to receive cycle information.
  * @return The result of the tick, indicating progress or completion.
- * @note NMOS RESET is the interrupt entry sequence with writes suppressed, which is why it reads the
- * stack and still moves SP down by three.
+ * @note NMOS RESET is the interrupt entry sequence with writes suppressed, which is why it reads
+ * the stack and still moves SP down by three.
  */
 static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     m6502_access_kind_t access;
@@ -216,15 +218,14 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 
 /**
  * Tick the CPU when it is jammed.
+ *
+ * A jammed CPU only reads, until reset: the byte after the opcode, then $FFFF, $FFFE twice and
+ * $FFFF from then on (SPECS.md 10.7). step stops at the last of these.
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Optional pointer to receive cycle information.
  * @return The result of the tick, indicating the CPU remains jammed.
  * @note cpu->step counts the completed cycles of the instruction in progress; 0 means fetch next.
- */
-/**
- * Describe the read sequence of a jammed CPU.
- * @note A jammed CPU only reads, until reset: the byte after the opcode, then $FFFF, $FFFE twice and
- * $FFFF from then on (SPECS.md 10.7). step stops at the last of these.
  */
 static m6502_tick_result_t tick_jam(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     const uint16_t addr = cpu->step == 1                     ? cpu->regs.pc
@@ -269,14 +270,14 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 
 /**
  * Handle the interrupt sequence for the CPU.
+ *
+ * Samples the interrupt inputs at the end of a cycle. The next fetch acts on the sample from the
+ * second-to-last cycle of an instruction, taken with I as it was then, which is why CLI, SEI and
+ * PLP take effect one instruction late and RTI at once.
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
- */
-/*
- * Samples the interrupt inputs at the end of a cycle. The next fetch acts on the sample from the
- * second-to-last cycle of an instruction, taken with I as it was then, which is why CLI, SEI and PLP
- * take effect one instruction late and RTI at once.
  */
 static void poll_interrupts(m6502_t* cpu) {
     bool masked = (cpu->regs.p & 0x04U) != 0;
@@ -397,13 +398,13 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
 
 /**
  * Apply the SO (Set Overflow) edge logic.
- * @param cpu Pointer to the CPU state.
- */
-/*
+ *
  * Sets V for an SO edge, after the cycle's own work, so the next cycle is the first to see it. An
  * instruction that writes V wins over an edge in the cycle of its write, and ADC, SBC and CLV also
  * over one in the first cycle of the next opcode fetch. CLV goes on winning while RDY holds that
  * fetch, up to and including the cycle that completes it. Measured on the perfect6502 netlist.
+ *
+ * @param cpu Pointer to the CPU state.
  */
 static void apply_so(m6502_t* cpu) {
     const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;

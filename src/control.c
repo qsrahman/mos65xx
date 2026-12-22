@@ -7,13 +7,16 @@
 
 /**
  * Push a value onto the stack.
+ *
+ * Push writes at SP and then moves it down. RDY cannot stall it, so there is nothing to report.
+ *
  * @param cpu Pointer to the CPU state.
  * @param value The value to push.
  * @param cycle_out Pointer to the cycle information structure.
  */
-/* Push writes at SP and then moves it down. RDY cannot stall it, so there is nothing to report. */
 static void push(m6502_t* cpu, uint8_t value, m6502_cycle_info_t* cycle_out) {
-    m6502_write_cycle(cpu, (uint16_t)(0x0100U | cpu->regs.sp), value, M6502_ACCESS_STACK, cycle_out);
+    m6502_write_cycle(cpu, (uint16_t)(0x0100U | cpu->regs.sp), value, M6502_ACCESS_STACK,
+                      cycle_out);
     cpu->regs.sp = (uint8_t)(cpu->regs.sp - 1U);
 }
 
@@ -84,21 +87,25 @@ static m6502_tick_result_t advance(m6502_t* cpu, bool done) {
 
 /**
  * Get the status byte as it would be pushed onto the stack.
+ *
+ * The status byte as PHP and BRK push it: B and U, which are not real flags, read as 1.
+ *
  * @param cpu Pointer to the CPU state.
  * @return The status byte with B and U bits set.
  */
-/* The status byte as PHP and BRK push it: B and U, which are not real flags, read as 1. */
 static uint8_t pushed_status(const m6502_t* cpu) {
     return (uint8_t)(cpu->regs.p | 0x30U);
 }
 
 /**
  * Handle the PHA (Push Accumulator) and PHP (Push Processor Status) instruction sequence.
+ *
+ * PHA and PHP: a dummy read of the next byte, then the write.
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
  */
-/* PHA and PHP: a dummy read of the next byte, then the write. */
 m6502_tick_result_t m6502_tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     if (cpu->step == 1) {
         return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
@@ -111,11 +118,13 @@ m6502_tick_result_t m6502_tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
 
 /**
  * Handle the PLA (Pull Accumulator) and PLP (Pull Processor Status) instruction sequence.
+ *
+ * PLA and PLP: dummy reads of the next byte and of the stack while SP moves, then the pull.
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
  */
-/* PLA and PLP: dummy reads of the next byte and of the stack while SP moves, then the pull. */
 m6502_tick_result_t m6502_tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
@@ -139,13 +148,13 @@ m6502_tick_result_t m6502_tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
 
 /**
  * Handle the JMP (Jump) instruction sequence.
+ *
+ * JMP absolute ends with the second address byte. JMP indirect uses that address as a pointer, and
+ * the NMOS part does not carry into the pointer's high byte: ($10FF) reads $10FF and $1000.
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
- */
-/*
- * JMP absolute ends with the second address byte. JMP indirect uses that address as a pointer, and
- * the NMOS part does not carry into the pointer's high byte: ($10FF) reads $10FF and $1000.
  */
 m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -189,13 +198,13 @@ m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
 
 /**
  * Handle the JSR (Jump to Subroutine) instruction sequence.
+ *
+ * JSR fetches the target's high byte only after pushing PC, so the pushed address is that of the
+ * JSR's last byte. RTS adds the one back.
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
- */
-/*
- * JSR fetches the target's high byte only after pushing PC, so the pushed address is that of the
- * JSR's last byte. RTS adds the one back.
  */
 m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -229,13 +238,13 @@ m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
 
 /**
  * Handle the RTS (Return from Subroutine) and RTI (Return from Interrupt) instruction sequence.
+ *
+ * RTS and RTI start like a pull. RTI then pulls P and PC. RTS pulls PC, reads the byte there and
+ * steps past it.
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
- */
-/*
- * RTS and RTI start like a pull. RTI then pulls P and PC. RTS pulls PC, reads the byte there and
- * steps past it.
  */
 m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     const bool rti = m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_RTI;
@@ -290,14 +299,14 @@ static void drop_nmi(m6502_t* cpu) {
 
 /**
  * Handle the BRK instruction sequence.
- * @param cpu Pointer to the CPU state.
- * @param cycle_out Pointer to store cycle information.
- * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
- */
-/*
+ *
  * BRK skips the byte after it, pushes PC and then P with B set, and jumps through $FFFE with I set.
  * D is left alone. IRQ and NMI entry are the same sequence without the skip and with B clear. An
  * NMI latched by the time P is pushed takes over any of the three: they then jump through $FFFA.
+ *
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
  */
 m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;

@@ -27,8 +27,8 @@ void m6502_set_nz(m6502_t* cpu, uint8_t value) {
  * @param reg The register value to compare.
  * @param value The value to compare against.
  * @return The result of the subtraction (reg - value).
- * @note A compare is a subtraction that keeps only the flags: C means no borrow, and N and Z come from
- * the returned difference. V and the registers are untouched, and decimal mode has no effect.
+ * @note A compare is a subtraction that keeps only the flags: C means no borrow, and N and Z come
+ * from the returned difference. V and the registers are untouched, and decimal mode has no effect.
  */
 static uint8_t compare(m6502_t* cpu, uint8_t reg, uint8_t value) {
     uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0x01));
@@ -84,8 +84,9 @@ static bool decimal_mode(const m6502_t* cpu) {
  * Perform decimal addition (BCD) with carry.
  * @param cpu Pointer to the CPU state.
  * @param value The value to add to the accumulator.
- * @note NMOS decimal ADC. The flags are not those of the decimal answer: Z follows the binary sum, and N
- * and V the sum after only the low digit has been adjusted. Invalid BCD digits are not rejected.
+ * @note NMOS decimal ADC. The flags are not those of the decimal answer: Z follows the binary sum,
+ * and N and V the sum after only the low digit has been adjusted. Invalid BCD digits are not
+ * rejected.
  */
 static void add_decimal(m6502_t* cpu, uint8_t value) {
     const unsigned a = cpu->regs.a;
@@ -219,9 +220,11 @@ static void and_rotate(m6502_t* cpu, uint8_t value) {
 
 /**
  * Execute the instruction with the value that has been read.
+ *
+ * What an instruction does with the value it has read. The addressing sequence is separate.
+ *
  * @param cpu Pointer to the CPU state.
  * @param value The value that has been read from memory.
- * What an instruction does with the value it has read. The addressing sequence is separate.
  */
 void m6502_execute_read(m6502_t* cpu, uint8_t value) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
@@ -331,10 +334,12 @@ uint8_t m6502_store_value(const m6502_t* cpu) {
 
 /**
  * Execute a read-modify-write instruction on the given value.
+ *
+ * What a read-modify-write instruction makes of the old value.
+ *
  * @param cpu Pointer to the CPU state.
  * @param value The value read from memory.
  * @return The modified value to write back to memory.
- * What a read-modify-write instruction makes of the old value.
  */
 uint8_t m6502_execute_modify(m6502_t* cpu, uint8_t value) {
     const uint8_t carry = cpu->regs.p & 0x01U;
@@ -430,9 +435,11 @@ operation_class_t m6502_operation_class(uint8_t opcode) {
 
 /**
  * Execute an instruction with implied addressing mode.
+ *
+ * The instructions with no operand, other than the stack and interrupt ones.
+ *
  * @param cpu Pointer to the CPU state.
  */
-/* The instructions with no operand, other than the stack and interrupt ones. */
 void m6502_execute_implied(m6502_t* cpu) {
     m6502_registers_t* regs = &cpu->regs;
 

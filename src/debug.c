@@ -9,12 +9,14 @@
 
 /**
  * Copy a finished line of text into the caller's buffer.
+ *
+ * Copies a finished line into the caller's buffer, or leaves the buffer alone if it is too small.
+ *
  * @param text The text to copy.
  * @param out The output buffer.
  * @param size The size of the output buffer.
  * @return M6502_OK on success, or an error code if the buffer is too small.
  */
-/* Copies a finished line into the caller's buffer, or leaves the buffer alone if it is too small. */
 static m6502_error_t copy_text(const char* text, char* out, size_t size) {
     const size_t length = strlen(text);
 

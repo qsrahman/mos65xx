@@ -10,7 +10,9 @@ Where a step lists numbered sub-steps, each sub-step is one review turn; otherwi
 
 Every step below is done; `SPECS.md` §19's twelve criteria are met (step 12.3 lists the evidence). Results are dated and some were revised later: where a step has a **Revised** note, the note replaces the result above it (step 9.3, the masked stores after an RDY stall). Last full validation, 2026-12-21: Release with every external suite, the strict sanitizer build, the netlist `--sweep` (128,520 programs, 0 opcodes differ), the 73 fake6502 images and the monitor app's 23 tests, all passing. The built monitor app also loaded the hello sample, ran it, printed its text, and paused and stepped with a matching cycle trace.
 
-Open limits: timing is per cycle, not per half cycle; the unstable opcodes follow one profile; only Apple clang on macOS (arm64) has been tried; the netlist cannot check `LAS`, and checks `ANC`, `ALR`, `ARR`, `XAA` and `LXA` only in part (the fake6502 images in step 10.2 cover them); there is no CI.
+After that, outside the steps: `m6502_config_t.decimal_disabled` (the Ricoh 2A03's lack of decimal mode, off by default), the split of `src/m6502.c` by role (`SPECS.md` §14 now describes it) and a CI workflow, all on 2026-12-22. The split was checked in Release against the SingleStepTests, Tom Seddon's tests, the 73 fake6502 images, the netlist (`--sweep` again 128,520 programs, 0 differ), the Klaus functional binary and the monitor app's 28 tests. The sanitizer build and Klaus's decimal and interrupt tests were not rerun on the split code.
+
+Open limits: timing is per cycle, not per half cycle; the unstable opcodes follow one profile; only Apple clang on macOS (arm64) has built it; the netlist cannot check `LAS`, and checks `ANC`, `ALR`, `ARR`, `XAA` and `LXA` only in part (the fake6502 images in step 10.2 cover them); `.github/workflows/ci.yml` (GCC, Clang, Apple clang, MSVC) has never run.
 
 ## Steps
 

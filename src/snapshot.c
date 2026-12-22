@@ -1,0 +1,119 @@
+/* Saving, checking and restoring the whole CPU state. */
+
+#include "internal.h"
+
+/**
+ * Get a snapshot of the current CPU state.
+ * @param cpu Pointer to the CPU state.
+ * @param out Pointer to the structure to store the snapshot.
+ * @return M6502_OK on success, or an error code on failure.
+ */
+m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
+    m6502_error_t error = m6502_validate_call(cpu, out);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+    *out = (m6502_snapshot_t){
+        .regs = cpu->regs,
+        .cycles = cpu->cycles,
+        .addr = cpu->addr,
+        .base = cpu->base,
+        .opcode = cpu->opcode,
+        .step = cpu->step,
+        .data = cpu->data,
+        .jammed = cpu->jammed,
+        .high_fixed = cpu->high_fixed,
+        .mask_lost = cpu->mask_lost,
+        .held = cpu->held,
+        .so_edge = cpu->so_edge,
+        .so_blocked = cpu->so_blocked,
+        .interrupting = cpu->interrupting,
+        .irq_seen = cpu->irq_seen,
+        .irq_due = cpu->irq_due,
+        .nmi_seen = cpu->nmi_seen,
+        .nmi_due = cpu->nmi_due,
+        .reset_pending = cpu->reset_pending,
+        .irq = cpu->irq,
+        .nmi = cpu->nmi,
+        .nmi_pending = cpu->nmi_pending,
+        .rdy = cpu->rdy,
+        .so = cpu->so,
+    };
+    return M6502_OK;
+}
+
+/**
+ * Check if a snapshot represents a valid CPU state.
+ * @param snapshot Pointer to the snapshot to check.
+ * @return M6502_OK if the snapshot is valid, or an error code on failure.
+ */
+/*
+ * What a CPU can be in: a step its sequence has (reset 0-6, a jam 1-5, otherwise below the
+ * opcode's longest run), status with U set and B clear, and no jam while resetting. The rest are
+ * free: addresses, data and the flags can be anything.
+ */
+m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot) {
+    const m6502_opcode_info_t* info;
+    bool step_exists;
+
+    if (snapshot == NULL) {
+        return M6502_ERROR_NULL_ARGUMENT;
+    }
+    info = m6502_get_opcode_info(snapshot->opcode);
+    if (snapshot->reset_pending) {
+        step_exists = !snapshot->jammed && snapshot->step <= 6;
+    } else if (snapshot->jammed) {
+        step_exists = info->op == M6502_OP_KIL && snapshot->step >= 1 && snapshot->step <= 5;
+    } else {
+        step_exists = snapshot->step < info->max_cycles;
+    }
+    if (!step_exists || snapshot->regs.p != m6502_normalized_status(snapshot->regs.p) ||
+        (snapshot->interrupting && snapshot->opcode != 0x00)) {
+        return M6502_ERROR_INVALID_SNAPSHOT;
+    }
+    return M6502_OK;
+}
+
+/**
+ * Set the CPU state from a snapshot.
+ * @param cpu Pointer to the CPU state.
+ * @param snapshot Pointer to the snapshot to apply.
+ * @return M6502_OK on success, or an error code on failure.
+ */
+m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot) {
+    m6502_error_t error = m6502_validate_call(cpu, snapshot);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+    error = m6502_check_snapshot(snapshot);
+    if (error != M6502_OK) {
+        return error;
+    }
+    cpu->regs = snapshot->regs;
+    cpu->cycles = snapshot->cycles;
+    cpu->addr = snapshot->addr;
+    cpu->base = snapshot->base;
+    cpu->opcode = snapshot->opcode;
+    cpu->step = snapshot->step;
+    cpu->data = snapshot->data;
+    cpu->jammed = snapshot->jammed;
+    cpu->high_fixed = snapshot->high_fixed;
+    cpu->mask_lost = snapshot->mask_lost;
+    cpu->held = snapshot->held;
+    cpu->so_edge = snapshot->so_edge;
+    cpu->so_blocked = snapshot->so_blocked;
+    cpu->interrupting = snapshot->interrupting;
+    cpu->irq_seen = snapshot->irq_seen;
+    cpu->irq_due = snapshot->irq_due;
+    cpu->nmi_seen = snapshot->nmi_seen;
+    cpu->nmi_due = snapshot->nmi_due;
+    cpu->reset_pending = snapshot->reset_pending;
+    cpu->irq = snapshot->irq;
+    cpu->nmi = snapshot->nmi;
+    cpu->nmi_pending = snapshot->nmi_pending;
+    cpu->rdy = snapshot->rdy;
+    cpu->so = snapshot->so;
+    return M6502_OK;
+}

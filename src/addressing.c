@@ -1,0 +1,478 @@
+/*
+ * The cycles of every addressing mode, from operand fetch to the access that executes the
+ * instruction.
+ */
+
+#include "internal.h"
+
+/**
+ * Compute the masked address for SHX, SHY, AHX, and TAS instructions.
+ * @param cpu Pointer to the CPU state.
+ * @return The masked address.
+ */
+/*
+ * The cycles at the effective address in cpu->addr; first_step is the step of the first of them.
+ * A read or a store takes one. A read-modify-write takes three: it reads the value, writes the same
+ * value back while computing the new one, then writes that.
+ */
+/*
+ * The address of the write of SHX, SHY, AHX and TAS (SPECS.md 4.5): if indexing crossed a page, the
+ * register ANDed with the unindexed address's high byte plus one replaces the high byte.
+ */
+static uint16_t masked_address(const m6502_t* cpu) {
+    if (((cpu->base ^ cpu->addr) & 0xFF00U) == 0) {
+        return cpu->addr;
+    }
+    const uint8_t masked = (uint8_t)(m6502_store_value(cpu) & (uint8_t)((cpu->base >> 8) + 1U));
+
+    return (uint16_t)(((unsigned)masked << 8) | (cpu->addr & 0x00FFU));
+}
+
+/**
+ * Perform the write operation for SHX, SHY, AHX, and TAS instructions.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * The write of SHX, SHY, AHX and TAS. TAS first loads SP with A & X.
+ */
+static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value = m6502_store_value(cpu);
+
+    if (m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_TAS) {
+        cpu->regs.sp = value;
+    }
+    const uint8_t masked = (uint8_t)(value & (uint8_t)((cpu->base >> 8) + 1U));
+
+    cpu->addr = masked_address(cpu);
+    /* RDY held the read before: the addition has settled by now, and the value goes out whole. */
+    m6502_write_cycle(cpu, cpu->addr, cpu->mask_lost ? value : masked, M6502_ACCESS_DATA, cycle_out);
+    cpu->mask_lost = false;
+}
+
+/**
+ * Handle the memory access phase of an instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @param first_step The step of the first cycle for this access.
+ * @return The tick result indicating progress or completion.
+ */
+static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                                       uint8_t first_step) {
+    const operation_class_t kind = m6502_operation_class(cpu->opcode);
+    uint8_t value;
+
+    if (kind == OPERATION_WRITE && m6502_get_opcode_info(cpu->opcode)->unstable) {
+        write_masked(cpu, cycle_out);
+    } else if (kind == OPERATION_WRITE) {
+        m6502_write_cycle(cpu, cpu->addr, m6502_store_value(cpu), M6502_ACCESS_DATA, cycle_out);
+    } else if (cpu->step == first_step) {
+        if (!m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+            return M6502_TICK_PROGRESS;
+        }
+        if (kind == OPERATION_MODIFY) {
+            cpu->data = value;
+            cpu->step = (uint8_t)(first_step + 1U);
+            return M6502_TICK_PROGRESS;
+        }
+        m6502_execute_read(cpu, value);
+    } else if (cpu->step == first_step + 1) {
+        m6502_write_cycle(cpu, cpu->addr, cpu->data, M6502_ACCESS_DUMMY, cycle_out);
+        cpu->data = m6502_execute_modify(cpu, cpu->data);
+        /* The chip adds later than this, so the sum's V also overwrites an SO edge of this cycle. */
+        const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
+
+        if (op == M6502_OP_RRA || op == M6502_OP_ISC) {
+            cpu->so_edge = false;
+        }
+        cpu->step = (uint8_t)(first_step + 2U);
+        return M6502_TICK_PROGRESS;
+    } else {
+        m6502_write_cycle(cpu, cpu->addr, cpu->data, M6502_ACCESS_DATA, cycle_out);
+    }
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
+/**
+ * Fetch the next instruction operand from memory.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @param value Pointer to store the fetched operand.
+ * @return True if the operand was successfully fetched, false if the cycle is still in progress.
+ */
+/* Reads the next instruction byte. PC moves past it only when the cycle is not held. */
+bool m6502_fetch_operand(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value) {
+    if (!m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, value)) {
+        return false;
+    }
+    cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
+    return true;
+}
+
+/**
+ * Execute an instruction with immediate addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/* The operand is the byte after the opcode, so this one read also completes the instruction. */
+m6502_tick_result_t m6502_tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
+    }
+    m6502_execute_read(cpu, value);
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
+/**
+ * Execute an instruction with zero-page addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/* Cycle 2 fetches the address; the high byte of a zero-page address is 0. */
+m6502_tick_result_t m6502_tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step != 1) {
+        return tick_access(cpu, cycle_out, 2);
+    }
+    if (m6502_fetch_operand(cpu, cycle_out, &value)) {
+        cpu->addr = value;
+        cpu->step = 2;
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/**
+ * Execute an instruction with zero-page indexed addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ *
+ * Cycle 2 fetches the base address. Cycle 3 reads and discards the byte at that unindexed address
+ * while the index is added. The result wraps within page zero and is accessed from cycle 4.
+ */
+m6502_tick_result_t m6502_tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step >= 3) {
+        return tick_access(cpu, cycle_out, 3);
+    }
+    if (cpu->step == 1) {
+        if (m6502_fetch_operand(cpu, cycle_out, &value)) {
+            cpu->addr = value;
+            cpu->step = 2;
+        }
+    } else if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+        const uint8_t index =
+            m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ZERO_PAGE_X ? cpu->regs.x
+                                                                                     : cpu->regs.y;
+
+        cpu->addr = (uint8_t)(cpu->addr + index);
+        cpu->step = 3;
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/**
+ * Execute an instruction with absolute addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/* Cycles 2 and 3 fetch the address, low byte first. */
+m6502_tick_result_t m6502_tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step >= 3) {
+        return tick_access(cpu, cycle_out, 3);
+    }
+    if (m6502_fetch_operand(cpu, cycle_out, &value)) {
+        cpu->addr = cpu->step == 1 ? value : (uint16_t)(cpu->addr | ((uint16_t)value << 8));
+        cpu->step = (uint8_t)(cpu->step + 1U);
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/**
+ * Handle the indexed access phase of an instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @param provisional_step The step number of the provisional access.
+ * @return The tick result indicating progress or completion.
+ */
+/*
+ * The end of an indexed sequence, with cpu->base the unindexed address and cpu->addr the indexed
+ * one. The chip first has the index added to the low byte only, so on the cycle numbered by
+ * provisional_step it is looking at the base page. A read with no carry is done right there.
+ * Otherwise, and always before a write, that cycle is a discarded read and the access follows it.
+ */
+static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
+                                               uint8_t provisional_step) {
+    const uint16_t provisional = (uint16_t)((cpu->base & 0xFF00U) | (cpu->addr & 0x00FFU));
+    uint8_t discarded;
+
+    if (cpu->step != provisional_step) {
+        return tick_access(cpu, cycle_out, (uint8_t)(provisional_step + 1U));
+    }
+    if (!cpu->high_fixed && provisional == cpu->addr &&
+        m6502_operation_class(cpu->opcode) == OPERATION_READ) {
+        return tick_access(cpu, cycle_out, provisional_step);
+    }
+    /*
+     * The chip fixes the high byte even while RDY holds this read: its repeats use the fixed
+     * address, and the discarded read still has to happen once RDY is high. Before the write of
+     * SHX, SHY, AHX and TAS the fixed address is already the masked one.
+     */
+    const bool masked_write = m6502_operation_class(cpu->opcode) == OPERATION_WRITE &&
+                              m6502_get_opcode_info(cpu->opcode)->unstable;
+    const uint16_t fixed = masked_write ? masked_address(cpu) : cpu->addr;
+
+    if (m6502_read_cycle(cpu, cpu->high_fixed ? fixed : provisional, M6502_ACCESS_DUMMY, cycle_out,
+                   &discarded)) {
+        cpu->step = (uint8_t)(provisional_step + 1U);
+        cpu->high_fixed = false;
+    } else {
+        cpu->high_fixed = provisional != cpu->addr;
+        cpu->mask_lost = true;
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/**
+ * Execute an instruction with absolute indexed addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/*
+ * Cycles 2 and 3 fetch the base address; tick_indexed_access does the rest from cycle 4.
+ */
+m6502_tick_result_t m6502_tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    if (cpu->step < 3) {
+        if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
+            return M6502_TICK_PROGRESS;
+        }
+        if (cpu->step == 1) {
+            cpu->base = value;
+        } else {
+            const uint8_t index =
+                m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ABSOLUTE_X
+                    ? cpu->regs.x
+                    : cpu->regs.y;
+
+            cpu->base = (uint16_t)(cpu->base | ((uint16_t)value << 8));
+            cpu->addr = (uint16_t)(cpu->base + index);
+        }
+        cpu->step = (uint8_t)(cpu->step + 1U);
+        return M6502_TICK_PROGRESS;
+    }
+
+    return tick_indexed_access(cpu, cycle_out, 3);
+}
+
+/**
+ * Execute an instruction with indexed indirect addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/*
+ * (zp,X): cycle 3 discards a read of the unindexed pointer while X is added. Cycles 4 and 5 read
+ * the pointer, both bytes from page zero. The access starts on cycle 6.
+ */
+m6502_tick_result_t m6502_tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    switch (cpu->step) {
+        case 1:
+            if (m6502_fetch_operand(cpu, cycle_out, &value)) {
+                cpu->addr = value;
+                cpu->step = 2;
+            }
+            break;
+        case 2:
+            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+                cpu->addr = (uint8_t)(cpu->addr + cpu->regs.x);
+                cpu->step = 3;
+            }
+            break;
+        case 3:
+            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->base = value;
+                cpu->step = 4;
+            }
+            break;
+        case 4:
+            if (m6502_read_cycle(cpu, (uint8_t)(cpu->addr + 1U), M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->addr = (uint16_t)(cpu->base | ((uint16_t)value << 8));
+                cpu->step = 5;
+            }
+            break;
+        default:
+            return tick_access(cpu, cycle_out, 5);
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/**
+ * Execute an instruction with indirect indexed addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/*
+ * (zp),Y: cycles 3 and 4 read the pointer from page zero, then Y is added to it.
+ * tick_indexed_access does the rest from cycle 5.
+ */
+m6502_tick_result_t m6502_tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+
+    switch (cpu->step) {
+        case 1:
+            if (m6502_fetch_operand(cpu, cycle_out, &value)) {
+                cpu->addr = value;
+                cpu->step = 2;
+            }
+            break;
+        case 2:
+            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->base = value;
+                cpu->step = 3;
+            }
+            break;
+        case 3:
+            if (m6502_read_cycle(cpu, (uint8_t)(cpu->addr + 1U), M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->base = (uint16_t)(cpu->base | ((uint16_t)value << 8));
+                cpu->addr = (uint16_t)(cpu->base + cpu->regs.y);
+                cpu->step = 4;
+            }
+            break;
+        default:
+            return tick_indexed_access(cpu, cycle_out, 4);
+    }
+    return M6502_TICK_PROGRESS;
+}
+
+/**
+ * Tick function for an implied or accumulator instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/*
+ * An implied or accumulator instruction has no operand, but the NMOS part still reads the byte
+ * after the opcode and discards it, leaving PC there so that the same byte is fetched next.
+ */
+m6502_tick_result_t m6502_tick_implied(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t discarded;
+
+    if (!m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &discarded)) {
+        return M6502_TICK_PROGRESS;
+    }
+    if (m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ACCUMULATOR) {
+        cpu->regs.a = m6502_execute_modify(cpu, cpu->regs.a);
+    } else {
+        m6502_execute_implied(cpu);
+    }
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}
+
+/**
+ * Determine if a branch instruction will be taken based on the CPU flags.
+ * @param cpu Pointer to the CPU state.
+ * @return True if the branch will be taken, false otherwise.
+ */
+/* Each branch tests one flag, for set or for clear. */
+static bool branch_taken(const m6502_t* cpu) {
+    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+        case M6502_OP_BPL:
+            return (cpu->regs.p & 0x80U) == 0;
+        case M6502_OP_BMI:
+            return (cpu->regs.p & 0x80U) != 0;
+        case M6502_OP_BVC:
+            return (cpu->regs.p & 0x40U) == 0;
+        case M6502_OP_BVS:
+            return (cpu->regs.p & 0x40U) != 0;
+        case M6502_OP_BCC:
+            return (cpu->regs.p & 0x01U) == 0;
+        case M6502_OP_BCS:
+            return (cpu->regs.p & 0x01U) != 0;
+        case M6502_OP_BNE:
+            return (cpu->regs.p & 0x02U) == 0;
+        default:
+            return (cpu->regs.p & 0x02U) != 0; /* BEQ */
+    }
+}
+
+/**
+ * Tick function for a branch instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
+/*
+ * Cycle 2 fetches the offset and ends a branch not taken. A taken branch spends cycle 3 reading
+ * the next instruction byte while it adds the offset. The offset goes into PC's low byte first, so
+ * a target in another page takes a fourth cycle: a read from the wrong page while PCH is fixed.
+ */
+m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
+    uint8_t value;
+    uint16_t target;
+
+    if (cpu->step == 3) {
+        if (!m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+            /* Going forward, PC's high byte is fixed even while RDY holds; going back, not. */
+            if (cpu->data < 0x80U) {
+                cpu->regs.pc = cpu->addr;
+            }
+            return M6502_TICK_PROGRESS;
+        }
+        /* Crossing a page polls again, and either poll is enough. */
+        cpu->irq_seen = cpu->irq_seen || cpu->irq_due;
+        cpu->nmi_seen = cpu->nmi_seen || cpu->nmi_due;
+        cpu->regs.pc = cpu->addr;
+        cpu->step = 0;
+        return M6502_TICK_INSTRUCTION_COMPLETE;
+    }
+
+    if (cpu->step == 1) {
+        if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
+            return M6502_TICK_PROGRESS;
+        }
+        if (!branch_taken(cpu)) {
+            cpu->step = 0;
+            return M6502_TICK_INSTRUCTION_COMPLETE;
+        }
+        cpu->data = value;
+        cpu->step = 2;
+        return M6502_TICK_PROGRESS;
+    }
+
+    if (!m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
+    }
+    /*
+     * A taken branch that stays in its page acts on the sample from its first cycle, ignoring what
+     * arrived during the operand fetch.
+     */
+    cpu->irq_seen = cpu->irq_due;
+    cpu->nmi_seen = cpu->nmi_due;
+    /* The offset is signed and counts from the instruction after the branch. */
+    target = (uint16_t)(cpu->regs.pc + cpu->data - (cpu->data >= 0x80U ? 0x100 : 0));
+    if ((target & 0xFF00U) != (cpu->regs.pc & 0xFF00U)) {
+        cpu->addr = target;
+        cpu->regs.pc = (uint16_t)((cpu->regs.pc & 0xFF00U) | (target & 0x00FFU));
+        cpu->step = 3;
+        return M6502_TICK_PROGRESS;
+    }
+    cpu->regs.pc = target;
+    cpu->step = 0;
+    return M6502_TICK_INSTRUCTION_COMPLETE;
+}

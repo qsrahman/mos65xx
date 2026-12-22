@@ -30,7 +30,8 @@ if(M6502_STRICT_WARNINGS)
     endif()
 endif()
 
-add_library(m6502 STATIC src/m6502.c src/opcodes.c)
+add_library(m6502 STATIC
+    src/m6502.c src/alu.c src/addressing.c src/control.c src/snapshot.c src/debug.c src/opcodes.c)
 set_target_properties(m6502 PROPERTIES
     C_STANDARD 17
     C_STANDARD_REQUIRED ON

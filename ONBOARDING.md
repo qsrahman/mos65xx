@@ -45,7 +45,13 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | File | Contents |
 |---|---|
 | `include/m6502.h` | The whole public API: types and functions |
-| `src/m6502.c` | The CPU: validation, bus reads, reset, instructions, public functions |
+| `src/m6502.c` | The cycle engine: validation, bus reads, reset, interrupts, stepping, lines and registers |
+| `src/alu.c` | What each operation does to the registers and flags, decimal mode included |
+| `src/addressing.c` | The cycles of every addressing mode, and branches |
+| `src/control.c` | Stack access, jumps, calls, returns and `BRK` |
+| `src/snapshot.c` | Saving, checking and restoring the CPU state |
+| `src/debug.c` | The disassembler and the trace text |
+| `src/internal.h` | What the CPU files share; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/test_main.c` | API and bus-trace tests, and the test program's `main` |
@@ -96,7 +102,7 @@ The three callbacks plus `context`, a pointer of your own that is handed back to
 
 ### `m6502_config_t`
 
-Settings chosen at start-up: `unstable_magic` (see above), `decimal_disabled` (see `decimal_mode`) and `quiet_held_reads`, which makes `read_cycle` skip the read callback in a held cycle.
+Settings chosen at start-up: `unstable_magic` (see above), `decimal_disabled` (see `decimal_mode`) and `quiet_held_reads`, which makes `m6502_read_cycle` skip the read callback in a held cycle.
 
 ### `m6502_registers_t`
 
@@ -168,7 +174,18 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `irq_seen`, `irq_due` | IRQ asserted and unmasked at the end of the last cycle, and of the one before |
 | `nmi_seen`, `nmi_due` | The same two samples of `nmi_pending` |
 
-## The CPU (`src/m6502.c`)
+## The CPU (`src/`)
+
+The walkthrough below follows the order in which a cycle uses the functions, not the files. Functions shared between files carry an `m6502_` prefix and are declared in `src/internal.h`; the rest are `static`. A function lives in:
+
+| File | Functions |
+|---|---|
+| `m6502.c` | `m6502_init`, `m6502_validate_cpu`, `m6502_validate_call`, `m6502_reset`, `m6502_normalized_status`, `m6502_read_cycle`, `m6502_write_cycle`, `tick_reset`, `tick_fetch`, `tick_jam`, `poll_interrupts`, `run_cycle`, `apply_so`, and the public stepping, line and register functions |
+| `alu.c` | `m6502_set_nz`, `compare`, `test_bits`, `add_with_carry`, `decimal_mode`, `add_decimal`, `subtract_with_carry`, `add`, `shift_left`, `shift_right`, `and_rotate`, `m6502_execute_read`, `m6502_store_value`, `m6502_execute_modify`, `m6502_operation_class`, `m6502_execute_implied` |
+| `addressing.c` | `m6502_fetch_operand`, the `tick_` functions of the addressing modes, `tick_access`, `tick_indexed_access`, `masked_address`, `write_masked`, `m6502_tick_implied`, `branch_taken`, `m6502_tick_branch` |
+| `control.c` | `push`, `pull`, `dummy_read`, `stack_dummy_read`, `finish`, `advance`, `pushed_status`, `m6502_tick_push`, `m6502_tick_pull`, `m6502_tick_jump`, `m6502_tick_jsr`, `m6502_tick_return`, `drop_nmi`, `m6502_tick_brk` |
+| `snapshot.c` | `m6502_get_snapshot`, `m6502_check_snapshot`, `m6502_set_snapshot` |
+| `debug.c` | `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace` |
 
 ### `m6502_init`
 
@@ -176,11 +193,11 @@ Sets up a CPU. It checks the pointers and that `read` and `write` exist, then as
 
 It performs no bus access and does **not** read the reset vector. Call `m6502_reset` for that.
 
-### `validate_cpu`
+### `m6502_validate_cpu`
 
 The check shared by functions that only need a CPU: not null, and initialized. The second test is best-effort, because an uninitialized struct may hold any garbage.
 
-### `validate_call`
+### `m6502_validate_call`
 
 The same, for functions with a required output pointer. A null output is reported first.
 
@@ -188,7 +205,7 @@ The same, for functions with a required output pointer. A null output is reporte
 
 Call it between ticks, never from a bus callback. Like pulling the RESET pin: it only **schedules** the sequence by setting `reset_pending`. It abandons any instruction in progress (`step`, `opcode` and scratch cleared), leaves JAM and drops a pending NMI. Registers, line levels and the cycle count are kept. The seven cycles happen on the next seven ticks.
 
-### `normalized_status`
+### `m6502_normalized_status`
 
 Forces bit 5 (U) on and bit 4 (B) off. U always reads as 1. B is not stored in the chip at all; it appears only in the copy of P pushed to the stack.
 
@@ -197,7 +214,7 @@ in   1101 0101   ($D5)
 out  1110 0101   ($E5)
 ```
 
-### `read_cycle`
+### `m6502_read_cycle`
 
 The **only** place the bus is read, so it is the only place that deals with cycle counting and RDY.
 
@@ -232,7 +249,7 @@ The first cycle of every instruction: reads the opcode at PC. If not held, it re
 
 A jammed CPU only reads: the byte after the opcode, then `$FFFF`, `$FFFE` twice and `$FFFF` from then on. `step` counts up to the last of these and stays. RDY repeats a read as usual, and IRQ and NMI are ignored.
 
-### `set_nz`
+### `m6502_set_nz`
 
 Updates N and Z from a result and leaves the other six flags alone. `~$82` clears bits 7 and 1; Z is set if the value is 0; bit 7 of the value is copied straight into N.
 
@@ -244,7 +261,7 @@ value $80  1110 1101   ($ED)
 
 ### `compare`
 
-The flag part of `CMP`, `CPX` and `CPY`. It sets C if the register is greater than or equal to the value (no borrow) and returns the difference, from which `set_nz` takes N and Z. No register changes, V is untouched and decimal mode is ignored.
+The flag part of `CMP`, `CPX` and `CPY`. It sets C if the register is greater than or equal to the value (no borrow) and returns the difference, from which `m6502_set_nz` takes N and Z. No register changes, V is untouched and decimal mode is ignored.
 
 ```text
 A = $01, operand $02:  difference $FF → C clear, Z clear, N set
@@ -291,24 +308,24 @@ D = 1, A = $99, ADC $01, C = 0:  A = $00, C set, N set, Z clear
 
 `ARR`: ANDs A with the operand and rotates the result right, then takes C and V from the adder's side of the chip. In binary mode C is bit 6 of the result and V is bit 6 exclusive-or bit 5. In decimal mode each digit of the result is corrected according to the value before the rotate.
 
-### `execute_read`
+### `m6502_execute_read`
 
-What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, `ADC` in `add`, and `SBC` (with its alias at `$EB`) in `subtract_with_carry`; all three return without the common `set_nz`. Of the undocumented reads, `LAX` loads A and X; `ANC` is `AND` with C copied from N; `ALR` is `AND` then a shift right of A; `ARR` goes to `and_rotate`; and `AXS` uses `compare` on `A & X` and keeps the difference in X. Of the unstable reads, `XAA` is `(A | magic) & X & operand` into A, `LXA` is `(A | magic) & operand` into A and X, and `LAS` puts the operand ANDed with SP into A, X and SP. An unofficial `NOP` with an operand makes the reads of its addressing mode and ignores the byte. It does no bus access, so later addressing modes can use it unchanged.
+What an instruction does with a byte it has read: looks up the operation in the opcode table. A load stores the value in A, X or Y; `AND`, `ORA` and `EOR` combine it with A and store the result in A. In those cases `m6502_set_nz` sees what was stored; the compares store nothing and pass it the difference from `compare`. `BIT` sets its flags in `test_bits`, `ADC` in `add`, and `SBC` (with its alias at `$EB`) in `subtract_with_carry`; all three return without the common `m6502_set_nz`. Of the undocumented reads, `LAX` loads A and X; `ANC` is `AND` with C copied from N; `ALR` is `AND` then a shift right of A; `ARR` goes to `and_rotate`; and `AXS` uses `compare` on `A & X` and keeps the difference in X. Of the unstable reads, `XAA` is `(A | magic) & X & operand` into A, `LXA` is `(A | magic) & operand` into A and X, and `LAS` puts the operand ANDed with SP into A, X and SP. An unofficial `NOP` with an operand makes the reads of its addressing mode and ignores the byte. It does no bus access, so later addressing modes can use it unchanged.
 
-### `fetch_operand`
+### `m6502_fetch_operand`
 
 Reads the byte at PC as an operand fetch and advances PC. It returns `false` for a held cycle, leaving PC alone.
 
-### `tick_immediate`
+### `m6502_tick_immediate`
 
-Cycle 2 of an immediate instruction. Fetches the operand, passes the byte to `execute_read` and completes. The operand is the data itself, so no further cycle is needed.
+Cycle 2 of an immediate instruction. Fetches the operand, passes the byte to `m6502_execute_read` and completes. The operand is the data itself, so no further cycle is needed.
 
 ```text
 $8000: A2   tick 1: fetch, PC → $8001
 $8001: 80   tick 2: operand read, X = $80, N set, PC → $8002 → complete
 ```
 
-### `tick_zeropage`
+### `m6502_tick_zeropage`
 
 Cycles 2 and 3 of a zero-page read. `step` 1 fetches the address byte into `addr`; `step` 2 is `tick_access`. `addr` holds only the low byte, so the read is always in page zero.
 
@@ -318,7 +335,7 @@ $8001: 10   tick 2: operand read, addr = $0010, PC → $8002
 $0010: 80   tick 3: data read, A = $80, N set → complete
 ```
 
-### `tick_zeropage_indexed`
+### `m6502_tick_zeropage_indexed`
 
 Cycles 2 to 4 of a zero page,X or zero page,Y read. `step` 1 fetches the base address into `addr`. `step` 2 reads that unindexed address as a dummy read and then adds X or Y, chosen by the opcode table's addressing mode, dropping any carry. `step` 3 is `tick_access`.
 
@@ -330,7 +347,7 @@ $00F0: ..   tick 3: dummy read, addr = $0012 ($F0 + $22 wraps)
 $0012: 80   tick 4: data read, A = $80, N set → complete
 ```
 
-### `tick_absolute`
+### `m6502_tick_absolute`
 
 Cycles 2 to 4 of an absolute read. `step` 1 fetches the low address byte into `addr`, `step` 2 adds the high byte, and `step` 3 is `tick_access`.
 
@@ -341,23 +358,23 @@ $8002: 12   tick 3: operand read, addr = $1234, PC → $8003
 $1234: 80   tick 4: data read, A = $80, N set → complete
 ```
 
-### `write_cycle`
+### `m6502_write_cycle`
 
-The write counterpart of `read_cycle`: calls your `write`, counts the cycle and fills the cycle info. RDY does not stall it.
+The write counterpart of `m6502_read_cycle`: calls your `write`, counts the cycle and fills the cycle info. RDY does not stall it.
 
 ### `masked_address`
 
-The address `SHX`, `SHY`, `AHX` and `TAS` write to. If indexing crossed a page, the register (`store_value`) ANDed with the high byte of the unindexed address plus one replaces the high byte of `addr`; otherwise it is `addr`.
+The address `SHX`, `SHY`, `AHX` and `TAS` write to. If indexing crossed a page, the register (`m6502_store_value`) ANDed with the high byte of the unindexed address plus one replaces the high byte of `addr`; otherwise it is `addr`.
 
 ### `write_masked`
 
 The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one, and the write goes to `masked_address`. `TAS` loads SP with `A & X` first. If `mask_lost` is set the value is written unmasked; the address is formed from the masked one either way.
 
-### `store_value`, `execute_modify`, `shift_left`, `shift_right`
+### `m6502_store_value`, `m6502_execute_modify`, `shift_left`, `shift_right`
 
-`store_value` picks what a store writes: A, X, Y, or `A & X` for `SAX`, `AHX` and `TAS`; `write_masked` masks it for the unstable four. `execute_modify` turns an old value into a new one for `ASL`, `LSR`, `ROL`, `ROR`, `INC`, `DEC`, `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC`, setting the flags. The last six also use A: `SLO` shifts left and ORs the result into A, `RLA` rotates left and ANDs it into A, `SRE` shifts right and exclusive-ORs it into A, and N and Z follow A. `RRA` rotates right and then adds the result to A with `add`, taking the bit rotated out as the carry. `DCP` decrements and then compares A with the result, leaving A alone; `ISC` increments and then subtracts the result from A with `subtract_with_carry`. The shifts and rotates go through `shift_left` or `shift_right`, which put the outgoing bit into C.
+`m6502_store_value` picks what a store writes: A, X, Y, or `A & X` for `SAX`, `AHX` and `TAS`; `write_masked` masks it for the unstable four. `m6502_execute_modify` turns an old value into a new one for `ASL`, `LSR`, `ROL`, `ROR`, `INC`, `DEC`, `SLO`, `RLA`, `SRE`, `RRA`, `DCP` and `ISC`, setting the flags. The last six also use A: `SLO` shifts left and ORs the result into A, `RLA` rotates left and ANDs it into A, `SRE` shifts right and exclusive-ORs it into A, and N and Z follow A. `RRA` rotates right and then adds the result to A with `add`, taking the bit rotated out as the carry. `DCP` decrements and then compares A with the result, leaving A alone; `ISC` increments and then subtracts the result from A with `subtract_with_carry`. The shifts and rotates go through `shift_left` or `shift_right`, which put the outgoing bit into C.
 
-### `operation_class` and `operation_class_t`
+### `m6502_operation_class` and `operation_class_t`
 
 Sorts an opcode into read, write or read-modify-write. This is what separates the access from the addressing mode.
 
@@ -367,9 +384,9 @@ The cycles at the effective address in `addr`; the caller says which `step` is t
 
 | Class | Cycles |
 |---|---|
-| Read | one read, then `execute_read` |
-| Write | one write of `store_value`, through `write_masked` for `SHX`, `SHY`, `AHX` and `TAS` |
-| Read-modify-write | read into `data`; write it back unchanged (a dummy write); write the result of `execute_modify` |
+| Read | one read, then `m6502_execute_read` |
+| Write | one write of `m6502_store_value`, through `write_masked` for `SHX`, `SHY`, `AHX` and `TAS` |
+| Read-modify-write | read into `data`; write it back unchanged (a dummy write); write the result of `m6502_execute_modify` |
 
 ```text
 ASL $10, value $41
@@ -386,7 +403,7 @@ The end of an indexed sequence, given the unindexed address in `base` and the in
 
 If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `high_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access. Before the write of `SHX`, `SHY`, `AHX` and `TAS` that address is `masked_address`, as on the netlist.
 
-### `tick_absolute_indexed`
+### `m6502_tick_absolute_indexed`
 
 Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. `step` 1 and 2 fetch the base address into `base`, and `step` 2 also puts base plus index in `addr`. From `step` 3 it is `tick_indexed_access`.
 
@@ -399,7 +416,7 @@ $1212: ..   tick 4: dummy read, the carry is still missing
 $1312: 80   tick 5: data read, A = $80, N set → complete
 ```
 
-### `tick_indexed_indirect`
+### `m6502_tick_indexed_indirect`
 
 Cycles 2 to 6 of a `(zero-page,X)` read. `step` 1 fetches the zero-page address, `step` 2 dummy-reads it and adds X, `step` 3 and 4 read the pointer's low and high bytes, and `step` 5 is `tick_access`. Every pointer address wraps within page zero.
 
@@ -413,7 +430,7 @@ $0013: 12   tick 5: pointer high, addr = $1234
 $1234: 80   tick 6: data read → complete
 ```
 
-### `tick_indirect_indexed`
+### `m6502_tick_indirect_indexed`
 
 Cycles 2 to 5 or 6 of a `(zero-page),Y` read. `step` 1 fetches the zero-page address, `step` 2 and 3 read the pointer into `base`, and `step` 3 also puts pointer plus Y in `addr`. From `step` 4 it is `tick_indexed_access`.
 
@@ -427,13 +444,13 @@ $1223: ..   tick 5: dummy read, the carry is still missing
 $1323: 80   tick 6: data read → complete
 ```
 
-### `execute_implied`
+### `m6502_execute_implied`
 
 What the operand-less instructions do: the transfers, `INX`, `INY`, `DEX`, `DEY` and the flag set and clear instructions. All of them set N and Z from the result except `TXS` and the flag instructions. `NOP` does nothing.
 
-### `tick_implied`
+### `m6502_tick_implied`
 
-Cycle 2 of an implied or accumulator instruction. The chip still reads the byte after the opcode, then throws it away; PC is not advanced, so that byte is fetched again as the next opcode. A shift or rotate on A then goes to `execute_modify`, everything else to `execute_implied`.
+Cycle 2 of an implied or accumulator instruction. The chip still reads the byte after the opcode, then throws it away; PC is not advanced, so that byte is fetched again as the next opcode. A shift or rotate on A then goes to `m6502_execute_modify`, everything else to `m6502_execute_implied`.
 
 ```text
 $8000: EA   tick 1: fetch, PC → $8001
@@ -444,7 +461,7 @@ $8001: ..   tick 2: dummy read, PC stays $8001 → complete
 
 Picks the flag and sense from the opcode table: `BPL`/`BMI` test N, `BVC`/`BVS` V, `BCC`/`BCS` C, `BNE`/`BEQ` Z.
 
-### `tick_branch`
+### `m6502_tick_branch`
 
 Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats. A branch that stays in its page acts on the interrupt sample from its first cycle; one that crosses takes either that sample or the one from cycle 3.
 
@@ -468,15 +485,15 @@ The two ways a cycle of these sequences ends: `finish` completes the instruction
 
 P as `PHP` and `BRK` push it, with B and U set.
 
-### `tick_push` and `tick_pull`
+### `m6502_tick_push` and `m6502_tick_pull`
 
 `PHA`/`PHP`: dummy read at PC, then the push. `PLA`/`PLP`: dummy read at PC, dummy read of the stack, then the pull. `PLA` sets N and Z; `PLP` takes P with U forced on and B off.
 
-### `tick_jump`
+### `m6502_tick_jump`
 
 `JMP` absolute takes PC from the two operand bytes. `JMP` indirect reads the target from the address they form, without carrying into its high byte, so `($10FF)` reads `$10FF` and `$1000`.
 
-### `tick_jsr`
+### `m6502_tick_jsr`
 
 ```text
 $8000: 20   tick 1: fetch
@@ -489,7 +506,7 @@ $8002: 12   tick 6: target high, PC → $1234 → complete
 
 The pushed address is that of the `JSR`'s last byte.
 
-### `tick_return`
+### `m6502_tick_return`
 
 `RTS` and `RTI` begin with a dummy read at PC and one of the stack. `RTI` then pulls P, PCL and PCH. `RTS` pulls PCL and PCH, reads the byte at that address and moves PC past it.
 
@@ -497,7 +514,7 @@ The pushed address is that of the `JSR`'s last byte.
 
 Forgets a latched NMI.
 
-### `tick_brk`
+### `m6502_tick_brk`
 
 `BRK`, IRQ and NMI share this sequence. `BRK` skips the byte after the opcode and pushes P with B set; an interrupt (`interrupting`) does neither. When P is pushed the vector is chosen: `$FFFA` if an NMI had arrived before that cycle, so it can take over a `BRK` or IRQ, else `$FFFE`. I is set on the first vector read. D is not cleared.
 
@@ -514,7 +531,7 @@ CLI      I is still set in cycle 1, so one more instruction runs
 RTI      I is restored in cycle 4 of 6, so the interrupt follows at once
 ```
 
-While RDY holds a cycle nothing shifts, and samples are only added. `tick_branch` adjusts the flags so that a branch acts on its first cycle. NMI is not sampled in cycles 5 and 6 of the interrupt sequence, so the handler's first instruction runs.
+While RDY holds a cycle nothing shifts, and samples are only added. `m6502_tick_branch` adjusts the flags so that a branch acts on its first cycle. NMI is not sampled in cycles 5 and 6 of the interrupt sequence, so the handler's first instruction runs.
 
 ### `run_cycle`
 
@@ -556,7 +573,7 @@ NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nm
 
 ### `m6502_set_rdy_line`
 
-`true` lets the CPU run; `false` stalls it on reads. `read_cycle` applies it.
+`true` lets the CPU run; `false` stalls it on reads. `m6502_read_cycle` applies it.
 
 ### `m6502_set_so_line`
 
@@ -584,7 +601,7 @@ Returns `jammed`.
 
 ### Diagnostics: `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace`
 
-At the end of `src/m6502.c`; none of them changes the CPU.
+In `src/debug.c`; none of them changes the CPU.
 
 - `copy_text` copies a finished line into the caller's buffer, or returns `M6502_ERROR_BUFFER_TOO_SMALL` and leaves it alone.
 - `m6502_disassemble` reads the instruction through `peek` only and writes text such as `LDA ($10),Y`, with the length in bytes. Branches show their target. Undocumented opcodes start with `*`, and JAM and unstable ones say so. Its `names` list follows the order of `m6502_operation_t`.

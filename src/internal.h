@@ -1,0 +1,52 @@
+/* Shared by the source files of the CPU. Not part of the API: only m6502.h is. */
+#ifndef M6502_INTERNAL_H
+#define M6502_INTERNAL_H
+
+#include <m6502.h>
+
+/*
+ * The functions below are shared between files, so they carry the m6502_ prefix to stay clear
+ * of the host program's own names in a static link. Everything else is static in its file.
+ */
+
+/* What an opcode does at its last cycle: a read, a plain store, or a read-modify-write. */
+typedef enum { OPERATION_READ, OPERATION_WRITE, OPERATION_MODIFY } operation_class_t;
+
+/* Defined in m6502.c: argument checks and the bus access every cycle makes. */
+m6502_error_t m6502_validate_cpu(const m6502_t* cpu);
+m6502_error_t m6502_validate_call(const m6502_t* cpu, const void* out);
+uint8_t m6502_normalized_status(uint8_t status);
+bool m6502_read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
+                      m6502_cycle_info_t* cycle_out, uint8_t* data);
+void m6502_write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_kind_t access,
+                       m6502_cycle_info_t* cycle_out);
+
+/* Defined in alu.c: the effect of an operation on registers and flags. */
+void m6502_set_nz(m6502_t* cpu, uint8_t value);
+void m6502_execute_read(m6502_t* cpu, uint8_t value);
+uint8_t m6502_store_value(const m6502_t* cpu);
+uint8_t m6502_execute_modify(m6502_t* cpu, uint8_t value);
+operation_class_t m6502_operation_class(uint8_t opcode);
+void m6502_execute_implied(m6502_t* cpu);
+
+/* Defined in addressing.c: the cycles of each addressing mode. */
+bool m6502_fetch_operand(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value);
+m6502_tick_result_t m6502_tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_implied(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+
+/* Defined in control.c: the cycles of the stack and flow-control instructions. */
+m6502_tick_result_t m6502_tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out);
+
+#endif

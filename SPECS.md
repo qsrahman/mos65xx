@@ -616,8 +616,13 @@ m6502/
 ├── include/
 │   └── m6502.h              # single public API header
 ├── src/
-│   ├── m6502.c              # CPU state, bus access, cycle engine, addressing,
-│   │                        # instruction behavior, interrupts, and reset
+│   ├── m6502.c              # CPU state, bus access, cycle engine, interrupts, and reset
+│   ├── alu.c                # operation effects on registers and flags
+│   ├── addressing.c         # the cycles of each addressing mode
+│   ├── control.c            # stack, jumps, calls, returns, and BRK
+│   ├── snapshot.c           # state snapshots
+│   ├── debug.c              # disassembler and trace text
+│   ├── internal.h           # declarations the CPU files share; not API
 │   └── opcodes.c            # authoritative 256-entry opcode metadata table
 ├── tests/
 │   ├── test_main.c
@@ -630,11 +635,10 @@ m6502/
 The layout rules are intentional:
 
 - Keep one public header (`include/m6502.h`) containing the public types and API. Do not create separate public headers for the bus, registers, flags, opcodes, or debug helpers.
-- Keep the CPU implementation in `src/m6502.c`. Use file-local `static` helpers and clear section comments rather than splitting the implementation by instruction family or hardware concept.
+- Split the CPU implementation by role, as in the layout above, not by instruction family: one file per kind of work, never one per opcode. Helpers used in one file are `static`. The few shared between files are declared in `src/internal.h` and carry the `m6502_` prefix, so a static link does not collide with the host's names.
 - Keep only the large declarative opcode table in `src/opcodes.c`; do not create one file per opcode or opcode family.
 - Keep tests in a small number of cohesive files. The initial split between CPU behavior and bus traces is sufficient; do not create one test directory/file per subsystem.
-- Add `src/debug.c` only if the optional disassembler/trace code becomes substantial enough to make `m6502.c` harder to navigate. Otherwise keep it in `m6502.c`.
-- Do not add a private internal header unless a real compilation boundary requires one.
+- The one private header, `src/internal.h`, exists because the split files are separate compilation units. Add nothing to it that only one file uses.
 - Do not create duplicate architecture, instruction-set, and testing documents that restate this specification. Add a focused document only when it records information that does not belong here or in the README.
 
 The source layout may grow when the implementation demonstrates a concrete need. Simplicity is the default; speculative modularity is not a goal.

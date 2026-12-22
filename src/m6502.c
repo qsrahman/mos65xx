@@ -3,6 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
+/**
+ * Initialize the 6502 CPU state.
+ * @param cpu Pointer to the CPU state to initialize.
+ * @param bus Pointer to the bus interface.
+ * @param config Optional configuration for the CPU.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config) {
     if (cpu == NULL || bus == NULL) {
         return M6502_ERROR_NULL_ARGUMENT;
@@ -17,6 +24,7 @@ m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_confi
         .config.unstable_magic =
             config == NULL ? M6502_DEFAULT_UNSTABLE_MAGIC : config->unstable_magic,
         .config.quiet_held_reads = config != NULL && config->quiet_held_reads,
+        .config.decimal_disabled = config != NULL && config->decimal_disabled,
         .regs.p = UINT8_C(0x24),
         .rdy = true,
         .initialized = true,
@@ -24,7 +32,11 @@ m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_confi
     return M6502_OK;
 }
 
-/* The initialized check is best-effort: it cannot vouch for a struct holding stack garbage. */
+/**
+ * Validate that the CPU is properly initialized.
+ * @param cpu Pointer to the CPU state.
+ * @return M6502_OK if valid, or an error code otherwise.
+ */
 static m6502_error_t validate_cpu(const m6502_t* cpu) {
     if (cpu == NULL) {
         return M6502_ERROR_NULL_ARGUMENT;
@@ -35,11 +47,22 @@ static m6502_error_t validate_cpu(const m6502_t* cpu) {
     return M6502_OK;
 }
 
-/* For calls with a required output: a null one is reported before the CPU is examined. */
+/**
+ * Validate a CPU call that requires an output pointer.
+ * @param cpu Pointer to the CPU state.
+ * @param out Pointer to the output location.
+ * @return M6502_OK if valid, or an error code otherwise.
+ * @note A null output pointer is reported before the CPU is examined.
+ */
 static m6502_error_t validate_call(const m6502_t* cpu, const void* out) {
     return out == NULL ? M6502_ERROR_NULL_ARGUMENT : validate_cpu(cpu);
 }
 
+/**
+ * Reset the 6502 CPU to its initial state.
+ * @param cpu Pointer to the CPU state.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_reset(m6502_t* cpu) {
     m6502_error_t error = validate_cpu(cpu);
 
@@ -69,13 +92,25 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     return M6502_OK;
 }
 
-/* U (bit 5) always reads as 1. B (bit 4) is no register bit; it exists only in pushed copies. */
+/**
+ * Normalize the status register for reading.
+ * @param status The raw status register value.
+ * @return The normalized status register value.
+ * @note The U (bit 5) always reads as 1. The B (bit 4) is not a register bit; it exists only in pushed copies.
+ */
 static uint8_t normalized_status(uint8_t status) {
     return (uint8_t)((status | UINT8_C(0x20)) & (uint8_t)~UINT8_C(0x10));
 }
 
-/*
- * A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. Returns false
+/**
+ * Perform a read cycle on the 6502 bus.
+ * @param cpu Pointer to the CPU state.
+ * @param addr The address to read from.
+ * @param access The kind of access being performed.
+ * @param cycle_out Optional pointer to receive cycle information.
+ * @param data Pointer to receive the read data.
+ * @return True if the cycle completed, false if it was held.
+ * @note A held read still reaches the bus: an NMOS 6502 stalled by RDY repeats the access. Returns false
  * for a held cycle, and the caller must then change nothing so that the next tick reads again.
  */
 static bool read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
@@ -101,7 +136,15 @@ static bool read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
     return cpu->rdy;
 }
 
-/* RDY does not stall writes: an NMOS 6502 only waits on a read. */
+/**
+ * Perform a write cycle on the 6502 bus.
+ * @param cpu Pointer to the CPU state.
+ * @param addr The address to write to.
+ * @param data The data to write.
+ * @param access The kind of access being performed.
+ * @param cycle_out Optional pointer to receive cycle information.
+ * @note RDY does not stall writes: an NMOS 6502 only waits on a read.
+ */
 static void write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_kind_t access,
                         m6502_cycle_info_t* cycle_out) {
     cpu->bus.write(cpu->bus.context, addr, data, access);
@@ -119,8 +162,12 @@ static void write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_
     }
 }
 
-/*
- * NMOS RESET is the interrupt entry sequence with writes suppressed, which is why it reads the
+/**
+ * Handle the NMOS 6502 RESET sequence.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Optional pointer to receive cycle information.
+ * @return The result of the tick, indicating progress or completion.
+ * @note NMOS RESET is the interrupt entry sequence with writes suppressed, which is why it reads the
  * stack and still moves SP down by three.
  */
 static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
@@ -165,13 +212,20 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     return M6502_TICK_PROGRESS;
 }
 
-/* cpu->step counts the completed cycles of the instruction in progress; 0 means fetch next. */
-/*
- * A jammed CPU only reads, until reset: the byte after the opcode, then $FFFF, $FFFE twice and
+/**
+ * Tick the CPU when it is jammed.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Optional pointer to receive cycle information.
+ * @return The result of the tick, indicating the CPU remains jammed.
+ * @note cpu->step counts the completed cycles of the instruction in progress; 0 means fetch next.
+ */
+/**
+ * Describe the read sequence of a jammed CPU.
+ * @note A jammed CPU only reads, until reset: the byte after the opcode, then $FFFF, $FFFE twice and
  * $FFFF from then on (SPECS.md 10.7). step stops at the last of these.
  */
 static m6502_tick_result_t tick_jam(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
-    const uint16_t addr = cpu->step == 1                      ? cpu->regs.pc
+    const uint16_t addr = cpu->step == 1                     ? cpu->regs.pc
                           : cpu->step == 3 || cpu->step == 4 ? UINT16_C(0xFFFE)
                                                              : UINT16_C(0xFFFF);
     uint8_t discarded;
@@ -182,6 +236,12 @@ static m6502_tick_result_t tick_jam(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     return M6502_TICK_JAMMED;
 }
 
+/**
+ * Tick the CPU when it is fetching an opcode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Optional pointer to receive cycle information.
+ * @return The result of the tick, indicating progress or completion.
+ */
 static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t opcode;
 
@@ -205,7 +265,12 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     return M6502_TICK_PROGRESS;
 }
 
-/* Loads and most other results set Z and N from the value and leave every other flag alone. */
+/**
+ * Set the N and Z flags based on a value.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to base the flags on.
+ * @note Loads and most other results set Z and N from the value and leave every other flag alone.
+ */
 static void set_nz(m6502_t* cpu, uint8_t value) {
     uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0x82));
 
@@ -216,8 +281,13 @@ static void set_nz(m6502_t* cpu, uint8_t value) {
     cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0x80)));
 }
 
-/*
- * A compare is a subtraction that keeps only the flags: C means no borrow, and N and Z come from
+/**
+ * Perform a compare operation.
+ * @param cpu Pointer to the CPU state.
+ * @param reg The register value to compare.
+ * @param value The value to compare against.
+ * @return The result of the subtraction (reg - value).
+ * @note A compare is a subtraction that keeps only the flags: C means no borrow, and N and Z come from
  * the returned difference. V and the registers are untouched, and decimal mode has no effect.
  */
 static uint8_t compare(m6502_t* cpu, uint8_t reg, uint8_t value) {
@@ -227,7 +297,12 @@ static uint8_t compare(m6502_t* cpu, uint8_t reg, uint8_t value) {
     return (uint8_t)(reg - value);
 }
 
-/* BIT copies bits 7 and 6 of the value into N and V, but takes Z from the AND with A. */
+/**
+ * Perform a BIT test operation.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to test against the accumulator.
+ * @note BIT copies bits 7 and 6 of the value into N and V, but takes Z from the AND with A.
+ */
 static void test_bits(m6502_t* cpu, uint8_t value) {
     uint8_t p = (uint8_t)(cpu->regs.p & (uint8_t)~UINT8_C(0xC2));
 
@@ -237,8 +312,11 @@ static void test_bits(m6502_t* cpu, uint8_t value) {
     cpu->regs.p = (uint8_t)(p | (value & UINT8_C(0xC0)));
 }
 
-/*
- * Binary addition. V means the two inputs had the same sign and the result does not. SBC is the
+/**
+ * Perform binary addition with carry.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to add to the accumulator.
+ * @note V means the two inputs had the same sign and the result does not. SBC is the
  * same adder fed the complement of the value, so C then means no borrow.
  */
 static void add_with_carry(m6502_t* cpu, uint8_t value) {
@@ -257,8 +335,16 @@ static void add_with_carry(m6502_t* cpu, uint8_t value) {
     set_nz(cpu, cpu->regs.a);
 }
 
-/*
- * NMOS decimal ADC. The flags are not those of the decimal answer: Z follows the binary sum, and N
+/** Whether ADC, SBC and ARR work in decimal: D is set, and the chip has decimal mode. */
+static bool decimal_mode(const m6502_t* cpu) {
+    return (cpu->regs.p & 0x08U) != 0 && !cpu->config.decimal_disabled;
+}
+
+/**
+ * Perform decimal addition (BCD) with carry.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to add to the accumulator.
+ * @note NMOS decimal ADC. The flags are not those of the decimal answer: Z follows the binary sum, and N
  * and V the sum after only the low digit has been adjusted. Invalid BCD digits are not rejected.
  */
 static void add_decimal(m6502_t* cpu, uint8_t value) {
@@ -289,7 +375,12 @@ static void add_decimal(m6502_t* cpu, uint8_t value) {
     cpu->regs.a = (uint8_t)sum;
 }
 
-/* NMOS SBC sets every flag from the binary subtraction; decimal mode only changes A. */
+/**
+ * Perform binary subtraction with carry (SBC).
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to subtract from the accumulator.
+ * @note NMOS SBC sets every flag from the binary subtraction; decimal mode only changes A.
+ */
 static void subtract_with_carry(m6502_t* cpu, uint8_t value) {
     const int a = cpu->regs.a;
     const int borrow = (cpu->regs.p & 0x01U) == 0;
@@ -297,7 +388,7 @@ static void subtract_with_carry(m6502_t* cpu, uint8_t value) {
     int result;
 
     add_with_carry(cpu, (uint8_t)~value);
-    if ((cpu->regs.p & 0x08U) == 0) {
+    if (!decimal_mode(cpu)) {
         return;
     }
     low = (a & 0x0F) - (value & 0x0F) - borrow;
@@ -311,16 +402,28 @@ static void subtract_with_carry(m6502_t* cpu, uint8_t value) {
     cpu->regs.a = (uint8_t)((unsigned)result & 0xFFU);
 }
 
-/* ADC in whichever mode D selects. */
+/**
+ * Perform addition in the mode selected by the decimal flag (D).
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to add to the accumulator.
+ * @note ADC in whichever mode D selects.
+ */
 static void add(m6502_t* cpu, uint8_t value) {
-    if ((cpu->regs.p & 0x08U) != 0) {
+    if (decimal_mode(cpu)) {
         add_decimal(cpu, value);
     } else {
         add_with_carry(cpu, value);
     }
 }
 
-/* Shifts and rotates put the bit that falls off into C; N and Z come from the result. */
+/**
+ * Perform a left shift operation.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to shift.
+ * @param carry_in The carry input to include in the shift.
+ * @return The result of the shift.
+ * @note Shifts and rotates put the bit that falls off into C; N and Z come from the result.
+ */
 static uint8_t shift_left(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
     const uint8_t result = (uint8_t)((value << 1) | carry_in);
 
@@ -329,6 +432,14 @@ static uint8_t shift_left(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
     return result;
 }
 
+/**
+ * Perform a right shift operation.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to shift.
+ * @param carry_in The carry input to include in the shift.
+ * @return The result of the shift.
+ * @note Shifts and rotates put the bit that falls off into C; N and Z come from the result.
+ */
 static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
     const uint8_t result = (uint8_t)((value >> 1) | (carry_in << 7));
 
@@ -337,14 +448,19 @@ static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
     return result;
 }
 
-/* ARR ($6B): AND, then ROR on A, with C and V taken from the adder rather than from the shift. */
+/**
+ * Perform the ARR instruction (AND, then ROR on A).
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to AND with the accumulator before rotating.
+ * @note C and V are taken from the adder rather than from the shift.
+ */
 static void and_rotate(m6502_t* cpu, uint8_t value) {
     const uint8_t anded = (uint8_t)(cpu->regs.a & value);
     uint8_t result = shift_right(cpu, anded, cpu->regs.p & 0x01U); /* N and Z are final here */
     uint8_t p = (uint8_t)(cpu->regs.p & 0xBEU);
 
-    if ((p & 0x08U) == 0) {
-        p |= (uint8_t)((result >> 6) & 0x01U);         /* C is bit 6 */
+    if (!decimal_mode(cpu)) {
+        p |= (uint8_t)((result >> 6) & 0x01U);                      /* C is bit 6 */
         p |= (uint8_t)((result ^ ((unsigned)result << 1)) & 0x40U); /* V is bit 6 xor bit 5 */
     } else {
         /* Decimal mode corrects each digit by looking at the value before the rotate. */
@@ -360,8 +476,12 @@ static void and_rotate(m6502_t* cpu, uint8_t value) {
     cpu->regs.p = p;
     cpu->regs.a = result;
 }
-
-/* What an instruction does with the value it has read. The addressing sequence is separate. */
+/**
+ * Execute the instruction with the value that has been read.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value that has been read from memory.
+ * What an instruction does with the value it has read. The addressing sequence is separate.
+ */
 static void execute_read(m6502_t* cpu, uint8_t value) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
         case M6502_OP_LDA:
@@ -446,6 +566,11 @@ static void execute_read(m6502_t* cpu, uint8_t value) {
     set_nz(cpu, value);
 }
 
+/**
+ * Determine the value to store for a given instruction.
+ * @param cpu Pointer to the CPU state.
+ * @return The value to store in memory.
+ */
 static uint8_t store_value(const m6502_t* cpu) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
         case M6502_OP_STX:
@@ -463,7 +588,13 @@ static uint8_t store_value(const m6502_t* cpu) {
     }
 }
 
-/* What a read-modify-write instruction makes of the old value. */
+/**
+ * Execute a read-modify-write instruction on the given value.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value read from memory.
+ * @return The modified value to write back to memory.
+ * What a read-modify-write instruction makes of the old value.
+ */
 static uint8_t execute_modify(m6502_t* cpu, uint8_t value) {
     const uint8_t carry = cpu->regs.p & 0x01U;
 
@@ -523,6 +654,11 @@ static uint8_t execute_modify(m6502_t* cpu, uint8_t value) {
 /* What an instruction does at its effective address, whichever way it got the address. */
 typedef enum { OPERATION_READ, OPERATION_WRITE, OPERATION_MODIFY } operation_class_t;
 
+/**
+ * Classify the operation type of an instruction based on its opcode.
+ * @param opcode The opcode of the instruction.
+ * @return The operation class (read, write, or modify).
+ */
 static operation_class_t operation_class(uint8_t opcode) {
     switch (m6502_get_opcode_info(opcode)->op) {
         case M6502_OP_STA:
@@ -552,6 +688,11 @@ static operation_class_t operation_class(uint8_t opcode) {
     }
 }
 
+/**
+ * Compute the masked address for SHX, SHY, AHX, and TAS instructions.
+ * @param cpu Pointer to the CPU state.
+ * @return The masked address.
+ */
 /*
  * The cycles at the effective address in cpu->addr; first_step is the step of the first of them.
  * A read or a store takes one. A read-modify-write takes three: it reads the value, writes the same
@@ -570,7 +711,12 @@ static uint16_t masked_address(const m6502_t* cpu) {
     return (uint16_t)(((unsigned)masked << 8) | (cpu->addr & 0x00FFU));
 }
 
-/* The write of SHX, SHY, AHX and TAS. TAS first loads SP with A & X. */
+/**
+ * Perform the write operation for SHX, SHY, AHX, and TAS instructions.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * The write of SHX, SHY, AHX and TAS. TAS first loads SP with A & X.
+ */
 static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value = store_value(cpu);
 
@@ -585,6 +731,13 @@ static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     cpu->mask_lost = false;
 }
 
+/**
+ * Handle the memory access phase of an instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @param first_step The step of the first cycle for this access.
+ * @return The tick result indicating progress or completion.
+ */
 static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                        uint8_t first_step) {
     const operation_class_t kind = operation_class(cpu->opcode);
@@ -622,6 +775,13 @@ static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/**
+ * Fetch the next instruction operand from memory.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @param value Pointer to store the fetched operand.
+ * @return True if the operand was successfully fetched, false if the cycle is still in progress.
+ */
 /* Reads the next instruction byte. PC moves past it only when the cycle is not held. */
 static bool fetch_operand(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value) {
     if (!read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPERAND_FETCH, cycle_out, value)) {
@@ -631,6 +791,12 @@ static bool fetch_operand(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* 
     return true;
 }
 
+/**
+ * Execute an instruction with immediate addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /* The operand is the byte after the opcode, so this one read also completes the instruction. */
 static m6502_tick_result_t tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -643,6 +809,12 @@ static m6502_tick_result_t tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycl
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/**
+ * Execute an instruction with zero-page addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /* Cycle 2 fetches the address; the high byte of a zero-page address is 0. */
 static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -657,7 +829,12 @@ static m6502_tick_result_t tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle
     return M6502_TICK_PROGRESS;
 }
 
-/*
+/**
+ * Execute an instruction with zero-page indexed addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ *
  * Cycle 2 fetches the base address. Cycle 3 reads and discards the byte at that unindexed address
  * while the index is added. The result wraps within page zero and is accessed from cycle 4.
  */
@@ -683,6 +860,12 @@ static m6502_tick_result_t tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Execute an instruction with absolute addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /* Cycles 2 and 3 fetch the address, low byte first. */
 static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -697,6 +880,13 @@ static m6502_tick_result_t tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Handle the indexed access phase of an instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @param provisional_step The step number of the provisional access.
+ * @return The tick result indicating progress or completion.
+ */
 /*
  * The end of an indexed sequence, with cpu->base the unindexed address and cpu->addr the indexed
  * one. The chip first has the index added to the low byte only, so on the cycle numbered by
@@ -735,6 +925,12 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Execute an instruction with absolute indexed addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /*
  * Cycles 2 and 3 fetch the base address; tick_indexed_access does the rest from cycle 4.
  */
@@ -763,6 +959,12 @@ static m6502_tick_result_t tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_
     return tick_indexed_access(cpu, cycle_out, 3);
 }
 
+/**
+ * Execute an instruction with indexed indirect addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /*
  * (zp,X): cycle 3 discards a read of the unindexed pointer while X is added. Cycles 4 and 5 read
  * the pointer, both bytes from page zero. The access starts on cycle 6.
@@ -801,6 +1003,12 @@ static m6502_tick_result_t tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Execute an instruction with indirect indexed addressing mode.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /*
  * (zp),Y: cycles 3 and 4 read the pointer from page zero, then Y is added to it.
  * tick_indexed_access does the rest from cycle 5.
@@ -834,6 +1042,10 @@ static m6502_tick_result_t tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Execute an instruction with implied addressing mode.
+ * @param cpu Pointer to the CPU state.
+ */
 /* The instructions with no operand, other than the stack and interrupt ones. */
 static void execute_implied(m6502_t* cpu) {
     m6502_registers_t* regs = &cpu->regs;
@@ -895,6 +1107,12 @@ static void execute_implied(m6502_t* cpu) {
     }
 }
 
+/**
+ * Tick function for an implied or accumulator instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /*
  * An implied or accumulator instruction has no operand, but the NMOS part still reads the byte
  * after the opcode and discards it, leaving PC there so that the same byte is fetched next.
@@ -914,6 +1132,11 @@ static m6502_tick_result_t tick_implied(m6502_t* cpu, m6502_cycle_info_t* cycle_
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/**
+ * Determine if a branch instruction will be taken based on the CPU flags.
+ * @param cpu Pointer to the CPU state.
+ * @return True if the branch will be taken, false otherwise.
+ */
 /* Each branch tests one flag, for set or for clear. */
 static bool branch_taken(const m6502_t* cpu) {
     switch (m6502_get_opcode_info(cpu->opcode)->op) {
@@ -936,6 +1159,12 @@ static bool branch_taken(const m6502_t* cpu) {
     }
 }
 
+/**
+ * Tick function for a branch instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return The tick result indicating progress or completion.
+ */
 /*
  * Cycle 2 fetches the offset and ends a branch not taken. A taken branch spends cycle 3 reading
  * the next instruction byte while it adds the offset. The offset goes into PC's low byte first, so
@@ -996,13 +1225,25 @@ static m6502_tick_result_t tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/**
+ * Push a value onto the stack.
+ * @param cpu Pointer to the CPU state.
+ * @param value The value to push.
+ * @param cycle_out Pointer to the cycle information structure.
+ */
 /* Push writes at SP and then moves it down. RDY cannot stall it, so there is nothing to report. */
 static void push(m6502_t* cpu, uint8_t value, m6502_cycle_info_t* cycle_out) {
     write_cycle(cpu, (uint16_t)(0x0100U | cpu->regs.sp), value, M6502_ACCESS_STACK, cycle_out);
     cpu->regs.sp = (uint8_t)(cpu->regs.sp - 1U);
 }
 
-/* Pull moves SP up and reads there. SP moves only when the read is not held. */
+/**
+ * Pull a value from the stack.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @param value Pointer to store the pulled value.
+ * @return True if the pull was successful, false if it was held.
+ */
 static bool pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value) {
     const uint8_t sp = (uint8_t)(cpu->regs.sp + 1U);
 
@@ -1013,7 +1254,14 @@ static bool pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out, uint8_t* value) {
     return true;
 }
 
-/* The discarded reads of the stack sequences: of the next instruction byte, or of the stack. */
+/**
+ * Perform a dummy read for discarded cycles, either of the next instruction byte or of the stack.
+ * @param cpu Pointer to the CPU state.
+ * @param addr The address to read from.
+ * @param access The type of access.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return True if the read was successful, false if it was held.
+ */
 static bool dummy_read(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
                        m6502_cycle_info_t* cycle_out) {
     uint8_t discarded;
@@ -1021,17 +1269,32 @@ static bool dummy_read(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
     return read_cycle(cpu, addr, access, cycle_out, &discarded);
 }
 
+/**
+ * Perform a dummy read of the stack.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to the cycle information structure.
+ * @return True if the read was successful, false if it was held.
+ */
 static bool stack_dummy_read(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     return dummy_read(cpu, (uint16_t)(0x0100U | cpu->regs.sp), M6502_ACCESS_STACK, cycle_out);
 }
 
-/* The result of a cycle that ends an instruction. */
+/**
+ * The result of a cycle that ends an instruction.
+ * @param cpu Pointer to the CPU state.
+ * @return M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 static m6502_tick_result_t finish(m6502_t* cpu) {
     cpu->step = 0;
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
-/* The result of any other cycle: move on only if it was not held. */
+/**
+ * The result of any other cycle: move on only if it was not held.
+ * @param cpu Pointer to the CPU state.
+ * @param done True if the current cycle completed successfully.
+ * @return M6502_TICK_PROGRESS.
+ */
 static m6502_tick_result_t advance(m6502_t* cpu, bool done) {
     if (done) {
         cpu->step = (uint8_t)(cpu->step + 1U);
@@ -1039,11 +1302,22 @@ static m6502_tick_result_t advance(m6502_t* cpu, bool done) {
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Get the status byte as it would be pushed onto the stack.
+ * @param cpu Pointer to the CPU state.
+ * @return The status byte with B and U bits set.
+ */
 /* The status byte as PHP and BRK push it: B and U, which are not real flags, read as 1. */
 static uint8_t pushed_status(const m6502_t* cpu) {
     return (uint8_t)(cpu->regs.p | 0x30U);
 }
 
+/**
+ * Handle the PHA (Push Accumulator) and PHP (Push Processor Status) instruction sequence.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 /* PHA and PHP: a dummy read of the next byte, then the write. */
 static m6502_tick_result_t tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     if (cpu->step == 1) {
@@ -1055,6 +1329,12 @@ static m6502_tick_result_t tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out
     return finish(cpu);
 }
 
+/**
+ * Handle the PLA (Pull Accumulator) and PLP (Pull Processor Status) instruction sequence.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 /* PLA and PLP: dummy reads of the next byte and of the stack while SP moves, then the pull. */
 static m6502_tick_result_t tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
@@ -1077,6 +1357,12 @@ static m6502_tick_result_t tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out
     return finish(cpu);
 }
 
+/**
+ * Handle the JMP (Jump) instruction sequence.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 /*
  * JMP absolute ends with the second address byte. JMP indirect uses that address as a pointer, and
  * the NMOS part does not carry into the pointer's high byte: ($10FF) reads $10FF and $1000.
@@ -1121,6 +1407,12 @@ static m6502_tick_result_t tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Handle the RTS (Return from Subroutine) and RTI (Return from Interrupt) instruction sequence.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 /*
  * JSR fetches the target's high byte only after pushing PC, so the pushed address is that of the
  * JSR's last byte. RTS adds the one back.
@@ -1155,6 +1447,12 @@ static m6502_tick_result_t tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Handle the JSR (Jump to Subroutine) instruction sequence.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 /*
  * RTS and RTI start like a pull. RTI then pulls P and PC. RTS pulls PC, reads the byte there and
  * steps past it.
@@ -1210,6 +1508,12 @@ static void drop_nmi(m6502_t* cpu) {
     cpu->nmi_seen = false;
 }
 
+/**
+ * Handle the BRK instruction sequence.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 /*
  * BRK skips the byte after it, pushes PC and then P with B set, and jumps through $FFFE with I set.
  * D is left alone. IRQ and NMI entry are the same sequence without the skip and with B clear. An
@@ -1279,6 +1583,12 @@ static m6502_tick_result_t tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     return M6502_TICK_PROGRESS;
 }
 
+/**
+ * Handle the interrupt sequence for the CPU.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
+ */
 /*
  * Samples the interrupt inputs at the end of a cycle. The next fetch acts on the sample from the
  * second-to-last cycle of an instruction, taken with I as it was then, which is why CLI, SEI and PLP
@@ -1309,6 +1619,10 @@ static void poll_interrupts(m6502_t* cpu) {
     }
 }
 
+/**
+ * Poll the interrupt lines and update the CPU's internal state accordingly.
+ * @param cpu Pointer to the CPU state.
+ */
 static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                m6502_tick_result_t* result_out) {
     if (cpu->reset_pending) {
@@ -1397,6 +1711,10 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+/**
+ * Apply the SO (Set Overflow) edge logic.
+ * @param cpu Pointer to the CPU state.
+ */
 /*
  * Sets V for an SO edge, after the cycle's own work, so the next cycle is the first to see it. An
  * instruction that writes V wins over an edge in the cycle of its write, and ADC, SBC and CLV also
@@ -1407,9 +1725,9 @@ static void apply_so(m6502_t* cpu) {
     const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
     const bool done = !cpu->held && cpu->step == 0;
     const bool arithmetic =
-        done && (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV ||
-                 op == M6502_OP_RRA || op == M6502_OP_ISC ||
-                 op == M6502_OP_USBC || op == M6502_OP_ARR);
+        done &&
+        (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV || op == M6502_OP_RRA ||
+         op == M6502_OP_ISC || op == M6502_OP_USBC || op == M6502_OP_ARR);
     const bool wrote = arithmetic || (done && (op == M6502_OP_BIT || op == M6502_OP_PLP)) ||
                        (!cpu->held && cpu->step == 4 && op == M6502_OP_RTI);
 
@@ -1420,6 +1738,13 @@ static void apply_so(m6502_t* cpu) {
     cpu->so_blocked = arithmetic || (cpu->so_blocked && cpu->held && op == M6502_OP_CLV);
 }
 
+/**
+ * Execute a single CPU cycle.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle_out Pointer to store cycle information.
+ * @param result_out Pointer to store the result of the tick.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                          m6502_tick_result_t* result_out) {
     m6502_error_t error = validate_call(cpu, result_out);
@@ -1439,6 +1764,12 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
     return M6502_OK;
 }
 
+/**
+ * Step the CPU through a single instruction.
+ * @param cpu Pointer to the CPU state.
+ * @param result_out Pointer to store the result of the step.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result_out) {
     m6502_step_result_t result = { 0 };
     m6502_tick_result_t tick = M6502_TICK_PROGRESS;
@@ -1471,6 +1802,13 @@ m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result_o
     return M6502_OK;
 }
 
+/**
+ * Run the CPU for a specified number of cycles.
+ * @param cpu Pointer to the CPU state.
+ * @param budget Number of cycles to run.
+ * @param cycles_out Pointer to store the number of cycles actually run.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles_out) {
     m6502_tick_result_t tick;
     uint64_t i;
@@ -1491,6 +1829,12 @@ m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles_out) {
     return M6502_OK;
 }
 
+/**
+ * Set the state of the IRQ (Interrupt Request) line.
+ * @param cpu Pointer to the CPU state.
+ * @param asserted True if the line is asserted, false otherwise.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted) {
     m6502_error_t error = validate_cpu(cpu);
     if (error != M6502_OK) {
@@ -1500,6 +1844,12 @@ m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted) {
     return M6502_OK;
 }
 
+/**
+ * Set the state of the NMI (Non-Maskable Interrupt) line.
+ * @param cpu Pointer to the CPU state.
+ * @param asserted True if the line is asserted, false otherwise.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted) {
     m6502_error_t error = validate_cpu(cpu);
     if (error != M6502_OK) {
@@ -1514,6 +1864,12 @@ m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted) {
     return M6502_OK;
 }
 
+/**
+ * Set the state of the RDY (Ready) line.
+ * @param cpu Pointer to the CPU state.
+ * @param ready True if the CPU is ready, false otherwise.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready) {
     m6502_error_t error = validate_cpu(cpu);
     if (error != M6502_OK) {
@@ -1523,6 +1879,12 @@ m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready) {
     return M6502_OK;
 }
 
+/**
+ * Set the state of the SO (Set Overflow) line.
+ * @param cpu Pointer to the CPU state.
+ * @param asserted True if the line is asserted, false otherwise.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
     m6502_error_t error = validate_cpu(cpu);
     if (error != M6502_OK) {
@@ -1536,6 +1898,12 @@ m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
     return M6502_OK;
 }
 
+/**
+ * Get a snapshot of the current CPU state.
+ * @param cpu Pointer to the CPU state.
+ * @param out Pointer to the structure to store the snapshot.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
     m6502_error_t error = validate_call(cpu, out);
 
@@ -1571,6 +1939,11 @@ m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
     return M6502_OK;
 }
 
+/**
+ * Check if a snapshot represents a valid CPU state.
+ * @param snapshot Pointer to the snapshot to check.
+ * @return M6502_OK if the snapshot is valid, or an error code on failure.
+ */
 /*
  * What a CPU can be in: a step its sequence has (reset 0-6, a jam 1-5, otherwise below the
  * opcode's longest run), status with U set and B clear, and no jam while resetting. The rest are
@@ -1598,6 +1971,12 @@ m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot) {
     return M6502_OK;
 }
 
+/**
+ * Set the CPU state from a snapshot.
+ * @param cpu Pointer to the CPU state.
+ * @param snapshot Pointer to the snapshot to apply.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot) {
     m6502_error_t error = validate_call(cpu, snapshot);
 
@@ -1635,6 +2014,12 @@ m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot)
     return M6502_OK;
 }
 
+/**
+ * Get the current CPU registers.
+ * @param cpu Pointer to the CPU state.
+ * @param out Pointer to the structure to store the registers.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out) {
     m6502_error_t error = validate_call(cpu, out);
 
@@ -1647,6 +2032,12 @@ m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out) {
     return M6502_OK;
 }
 
+/**
+ * Get the current status register of the CPU.
+ * @param cpu Pointer to the CPU state.
+ * @param out Pointer to store the status register value.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out) {
     m6502_error_t error = validate_call(cpu, out);
 
@@ -1658,6 +2049,12 @@ m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out) {
     return M6502_OK;
 }
 
+/**
+ * Get the current cycle count of the CPU.
+ * @param cpu Pointer to the CPU state.
+ * @param out Pointer to store the cycle count.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out) {
     m6502_error_t error = validate_call(cpu, out);
 
@@ -1669,6 +2066,12 @@ m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out) {
     return M6502_OK;
 }
 
+/**
+ * Check if the CPU is jammed.
+ * @param cpu Pointer to the CPU state.
+ * @param out Pointer to store the result (true if jammed, false otherwise).
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out) {
     m6502_error_t error = validate_call(cpu, out);
 
@@ -1682,6 +2085,13 @@ m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out) {
 
 /* ---- Diagnostics: disassembly and trace text ---- */
 
+/**
+ * Copy a finished line of text into the caller's buffer.
+ * @param text The text to copy.
+ * @param out The output buffer.
+ * @param size The size of the output buffer.
+ * @return M6502_OK on success, or an error code if the buffer is too small.
+ */
 /* Copies a finished line into the caller's buffer, or leaves the buffer alone if it is too small. */
 static m6502_error_t copy_text(const char* text, char* out, size_t size) {
     const size_t length = strlen(text);
@@ -1693,17 +2103,25 @@ static m6502_error_t copy_text(const char* text, char* out, size_t size) {
     return M6502_OK;
 }
 
+/**
+ * Disassemble a single instruction at the given address.
+ * @param cpu Pointer to the CPU state.
+ * @param address The address of the instruction to disassemble.
+ * @param out Buffer to store the disassembled instruction text.
+ * @param size Size of the output buffer.
+ * @param length_out Pointer to store the length of the instruction in bytes.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_disassemble(const m6502_t* cpu, uint16_t address, char* out, size_t size,
                                 uint8_t* length_out) {
     /* In the order of m6502_operation_t. */
     static const char names[][5] = {
-        "ADC", "AND", "ASL", "BCC", "BCS", "BEQ", "BIT", "BMI", "BNE", "BPL", "BRK",  "BVC",
-        "BVS", "CLC", "CLD", "CLI", "CLV", "CMP", "CPX", "CPY", "DEC", "DEX", "DEY",  "EOR",
-        "INC", "INX", "INY", "JMP", "JSR", "LDA", "LDX", "LDY", "LSR", "NOP", "ORA",  "PHA",
-        "PHP", "PLA", "PLP", "ROL", "ROR", "RTI", "RTS", "SBC", "SEC", "SED", "SEI",  "STA",
-        "STX", "STY", "TAX", "TAY", "TSX", "TXA", "TXS", "TYA", "SLO", "RLA", "SRE",  "RRA",
-        "SAX", "LAX", "DCP", "ISC", "ANC", "ALR", "ARR", "XAA", "AXS", "LXA", "USBC", "LAS",
-        "AHX", "TAS", "SHX", "SHY", "KIL"
+        "ADC", "AND", "ASL", "BCC", "BCS", "BEQ",  "BIT", "BMI", "BNE", "BPL", "BRK", "BVC", "BVS",
+        "CLC", "CLD", "CLI", "CLV", "CMP", "CPX",  "CPY", "DEC", "DEX", "DEY", "EOR", "INC", "INX",
+        "INY", "JMP", "JSR", "LDA", "LDX", "LDY",  "LSR", "NOP", "ORA", "PHA", "PHP", "PLA", "PLP",
+        "ROL", "ROR", "RTI", "RTS", "SBC", "SEC",  "SED", "SEI", "STA", "STX", "STY", "TAX", "TAY",
+        "TSX", "TXA", "TXS", "TYA", "SLO", "RLA",  "SRE", "RRA", "SAX", "LAX", "DCP", "ISC", "ANC",
+        "ALR", "ARR", "XAA", "AXS", "LXA", "USBC", "LAS", "AHX", "TAS", "SHX", "SHY", "KIL"
     };
     char operand[10] = "";
     char text[M6502_DISASSEMBLY_SIZE];
@@ -1787,6 +2205,13 @@ m6502_error_t m6502_disassemble(const m6502_t* cpu, uint16_t address, char* out,
     return error;
 }
 
+/**
+ * Retrieve the current CPU trace information.
+ * @param cpu Pointer to the CPU state.
+ * @param cycle Pointer to the cycle information structure.
+ * @param out Pointer to the trace structure to be filled.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_get_trace(const m6502_t* cpu, const m6502_cycle_info_t* cycle,
                               m6502_trace_t* out) {
     m6502_error_t error = cycle == NULL ? M6502_ERROR_NULL_ARGUMENT : validate_call(cpu, out);
@@ -1801,6 +2226,13 @@ m6502_error_t m6502_get_trace(const m6502_t* cpu, const m6502_cycle_info_t* cycl
     return M6502_OK;
 }
 
+/**
+ * Format a CPU trace into a human-readable string.
+ * @param trace Pointer to the trace information.
+ * @param out Buffer to store the formatted string.
+ * @param size Size of the output buffer.
+ * @return M6502_OK on success, or an error code on failure.
+ */
 m6502_error_t m6502_format_trace(const m6502_trace_t* trace, char* out, size_t size) {
     static const char* const kinds[] = { "OPCODE", "OPERAND", "DATA", "DUMMY",
                                          "STACK",  "VECTOR",  "JAM" };

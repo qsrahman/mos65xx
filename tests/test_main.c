@@ -2342,6 +2342,51 @@ static int signed_high(unsigned value) {
 }
 
 /*
+ * With decimal_disabled, as on the Ricoh 2A03, D changes nothing: ADC, SBC and ARR give the binary
+ * results of the NMOS part with D clear, for every A, operand and carry. D itself is still a flag,
+ * and a zero-initialized config keeps decimal mode.
+ */
+static bool test_decimal_disabled(void) {
+    static m6502_test_bus_t spy;
+    const m6502_config_t no_decimal = { .unstable_magic = 0xEE, .decimal_disabled = true };
+    const m6502_config_t zeroed = { 0 };
+    const uint8_t opcodes[] = { 0x69, 0xE9, 0x6B };
+    m6502_bus_t bus;
+    m6502_t chip, nmos, defaults;
+    m6502_step_result_t step;
+    size_t k;
+    unsigned i;
+
+    CHECK(m6502_test_bus_init(&spy, NULL, 0));
+    bus = m6502_test_bus_callbacks(&spy);
+    CHECK(m6502_init(&chip, &bus, &no_decimal) == M6502_OK);
+    CHECK(m6502_init(&nmos, &bus, NULL) == M6502_OK);
+    CHECK(m6502_init(&defaults, &bus, &zeroed) == M6502_OK);
+
+    for (k = 0; k < sizeof opcodes; ++k) {
+        for (i = 0; i < 2U * 256U * 256U; ++i) {
+            const unsigned a = i & 0xFFU;
+            const unsigned m = (i >> 8) & 0xFFU;
+            const unsigned carry = i >> 16;
+
+            CHECK(run_immediate(&nmos, &spy, opcodes[k], a, m, 0x24U | carry));
+            CHECK(run_immediate(&chip, &spy, opcodes[k], a, m, 0x2CU | carry));
+            CHECK(chip.regs.a == nmos.regs.a);
+            CHECK(chip.regs.p == (nmos.regs.p | 0x08U));
+        }
+    }
+
+    spy.memory[UINT16_C(0x8000)] = 0xF8; /* SED */
+    chip.regs.pc = UINT16_C(0x8000);
+    chip.regs.p = 0x24U;
+    CHECK(m6502_step_instruction(&chip, &step) == M6502_OK && (chip.regs.p & 0x08U) != 0);
+
+    CHECK(run_immediate(&defaults, &spy, 0x69, 0x09, 0x01, 0x2CU));
+    CHECK(defaults.regs.a == 0x10U);
+    return true;
+}
+
+/*
  * Every A, operand and carry, invalid BCD included, against Bruce Clark's "Decimal Mode",
  * Appendix A (http://www.6502.org/tutorials/decimal_mode.html). Ported from emu-c64. Z of ADC and
  * all of SBC's flags must equal those of the same operation in binary mode.
@@ -3478,7 +3523,7 @@ int main(void) {
         !test_interrupts_with_rdy() || !test_so_sets_v() || !test_control_sequences_together() ||
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
-        !test_decimal_arithmetic_exhaustively() || !test_implied_instructions() || !test_stores() ||
+        !test_decimal_arithmetic_exhaustively() || !test_decimal_disabled() || !test_implied_instructions() || !test_stores() ||
         !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_unstable_reads() || !test_masked_stores() || !test_masked_stores_after_an_rdy_stall() ||
         !test_nmi_edge_during_reset() || !test_snapshot_round_trip() ||
         !test_snapshot_rejects_impossible_states() || !test_accepted_random_snapshots_run_safely() ||

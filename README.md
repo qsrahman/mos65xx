@@ -29,6 +29,7 @@ target_link_libraries(your_program PRIVATE m6502)
 ## Limits
 
 - A cycle that RDY holds repeats its read on the bus, as on the chip, and calls your `read` callback each time. A host where another device owns the bus then, such as a C64's VIC-II, sets `m6502_config_t.quiet_held_reads`: the callback is not called, and the cycle's info reports held with data 0.
+- `m6502_config_t.decimal_disabled` makes `ADC`, `SBC` and `ARR` binary only, as on the Ricoh 2A03 of the NES. It is the only part of that chip, or of the 6510 or 65C02, that the library offers.
 - Timing is per cycle. The library does not model half cycles or transistors, and is not identical to every NMOS chip revision.
 - `m6502_reset` stands for a whole pulse on the RES pin: the seven-cycle sequence starts on the next tick.
 - Unstable opcodes have the one fixed behavior described above.

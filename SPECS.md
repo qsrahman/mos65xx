@@ -52,7 +52,7 @@ An implementation is non-compliant if it performs all memory accesses and regist
 
 The target is the **original NMOS MOS Technology 6502**. It is not a generic 6502-family emulator.
 
-Do not include CMOS-only 65C02 instructions or behavior. Do not apply 6510-specific I/O-port behavior or Ricoh 2A03 decimal-mode differences. Those are different processor targets.
+Do not include CMOS-only 65C02 instructions or behavior. Do not apply 6510-specific I/O-port behavior. The one opt-in exception is `m6502_config_t.decimal_disabled`, which gives the Ricoh 2A03's lack of decimal mode (§10.3); everything else about that chip is out of scope, and so is the rest of the 6510 and the 65C02.
 
 ### 4.2 Documented and undocumented opcode coverage
 
@@ -355,7 +355,7 @@ Expected public types:
 
 - `m6502_t`: caller-owned CPU instance/state.
 - `m6502_bus_t`: caller-provided memory callbacks and context.
-- `m6502_config_t`: compatibility settings: `unstable_magic`, and `quiet_held_reads`, off by default, which makes a cycle that RDY holds skip its read callback (its cycle information still reports held, with data 0) for hosts where another device owns the bus then.
+- `m6502_config_t`: compatibility settings: `unstable_magic`, `decimal_disabled`, off by default, which turns decimal mode off as on the Ricoh 2A03, and `quiet_held_reads`, off by default, which makes a cycle that RDY holds skip its read callback (its cycle information still reports held, with data 0) for hosts where another device owns the bus then.
 - `m6502_snapshot_t`: the CPU's whole state, including a state in the middle of an instruction, for saving and restoring it at any cycle.
 - `m6502_registers_t`: register snapshot/view.
 - `m6502_cycle_info_t`: per-cycle bus trace information.
@@ -411,7 +411,7 @@ A snapshot holds the registers, the cycle count, the line levels and the sequenc
 
 The exact public state layout is an API design decision for Phase 1. Prefer a caller-allocated state type with no heap allocation. Do not add mutable global CPU state.
 
-`m6502_init` accepts a null `config` to select defaults, including `unstable_magic = $EE`; every `uint8_t` magic value is valid. It validates required pointers and read/write callbacks. See §6.4 for initialized state and reset behavior. Initialize fields explicitly rather than assuming an all-bits-zero representation is valid for pointers or other fields.
+`m6502_init` accepts a null `config` to select defaults, including `unstable_magic = $EE` and decimal mode on; every `uint8_t` magic value is valid. It validates required pointers and read/write callbacks. See §6.4 for initialized state and reset behavior. Initialize fields explicitly rather than assuming an all-bits-zero representation is valid for pointers or other fields.
 
 ### 8.6 Control inputs
 
@@ -471,6 +471,7 @@ All legal addressing variants must be implemented according to the actual NMOS o
 - `CMP`, `CPX`, and `CPY` update C/N/Z from subtraction without storing the result.
 - Unofficial `RRA` and `ISC` must use the same NMOS ADC/SBC implementation and decimal behavior.
 - `ARR` must have its own tested NMOS behavior, including the decimal-mode quirks.
+- With `m6502_config_t.decimal_disabled` set, as on the Ricoh 2A03, `ADC`, `SBC`, `RRA`, `ISC` and `ARR` work in binary whatever D says, with the results and flags of D clear. D is still a flag: `SED`, `CLD`, `PLP`, `RTI` and the interrupt pushes treat it as usual. The default is the NMOS decimal mode above.
 
 Evidence-backed decimal clarification:
 

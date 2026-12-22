@@ -96,7 +96,7 @@ The three callbacks plus `context`, a pointer of your own that is handed back to
 
 ### `m6502_config_t`
 
-Settings chosen at start-up: `unstable_magic` (see above) and `quiet_held_reads`, which makes `read_cycle` skip the read callback in a held cycle.
+Settings chosen at start-up: `unstable_magic` (see above), `decimal_disabled` (see `decimal_mode`) and `quiet_held_reads`, which makes `read_cycle` skip the read callback in a held cycle.
 
 ### `m6502_registers_t`
 
@@ -266,6 +266,10 @@ Binary `ADC`: A plus the value plus C. C is the ninth bit; V is set when both in
 A = $7F, ADC $01, C = 0:  A = $80, N and V set, C clear
 A = $05, SBC $03, C = 1:  A = $05 + $FC + 1 = $02, C set
 ```
+
+### `decimal_mode`
+
+Whether `ADC`, `SBC`, `RRA`, `ISC` and `ARR` work in decimal: D is set and `decimal_disabled` is not. `add`, `subtract_with_carry` and `and_rotate` ask it instead of reading D themselves. With `decimal_disabled`, as on the Ricoh 2A03, they always take their binary paths; D remains an ordinary flag.
 
 ### `add_decimal`
 
@@ -689,6 +693,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_decimal_arithmetic` | NMOS decimal results and flags, including invalid BCD digits |
 | `run_immediate`, `signed_high` | Helpers for the exhaustive decimal test |
 | `test_decimal_arithmetic_exhaustively` | Every A, operand and carry against Bruce Clark's Appendix A model |
+| `test_decimal_disabled` | With `decimal_disabled`, `ADC`, `SBC` and `ARR` give the binary results for every A, operand and carry, D stays a flag, and a zeroed config keeps decimal mode |
 | `poke_t`, `R`, `W`, `COUNT` | A byte to preload, shorthands for expected read and stack-write cycles, and an array length |
 | `check_sequence` | Helper: one instruction over preloaded memory, with its full trace and registers |
 | `test_stack_push`, `test_stack_pull` | `PHA`, `PHP`, `PLA`, `PLP`, SP wrap and the B and U bits |

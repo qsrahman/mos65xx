@@ -51,7 +51,7 @@ typedef struct {
 
 /*
  * A null config selects defaults; every unstable_magic byte value is valid. A zero-initialized
- * config has unstable_magic 0 and quiet_held_reads false.
+ * config has unstable_magic 0, quiet_held_reads false and decimal_disabled false.
  */
 typedef struct {
     uint8_t unstable_magic;  // Chip-dependent constant mixed into XAA and LXA.
@@ -62,6 +62,12 @@ typedef struct {
      * does in a C64, and a repeated read must not reach a device.
      */
     bool quiet_held_reads;
+    /*
+     * Makes ADC, SBC, RRA, ISC and ARR work in binary whatever D says, as on the Ricoh 2A03 of the
+     * NES. D itself still sets, clears and is pushed as usual. Off by default: the NMOS 6502 has
+     * decimal mode.
+     */
+    bool decimal_disabled;
 } m6502_config_t;
 
 /* Status snapshots keep U set and B clear. */

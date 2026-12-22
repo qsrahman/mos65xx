@@ -398,6 +398,7 @@ m6502_error_t m6502_get_registers(
     const m6502_t *cpu,
     m6502_registers_t *out
 );
+m6502_error_t m6502_set_registers(m6502_t *cpu, const m6502_registers_t *regs);
 m6502_error_t m6502_get_status(const m6502_t *cpu, uint8_t *out);
 m6502_error_t m6502_get_cycle_count(const m6502_t *cpu, uint64_t *out);
 m6502_error_t m6502_is_jammed(const m6502_t *cpu, bool *out);
@@ -406,6 +407,8 @@ m6502_error_t m6502_set_snapshot(m6502_t *cpu, const m6502_snapshot_t *snapshot)
 m6502_error_t m6502_check_snapshot(const m6502_snapshot_t *snapshot);
 const m6502_opcode_info_t *m6502_get_opcode_info(uint8_t opcode);
 ```
+
+`m6502_set_registers` is for a debugger: it sets the registers only where an instruction has ended (the next cycle fetches), and otherwise returns `M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS` and changes nothing. P is stored normalized, with U set and B clear. An interrupt already due at the last cycle stays due whatever I is set to.
 
 A snapshot holds the registers, the cycle count, the line levels and the sequencing state, but not the bus, the config or the memory, which are the host's. Restoring one taken from the same library version continues exactly where the CPU was. `m6502_set_snapshot` and `m6502_check_snapshot` return `M6502_ERROR_INVALID_SNAPSHOT`, and the former changes nothing, for a state the CPU cannot be in: a step its sequence does not have, status bits that cannot be set, or a jam during reset. Every state they accept runs without an error.
 

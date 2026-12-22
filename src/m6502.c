@@ -602,6 +602,29 @@ m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out) {
 }
 
 /**
+ * Set the registers where an instruction has ended.
+ * @param cpu Pointer to the CPU state.
+ * @param regs The new registers. U and B of P are normalized, as m6502_get_registers reports it.
+ * @return M6502_OK on success, M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS in the middle of an
+ * instruction, an interrupt entry or reset, or when jammed, or another error code.
+ * @note An interrupt that was already due at the last cycle stays due, whatever I is now.
+ */
+m6502_error_t m6502_set_registers(m6502_t* cpu, const m6502_registers_t* regs) {
+    m6502_error_t error = m6502_validate_call(cpu, regs);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+    if (cpu->step != 0 || cpu->jammed || cpu->reset_pending) {
+        return M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS;
+    }
+
+    cpu->regs = *regs;
+    cpu->regs.p = m6502_normalized_status(regs->p);
+    return M6502_OK;
+}
+
+/**
  * Get the current status register of the CPU.
  * @param cpu Pointer to the CPU state.
  * @param out Pointer to store the status register value.

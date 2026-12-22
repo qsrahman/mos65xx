@@ -87,6 +87,7 @@ What every API call returns. It says whether the **call** worked, not what the C
 | `M6502_ERROR_NO_PEEK` | The call needs the bus's `peek` callback and it is null |
 | `M6502_ERROR_BUFFER_TOO_SMALL` | The text does not fit the caller's buffer |
 | `M6502_ERROR_INVALID_SNAPSHOT` | The snapshot holds a state the CPU cannot be in |
+| `M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS` | `m6502_set_registers` was called in the middle of an instruction, an interrupt entry or reset, or on a jammed CPU |
 
 ### `m6502_access_kind_t`
 
@@ -583,6 +584,10 @@ Stores the SO level and notes in `so_edge` when it becomes asserted, which is th
 
 Copies the registers out, with P normalized.
 
+### `m6502_set_registers`
+
+For a debugger. It succeeds only where `step` is 0, so the next cycle is an opcode fetch, and not while reset is pending or the CPU is jammed; otherwise it returns `M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS` and changes nothing. It copies the registers in and normalizes P, so U reads as set and B as clear. It leaves the interrupt samples alone: an IRQ or NMI that was already due at the last cycle is taken at the next fetch even if the new P masks it.
+
 ### `m6502_get_status`
 
 Returns just the normalized P.
@@ -710,6 +715,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 | `test_decimal_arithmetic` | NMOS decimal results and flags, including invalid BCD digits |
 | `run_immediate`, `signed_high` | Helpers for the exhaustive decimal test |
 | `test_decimal_arithmetic_exhaustively` | Every A, operand and carry against Bruce Clark's Appendix A model |
+| `test_set_registers` | `m6502_set_registers` between instructions, P normalized, and refusals in the middle of an instruction, with reset pending and when jammed |
 | `test_decimal_disabled` | With `decimal_disabled`, `ADC`, `SBC` and `ARR` give the binary results for every A, operand and carry, D stays a flag, and a zeroed config keeps decimal mode |
 | `poke_t`, `R`, `W`, `COUNT` | A byte to preload, shorthands for expected read and stack-write cycles, and an array length |
 | `check_sequence` | Helper: one instruction over preloaded memory, with its full trace and registers |

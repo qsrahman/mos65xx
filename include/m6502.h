@@ -20,7 +20,8 @@ typedef enum {
     M6502_ERROR_INVALID_STATE,    // The CPU struct was changed from outside and cannot go on.
     M6502_ERROR_NO_PEEK,          // The operation needs the bus's peek callback.
     M6502_ERROR_BUFFER_TOO_SMALL, // The text does not fit in the caller's buffer.
-    M6502_ERROR_INVALID_SNAPSHOT  // The snapshot holds a state the CPU cannot be in.
+    M6502_ERROR_INVALID_SNAPSHOT,  // The snapshot holds a state the CPU cannot be in.
+    M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS  // The call is only allowed where an instruction ends.
 } m6502_error_t;
 
 typedef enum {
@@ -342,6 +343,14 @@ m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);
 m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready);
 m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted);
 m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
+/*
+ * Sets the registers where an instruction has ended: the next cycle then fetches an opcode at the
+ * new PC. In the middle of an instruction, of an interrupt entry or of reset, or when jammed, it
+ * returns M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS and changes nothing. U and B are no register bits,
+ * so P is stored as m6502_get_registers reports it. An interrupt that was already due at the last
+ * cycle stays due, whatever I is set to now.
+ */
+m6502_error_t m6502_set_registers(m6502_t* cpu, const m6502_registers_t* regs);
 m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out);
 m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out);
 m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out);

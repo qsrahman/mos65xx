@@ -367,6 +367,59 @@ static bool test_nop_completes_in_two_cycles(void) {
     return true;
 }
 
+/*
+ * Registers can be set where an instruction ends, and only there: the next instruction then runs
+ * from the new values, P comes back normalized, and a refusal changes nothing.
+ */
+static bool test_set_registers(void) {
+    static m6502_test_bus_t spy;
+    m6502_bus_t bus;
+    m6502_t cpu;
+    m6502_registers_t set = { .a = 0x55, .x = 0x66, .y = 0x77, .sp = 0xF0, .pc = 0x8000, .p = 0x1F };
+    m6502_registers_t got;
+    m6502_registers_t before;
+    m6502_step_result_t step;
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t result;
+
+    CHECK(m6502_test_bus_init(&spy, NULL, 0));
+    bus = m6502_test_bus_callbacks(&spy);
+    spy.memory[UINT16_C(0x8000)] = 0xA9; /* LDA #$22 */
+    spy.memory[UINT16_C(0x8001)] = 0x22;
+    spy.memory[UINT16_C(0x8002)] = 0x02; /* JAM */
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+
+    CHECK(m6502_set_registers(NULL, &set) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_set_registers(&cpu, NULL) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_set_registers(&(m6502_t){ 0 }, &set) == M6502_ERROR_NOT_INITIALIZED);
+
+    CHECK(m6502_set_registers(&cpu, &set) == M6502_OK);
+    CHECK(m6502_get_registers(&cpu, &got) == M6502_OK);
+    CHECK(got.a == 0x55 && got.x == 0x66 && got.y == 0x77 && got.sp == 0xF0 && got.pc == 0x8000);
+    CHECK(got.p == 0x2F); /* B is dropped and U is set */
+
+    /* In the middle of an instruction nothing changes, and the instruction goes on. */
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK && cycle.sync && cycle.addr == 0x8000);
+    CHECK(m6502_get_registers(&cpu, &before) == M6502_OK);
+    set.a = 0x99;
+    CHECK(m6502_set_registers(&cpu, &set) == M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS);
+    CHECK(m6502_get_registers(&cpu, &got) == M6502_OK);
+    CHECK(memcmp(&got, &before, sizeof got) == 0);
+    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
+    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
+    CHECK(m6502_get_registers(&cpu, &got) == M6502_OK);
+    CHECK(got.a == 0x22 && got.x == 0x66 && got.pc == 0x8002);
+
+    /* A pending reset and a jam refuse too. */
+    CHECK(m6502_reset(&cpu) == M6502_OK);
+    CHECK(m6502_set_registers(&cpu, &set) == M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS);
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    cpu.regs.pc = 0x8002;
+    CHECK(m6502_step_instruction(&cpu, &step) == M6502_OK && step.outcome == M6502_STEP_JAMMED);
+    CHECK(m6502_set_registers(&cpu, &set) == M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS);
+    return true;
+}
+
 static bool test_rdy_holds_the_nop_dummy_read(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[4];
@@ -3523,7 +3576,7 @@ int main(void) {
         !test_interrupts_with_rdy() || !test_so_sets_v() || !test_control_sequences_together() ||
         !test_so_edge_only_and_no_extra_cycle() || !test_interrupt_results_and_reset() ||
         !test_binary_arithmetic() || !test_decimal_arithmetic() ||
-        !test_decimal_arithmetic_exhaustively() || !test_decimal_disabled() || !test_implied_instructions() || !test_stores() ||
+        !test_decimal_arithmetic_exhaustively() || !test_decimal_disabled() || !test_set_registers() || !test_implied_instructions() || !test_stores() ||
         !test_memory_modify() || !test_modify_and_combine() || !test_combined_register_opcodes() || !test_unofficial_nops() || !test_unstable_reads() || !test_masked_stores() || !test_masked_stores_after_an_rdy_stall() ||
         !test_nmi_edge_during_reset() || !test_snapshot_round_trip() ||
         !test_snapshot_rejects_impossible_states() || !test_accepted_random_snapshots_run_safely() ||

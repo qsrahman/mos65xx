@@ -1,0 +1,28 @@
+name: ci
+
+on: [push, pull_request]
+
+# The default build is offline: the external suites (SingleStepTests, Klaus, Seddon, the netlist)
+# need data this workflow does not download.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc }
+          - { name: linux-clang, os: ubuntu-latest, cc: clang }
+          - { name: macos-clang, os: macos-latest }
+          - { name: windows-msvc, os: windows-latest }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -DM6502_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release
+        env:
+          CC: ${{ matrix.cc }}
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure

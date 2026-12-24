@@ -1,7 +1,7 @@
 # MOS 6502 Emulator — Technical Specification
 
 **Document status:** Normative implementation specification  
-**Specification revision:** 2.8
+**Specification revision:** 2.9
 **Project codename:** `m6502`  
 **Language:** ISO C17  
 **Target:** Original NMOS MOS Technology 6502  
@@ -16,7 +16,7 @@ Define a portable, dependency-free C library for the original NMOS MOS 6502. The
 
 ## 2. Normative status
 
-This document defines processor behavior and API requirements. `PLAN.md` guides implementation order only and does not override it.
+This document defines processor behavior and API requirements. `PLAN.md` sequences the work (§20) and does not override it.
 
 ## 3. Terminology and accuracy contract
 
@@ -406,6 +406,13 @@ m6502_error_t m6502_get_snapshot(const m6502_t *cpu, m6502_snapshot_t *out);
 m6502_error_t m6502_set_snapshot(m6502_t *cpu, const m6502_snapshot_t *snapshot);
 m6502_error_t m6502_check_snapshot(const m6502_snapshot_t *snapshot);
 const m6502_opcode_info_t *m6502_get_opcode_info(uint8_t opcode);
+
+/* Diagnostics (§13); caller-provided buffers. */
+m6502_error_t m6502_disassemble(const m6502_t *cpu, uint16_t address, char *out, size_t size,
+                                uint8_t *length_out);
+m6502_error_t m6502_get_trace(const m6502_t *cpu, const m6502_cycle_info_t *cycle,
+                              m6502_trace_t *out);
+m6502_error_t m6502_format_trace(const m6502_trace_t *trace, char *out, size_t size);
 ```
 
 `m6502_set_registers` is for a debugger: it sets the registers only where an instruction has ended (the next cycle fetches), and otherwise returns `M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS` and changes nothing. P is stored normalized, with U set and B clear. An interrupt already due at the last cycle stays due whatever I is set to.
@@ -596,7 +603,7 @@ At startup or in tests, validate the table's completeness and classification cou
 
 ## 13. Debugging, tracing, and disassembly
 
-A compact trace facility is required for development. Keep its implementation in the main CPU source file unless it grows enough to justify one optional debug source file; do not split disassembly, tracing, formatting, and logging into separate modules.
+A compact trace facility is required for development. Keep its implementation in the one file `src/debug.c`; do not split disassembly, tracing, formatting, and logging into separate modules.
 
 - Record/format one cycle at a time, including cycle number, address, R/W, data, SYNC/access kind, PC, registers, and current opcode/microstep where available.
 - Support a bus-spy test implementation that records every callback in order.
@@ -608,39 +615,7 @@ A compact trace facility is required for development. Keep its implementation in
 
 ## 14. Project layout
 
-Use a deliberately small layout. The following is the preferred starting point; do not create directories or files for components that do not yet exist.
-
-```text
-m6502/
-├── CMakeLists.txt
-├── README.md
-├── SPECS.md
-├── AGENTS.md
-├── include/
-│   └── m6502.h              # single public API header
-├── src/
-│   ├── m6502.c              # CPU state, bus access, cycle engine, interrupts, and reset
-│   ├── alu.c                # operation effects on registers and flags
-│   ├── addressing.c         # the cycles of each addressing mode
-│   ├── control.c            # stack, jumps, calls, returns, and BRK
-│   ├── snapshot.c           # state snapshots
-│   ├── debug.c              # disassembler and trace text
-│   ├── internal.h           # declarations the CPU files share; not API
-│   └── opcodes.c            # authoritative 256-entry opcode metadata table
-├── tests/
-│   ├── test_main.c          # start-up and API tests, and main
-│   ├── test_reads.c         # loads, compares, branches
-│   ├── test_writes.c        # stores, read-modify-write, unofficial opcodes, JAM
-│   ├── test_arithmetic.c    # ADC and SBC, binary and decimal
-│   ├── test_stack.c         # stack, jumps, calls, BRK and RTI
-│   ├── test_interrupts.c    # IRQ, NMI, SO and reset
-│   ├── test_common.c, .h    # the CHECK macro and helpers the test files share
-│   ├── test_cpu.c           # opcode table and audit
-│   ├── test_snapshot.c      # snapshots and quiet held reads
-│   └── test_bus.c           # the bus spy
-└── examples/
-    └── flat_memory.c        # minimal 64 KB host-memory integration example
-```
+Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header), `src/` (`m6502.c`, `alu.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/`, `examples/flat_memory.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md` and `ONBOARDING.md`. `ONBOARDING.md` says what each file holds.
 
 The layout rules are intentional:
 
@@ -649,7 +624,7 @@ The layout rules are intentional:
 - Keep only the large declarative opcode table in `src/opcodes.c`; do not create one file per opcode or opcode family.
 - Keep tests in a few cohesive files by subject, as in the layout above, so that none grows past what a reviewer can read. Do not create one test directory or file per opcode or per function; a helper goes in `test_common.c` only when two files use it.
 - The one private header, `src/internal.h`, exists because the split files are separate compilation units. Add nothing to it that only one file uses.
-- Do not create duplicate architecture, instruction-set, and testing documents that restate this specification. Add a focused document only when it records information that does not belong here or in the README.
+- Do not create duplicate architecture, instruction-set, and testing documents that restate this specification. The documents are this one, `README.md` (use and build), `PLAN.md` (steps and evidence), `AGENTS.md` (workflow) and `ONBOARDING.md` (the code as it is); add another only for information that belongs in none of them.
 
 The source layout may grow when the implementation demonstrates a concrete need. Simplicity is the default; speculative modularity is not a goal.
 
@@ -755,7 +730,7 @@ The project is complete when:
 
 ## 20. Implementation order
 
-Follow the review-sized steps in `PLAN.md`. They sequence work but do not change this specification's requirements; do not skip bus-trace validation to accelerate implementation.
+Follow the review-sized steps in `PLAN.md`; do not skip bus-trace validation to accelerate implementation.
 
 ## 21. Reference material
 

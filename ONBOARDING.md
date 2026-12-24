@@ -1,6 +1,6 @@
 # Onboarding: how the code works
 
-A walk through every structure and function, for someone about to read or change the code. It describes what exists today: reset, the opcode fetch, the immediate, zero-page and absolute loads, logic operations and compares, `BIT`, the zero-page, absolute and indirect indexed addressing, branches, stores, read-modify-write, the implied instructions, `ADC` and `SBC`, and the stack, jump, subroutine, `BRK` and `RTI` sequences (all the documented opcodes), and IRQ, NMI, RDY and SO. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
+A walk through every structure and function, for someone about to read or change the code. It covers the whole library as built: all 256 opcodes, reset, IRQ, NMI, RDY and SO, snapshots and the diagnostics. `SPECS.md` defines the intended behavior and `PLAN.md` the order of work; neither is repeated here.
 
 Update the matching section when you change a function or type.
 
@@ -135,7 +135,7 @@ A report of the one bus access a tick made: the running `cycle` number, `addr`, 
 
 ### `m6502_tick_result_t`
 
-What the CPU did on that tick: `PROGRESS` (mid-sequence), `INSTRUCTION_COMPLETE`, `RESET_COMPLETE`, `INTERRUPT_COMPLETE` (the last cycle of an IRQ or NMI entry) or `JAMMED`. `JAMMED` comes from a JAM opcode, on its fetch and on every tick after it.
+What the CPU did on that tick: `M6502_TICK_PROGRESS` (mid-sequence), `_INSTRUCTION_COMPLETE`, `_RESET_COMPLETE`, `_INTERRUPT_COMPLETE` (the last cycle of an IRQ or NMI entry) or `_JAMMED`. `JAMMED` comes from a JAM opcode, on its fetch and on every tick after it.
 
 ### `m6502_step_outcome_t` and `m6502_step_result_t`
 
@@ -753,6 +753,11 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `check_absolute_indexed` | Helper: the absolute,X and absolute,Y forms of one operation |
 | `check_rdy_on_indexed_lda` | Helper: hold each cycle of an indexed `LDA` once |
 | `test_rdy_holds_the_indexed_reads` | RDY on zero page,X, page-crossing absolute,X and both indirect forms of `LDA` |
+| `test_snapshot_round_trip` | A snapshot taken at every cycle of random programs, restored into a second CPU, which then runs identically |
+| `test_snapshot_rejects_impossible_states` | `m6502_check_snapshot` and `m6502_set_snapshot` refuse each state the CPU cannot be in, leaving the CPU unchanged |
+| `test_accepted_random_snapshots_run_safely` | Random snapshots that pass the check run under the sanitizers without a fault |
+| `test_quiet_held_reads` | The same NOP program with `quiet_held_reads` off and on: held cycles report `held`, the quiet CPU makes no `read` call and reports data 0 in them, and the program runs the same |
+| `test_quiet_held_cpu_still_writes` | A quiet CPU still makes a write while RDY is low |
 | `main` | Runs every test; exit status 1 on the first failure |
 
 ### `tests/test_singlestep.c`: the dataset runner

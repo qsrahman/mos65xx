@@ -59,49 +59,28 @@ cmake --build build-check --parallel
 ctest --test-dir build-check --output-on-failure
 ```
 
-The optional [SingleStepTests 65x02](https://github.com/SingleStepTests/65x02) runner checks registers, memory and every bus cycle of all 256 opcodes. The data (MIT, dataset `6502/v1`, commit `2f6980a2d95757486c7bee24355c360e40e2a224`) is not included; point CMake at a local copy of that directory:
+## Optional suites
+
+None of these is included or downloaded; the default build and tests need none. To enable one, point CMake at a local copy and build and test as above:
 
 ```sh
-cmake -S . -B build -DM6502_SINGLESTEP_DIR=/path/to/65x02/6502/v1
+cmake -S . -B build -D<OPTION>=/path/to/data
 cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -R <filter> --output-on-failure
 ```
 
-The optional [Klaus Dormann tests](https://github.com/Klaus2m5/6502_65C02_functional_tests) run programs that check the documented instructions, decimal mode (Bruce Clark's test, invalid BCD included) and interrupts. They are GPL-3.0 and not included. They were run at commit `7954e2dbb49c469ea286070bf46cdd71aeb29e4b`; the success addresses CMake expects belong to that version. Put `bin_files/6502_functional_test.bin`, `6502_decimal_test.a65` and `6502_interrupt_test.a65` in one directory. Assembling the last two needs cc65 (`ca65`, `ld65`) and `sed`:
+| Suite | Option | Filter | Checks | License | Version run |
+|---|---|---|---|---|---|
+| [SingleStepTests 65x02](https://github.com/SingleStepTests/65x02), directory `6502/v1` | `M6502_SINGLESTEP_DIR` | `singlestep` | Registers, memory and every bus cycle of all 256 opcodes | MIT | commit `2f6980a` |
+| [Klaus Dormann](https://github.com/Klaus2m5/6502_65C02_functional_tests) | `M6502_KLAUS_DIR` | `klaus` | Documented instructions, decimal mode (Bruce Clark's test, invalid BCD included) and interrupts | GPL-3.0 | commit `7954e2d` |
+| [Tom Seddon](https://github.com/tom-seddon/6502-tests), `releases/6502-tests-generic.20221022T231937.dat` | `M6502_SEDDON_DIR` | `seddon` | Decimal arithmetic and the stable undocumented opcodes | GPL-3.0 | commit `6ecccbf` |
+| `tests` of [fake6502](https://github.com/ivop/fake6502) | `M6502_IMAGES_DIR` | `m6502_image` | The Lorenz programs for the undocumented opcodes, and the decimal, `LAS`, Avery Lee, Bird, ttl6502 and AllSuiteA tests | BSD-2-Clause | not pinned |
+| [perfect6502](https://github.com/mist64/perfect6502), a transistor-level simulation | `M6502_PERFECT6502_DIR` | `perfect6502` | The same programs and input-line changes, compared on every bus cycle | netlist data CC BY-NC-SA 3.0 | commit `09fc542` |
 
-```sh
-cmake -S . -B build -DM6502_KLAUS_DIR=/path/to/klaus
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
+- **Klaus:** put `bin_files/6502_functional_test.bin`, `6502_decimal_test.a65` and `6502_interrupt_test.a65` in one directory; the success addresses CMake expects belong to the commit above. Assembling the last two needs cc65 (`ca65`, `ld65`) and `sed`. Two checks of the interrupt test are skipped: they expect that an NMI taking over a `BRK` loses nothing, which the test's source says a real NMOS 6502 may not do, and perfect6502 fails them in the same way.
+- **perfect6502:** its non-commercial netlist data is not included here and is linked only into the test program, never into the library.
 
-Two checks of the interrupt test are skipped. They expect that an NMI taking over a `BRK` loses nothing, which the test's source says a real NMOS 6502 may not do; perfect6502 fails them in the same way.
-
-The optional [Tom Seddon tests](https://github.com/tom-seddon/6502-tests) check decimal arithmetic and the stable undocumented opcodes. They are GPL-3.0 and not included. Download `releases/6502-tests-generic.20221022T231937.dat` from commit `6ecccbfebdb9e10588b1019166bcb5b3b6e617bc` into a directory and point CMake at it:
-
-```sh
-cmake -S . -B build -DM6502_SEDDON_DIR=/path/to/6502-tests
-cmake --build build --parallel
-ctest --test-dir build -R seddon -V
-```
-
-The test images in the `tests` directory of [fake6502](https://github.com/ivop/fake6502) (BSD-2-Clause) run the same way: the Lorenz programs for the undocumented opcodes, and the decimal, `LAS`, Avery Lee, Bird, ttl6502 and AllSuiteA tests. They are not included. Point CMake at that directory:
-
-```sh
-cmake -S . -B build -DM6502_IMAGES_DIR=/path/to/fake6502/tests
-cmake --build build --parallel
-ctest --test-dir build -R m6502_image
-```
-
-The optional netlist comparison runs the same programs and input-line changes on [perfect6502](https://github.com/mist64/perfect6502), a transistor-level simulation, and compares every bus cycle. It was written against commit `09fc542877a84318291aa42dab143a3e2c3db974`. Its netlist data is CC BY-NC-SA 3.0 (non-commercial): it is not included here and is linked only into the test program, never into the library. Point CMake at your own checkout:
-
-```sh
-cmake -S . -B build -DM6502_PERFECT6502_DIR=/path/to/perfect6502
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
-```
-
-A longer sweep, not part of CTest, changes IRQ, NMI, SO and RDY at every cycle of every opcode except `LAS`. It takes over ten minutes even in a Release build, so give it one of its own:
+A longer sweep, not part of CTest, changes IRQ, NMI, SO and RDY at every cycle of every opcode except `LAS`. It takes over ten minutes even in a Release build, so give it a build of its own:
 
 ```sh
 cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release -DM6502_PERFECT6502_DIR=/path/to/perfect6502

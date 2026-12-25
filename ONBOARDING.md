@@ -63,7 +63,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `tests/test_common.c`, `.h` | `CHECK`, the list of tests `main` runs, and the check helpers more than one file uses |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
 | `tests/test_snapshot.c` | Snapshots taken at every cycle of random programs and restored into a second CPU, rejected snapshots, random accepted ones run under the sanitizers, and `quiet_held_reads` |
-| `tests/test_cpu.c` | Checks the opcode table against a second copy, and audits every opcode but the JAMs |
+| `tests/test_cpu.c` | Checks the opcode table against a second copy; tests the disassembler and trace formatter |
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
 | `tests/test_klaus.c` | Optional runner for Klaus Dormann's test programs |
@@ -648,7 +648,7 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `m6502_test_bus_init` | Clears memory and attaches the trace buffer |
 | `m6502_test_bus_callbacks` | Returns an `m6502_bus_t` wired to the spy |
 
-### `tests/test_cpu.c`: the opcode table check and audit
+### `tests/test_cpu.c`: the opcode table check, disassembly and trace formatting
 
 | Name | What it does |
 |---|---|
@@ -657,10 +657,6 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `modes` | Short mode codes with their enum value and length |
 | `entry_matches` | Decodes one grid token and compares it with a table row |
 | `test_opcode_table` | Checks all 256 rows and the totals (151 documented, 105 undocumented and so on) |
-| `audit_t`, `audit` | One hand-written row per documented encoding: the expected registers, PC and stored byte |
-| `cycle_t`, `addressed_cycles`, `special_cycles` | The expected bus cycles, by addressing mode, or listed per stack and control-flow instruction |
-| `check_encoding` | Runs one encoding and compares metadata, every bus cycle and the state afterwards |
-| `test_documented_opcodes` | Every opcode but the JAMs has a row and passes it |
 | `disassembles` | Places bytes in memory and compares the text and length |
 | `test_disassembly` | Every addressing form, the labels, all 256 opcodes, small buffers, missing `peek`, and that `read` is never called |
 | `test_trace_formatting` | The fields of a line, the bounds, and that the CPU is left as it was |

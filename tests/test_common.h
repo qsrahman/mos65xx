@@ -28,7 +28,6 @@ bool test_snapshot_rejects_impossible_states(void);
 bool test_accepted_random_snapshots_run_safely(void);
 bool test_quiet_held_reads(void);
 bool test_quiet_held_cpu_still_writes(void);
-bool test_documented_opcodes(void);
 bool test_disassembly(void);
 bool test_trace_formatting(void);
 

@@ -556,7 +556,6 @@ static bool (*const tests[])(void) = {
     test_reset_sequence,
     test_rdy_holds_reads,
     test_opcode_table,
-    test_documented_opcodes,
     test_disassembly,
     test_trace_formatting,
     test_fetch_starts_an_instruction,

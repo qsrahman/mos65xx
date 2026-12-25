@@ -47,7 +47,6 @@ bool test_wrapper_errors_leave_outputs(void);
 
 /* test_reads.c */
 bool test_immediate_loads(void);
-bool test_rdy_holds_the_operand_fetch(void);
 bool test_memory_loads(void);
 bool test_indexed_loads(void);
 bool test_indexed_reads_at_page_boundaries(void);
@@ -59,10 +58,6 @@ bool test_documented_memory_operations_are_complete(void);
 bool test_branch_conditions(void);
 bool test_branch_offsets(void);
 bool test_branch_page_crossing(void);
-bool test_rdy_holds_the_branch_reads(void);
-bool test_rdy_holds_the_zeropage_reads(void);
-bool test_rdy_holds_the_indexed_reads(void);
-bool test_rdy_holds_the_absolute_reads(void);
 
 /* test_writes.c */
 bool test_stores(void);

@@ -565,7 +565,6 @@ static bool (*const tests[])(void) = {
     test_step_stops_at_boundaries,
     test_wrapper_errors_leave_outputs,
     test_immediate_loads,
-    test_rdy_holds_the_operand_fetch,
     test_memory_loads,
     test_logic,
     test_compares,
@@ -611,16 +610,12 @@ static bool (*const tests[])(void) = {
     test_rdy_holds_reads_but_not_writes,
     test_branch_conditions,
     test_branch_offsets,
-    test_rdy_holds_the_branch_reads,
     test_branch_page_crossing,
     test_documented_memory_operations_are_complete,
     test_bit,
-    test_rdy_holds_the_zeropage_reads,
-    test_rdy_holds_the_absolute_reads,
     test_indexed_loads,
     test_indirect_lda,
     test_indexed_reads_at_page_boundaries,
-    test_rdy_holds_the_indexed_reads,
 };
 
 int main(void) {

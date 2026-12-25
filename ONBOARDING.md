@@ -45,17 +45,18 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | File | Contents |
 |---|---|
 | `include/m6502.h` | The whole public API: types and functions |
-| `src/m6502.c` | The cycle engine: validation, bus reads, reset, interrupts, stepping, lines and registers |
-| `src/alu.c` | What each operation does to the registers and flags, decimal mode included |
+| `src/m6502.c` | The cycle engine: validation, bus reads, reset, interrupts and stepping |
+| `src/api.c` | The input-line setters and the register, status, cycle-count and jam accessors |
+| `src/execute.c` | What each operation does to the registers and flags, decimal mode included |
 | `src/addressing.c` | The cycles of every addressing mode, and branches |
 | `src/control.c` | Stack access, jumps, calls, returns and `BRK` |
 | `src/snapshot.c` | Saving, checking and restoring the CPU state |
 | `src/debug.c` | The disassembler and the trace text |
-| `src/internal.h` | What the CPU files share; not part of the API |
+| `src/internal.h` | What the CPU files share: status-bit and opcode constants, `current_op` and the shared functions; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/test_main.c` | Start-up, getter, reset, RDY and stepping tests, and the test program's `main` |
-| `tests/test_reads.c` | Loads, logic, compares, `BIT` and branches, with RDY holding their reads |
+| `tests/test_reads.c` | Loads, logic, compares, `BIT` and branches |
 | `tests/test_writes.c` | Stores, read-modify-write, unofficial opcodes, masked stores, JAM and implied instructions |
 | `tests/test_arithmetic.c` | `ADC` and `SBC`, binary and decimal, and `decimal_disabled` |
 | `tests/test_stack.c` | Pushes, pulls, jumps, calls, `BRK` and `RTI`, and RDY across them |
@@ -187,8 +188,9 @@ The walkthrough below follows the order in which a cycle uses the functions, not
 
 | File | Functions |
 |---|---|
-| `m6502.c` | `m6502_init`, `m6502_validate_cpu`, `m6502_validate_call`, `m6502_reset`, `m6502_normalized_status`, `m6502_read_cycle`, `m6502_write_cycle`, `tick_reset`, `tick_fetch`, `tick_jam`, `poll_interrupts`, `run_cycle`, `apply_so`, and the public stepping, line and register functions |
-| `alu.c` | `m6502_set_nz`, `compare`, `test_bits`, `add_with_carry`, `decimal_mode`, `add_decimal`, `subtract_with_carry`, `add`, `shift_left`, `shift_right`, `and_rotate`, `m6502_execute_read`, `m6502_store_value`, `m6502_execute_modify`, `m6502_operation_class`, `m6502_execute_implied` |
+| `m6502.c` | `m6502_init`, `m6502_validate_cpu`, `m6502_validate_call`, `m6502_reset`, `m6502_normalized_status`, `m6502_read_cycle`, `m6502_write_cycle`, `tick_reset`, `tick_fetch`, `tick_jam`, `poll_interrupts`, `run_cycle`, `apply_so`, and the public `m6502_tick`, `m6502_step_instruction` and `m6502_run` |
+| `api.c` | `m6502_set_irq_line`, `m6502_set_nmi_line`, `m6502_set_rdy_line`, `m6502_set_so_line`, `m6502_get_registers`, `m6502_set_registers`, `m6502_get_status`, `m6502_get_cycle_count`, `m6502_is_jammed` |
+| `execute.c` | `m6502_set_nz`, `compare`, `test_bits`, `add_with_carry`, `decimal_mode`, `add_decimal`, `subtract_with_carry`, `add`, `shift_left`, `shift_right`, `and_rotate`, `m6502_execute_read`, `m6502_store_value`, `m6502_execute_modify`, `m6502_operation_class`, `m6502_execute_implied` |
 | `addressing.c` | `m6502_fetch_operand`, the `tick_` functions of the addressing modes, `tick_access`, `tick_indexed_access`, `masked_address`, `write_masked`, `m6502_tick_implied`, `branch_taken`, `m6502_tick_branch` |
 | `control.c` | `push`, `pull`, `dummy_read`, `stack_dummy_read`, `finish`, `advance`, `pushed_status`, `m6502_tick_push`, `m6502_tick_pull`, `m6502_tick_jump`, `m6502_tick_jsr`, `m6502_tick_return`, `drop_nmi`, `m6502_tick_brk` |
 | `snapshot.c` | `m6502_get_snapshot`, `m6502_check_snapshot`, `m6502_set_snapshot` |

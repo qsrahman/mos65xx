@@ -85,7 +85,6 @@ bool test_stack_pull(void);
 bool test_jumps(void);
 bool test_subroutines(void);
 bool test_brk_and_rti(void);
-bool test_rdy_during_stack_sequences(void);
 bool test_rdy_on_every_read_cycle(void);
 bool test_control_sequences_together(void);
 

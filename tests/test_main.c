@@ -573,7 +573,6 @@ static bool (*const tests[])(void) = {
     test_jumps,
     test_subroutines,
     test_brk_and_rti,
-    test_rdy_during_stack_sequences,
     test_rdy_on_every_read_cycle,
     test_irq_entry_and_polling,
     test_nmi_entry,

@@ -207,54 +207,6 @@ bool test_brk_and_rti(void) {
     return true;
 }
 
-/* JSR, RTS, BRK and RTI with RDY low before every cycle: reads wait, writes go through. */
-bool test_rdy_during_stack_sequences(void) {
-    const uint8_t opcodes[] = { 0x20, 0x60, 0x00, 0x40 };
-    const unsigned cycles[] = { 6, 6, 7, 6 };
-    const unsigned writes[] = { 2, 0, 3, 0 };
-    static m6502_test_bus_t spy;
-    size_t i;
-
-    for (i = 0; i < COUNT(opcodes); ++i) {
-        m6502_bus_t bus;
-        m6502_t cpu;
-        m6502_cycle_info_t cycle;
-        m6502_tick_result_t result = M6502_TICK_PROGRESS;
-        unsigned held = 0;
-        unsigned done = 0;
-
-        CHECK(m6502_test_bus_init(&spy, NULL, 0));
-        bus = m6502_test_bus_callbacks(&spy);
-        spy.memory[UINT16_C(0x8000)] = opcodes[i];
-        CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
-        cpu.regs.pc = UINT16_C(0x8000);
-        CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
-        done = 1;
-
-        while (result == M6502_TICK_PROGRESS) {
-            const m6502_registers_t before = cpu.regs;
-
-            CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
-            CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-            if (cycle.held) {
-                /* Nothing moves on a held read. */
-                CHECK(result == M6502_TICK_PROGRESS && cpu.regs.sp == before.sp);
-                CHECK(cpu.regs.pc == before.pc && cpu.regs.p == before.p);
-                ++held;
-                CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
-                CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-                CHECK(!cycle.held && cycle.rw == M6502_BUS_READ);
-            } else {
-                CHECK(cycle.rw == M6502_BUS_WRITE);
-            }
-            ++done;
-            CHECK(done <= cycles[i]);
-        }
-        CHECK(done == cycles[i] && held == cycles[i] - 1 - writes[i]);
-    }
-    return true;
-}
-
 typedef struct {
     m6502_test_bus_t bus;
     m6502_test_bus_event_t trace[16];

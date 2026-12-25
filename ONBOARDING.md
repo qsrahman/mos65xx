@@ -728,7 +728,6 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_jumps` | `JMP` absolute and indirect, including the page wrap |
 | `test_subroutines` | `JSR` and `RTS` |
 | `test_brk_and_rti` | `BRK` entry and `RTI` return |
-| `test_rdy_during_stack_sequences` | RDY before every cycle of `JSR`, `RTS`, `BRK` and `RTI` |
 | `rdy_run_t`, `run_held` | Helpers: one instruction with RDY low before a chosen cycle |
 | `test_rdy_on_every_read_cycle` | Every read cycle of every opcode but the JAMs held once and twice, including the fixed-address case, and RDY low in every write cycle |
 | `cycles_t`, `lines_t`, `during` | When IRQ, NMI and RDY change in a run |

@@ -270,8 +270,8 @@ From here on, every step that implements opcodes also runs the step 2.5 runner o
   |---|---|---|
   | 1. Dependency-free C17 static library | Met | The build and the symbol list above |
   | 2. Original NMOS 6502 | Met | NMOS test data throughout |
-  | 3. All 256 opcodes explicit and tested | Met | SingleStepTests 256 of 256, local audit |
-  | 4. 151 documented, 105 undocumented | Met | Table counted and audited |
+  | 3. All 256 opcodes explicit and tested | Met | SingleStepTests 256 of 256, local table check and reset test |
+  | 4. 151 documented, 105 undocumented | Met | Table counted and checked against a second copy |
   | 5. One tick, one cycle, one bus access | Met | Every vector cycle compared; reset, RDY and JAM tests |
   | 6. Bus traces match the reference | Met | SingleStepTests, and the step 10.3 sweep within its limits |
   | 7. Reset, IRQ, NMI, BRK, RTI, JAM | Met | Local tests, netlist comparison, Klaus interrupt test (two checks skipped) |

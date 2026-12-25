@@ -165,7 +165,7 @@ The four high-byte stores preserve flags. Falstad's Visual6502-derived analysis 
 
 | Concern | Requirement |
 |---|---|
-| Language | ISO C17; no C++ |
+| Language | ISO C17; no C++ in the library. The optional header-only `cpp/m6502.hpp` (C++17) wraps the C API and adds no behavior; nothing in `src/` includes it |
 | C extensions | Disabled where supported (`CMAKE_C_EXTENSIONS OFF`) |
 | Build | CMake, minimum version 3.21 |
 | Library | Static library named `m6502` |
@@ -615,11 +615,11 @@ A compact trace facility is required for development. Keep its implementation in
 
 ## 14. Project layout
 
-Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header), `src/` (`m6502.c`, `api.c`, `execute.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/`, `examples/flat_memory.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md` and `ONBOARDING.md`. `ONBOARDING.md` says what each file holds.
+Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header) and the optional C++ wrapper `cpp/m6502.hpp`, `src/` (`m6502.c`, `api.c`, `execute.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/` (with `tests/test_cpp.cpp` for the wrapper), `examples/flat_memory.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md` and `ONBOARDING.md`. `ONBOARDING.md` says what each file holds.
 
 The layout rules are intentional:
 
-- Keep one public header (`include/m6502.h`) containing the public types and API. Do not create separate public headers for the bus, registers, flags, opcodes, or debug helpers.
+- Keep one public header (`include/m6502.h`) containing the public types and API. Do not create separate public headers for the bus, registers, flags, opcodes, or debug helpers. `cpp/m6502.hpp` is the one exception: a header-only C++17 template over that API for C++ hosts, which only forwards calls and is built and tested only where a C++ compiler exists. It lives outside `include/` so that a host that takes `include/` as a C module does not see it, and it is reached through the `m6502_cpp` target, not the library target.
 - Split the CPU implementation by role, as in the layout above, not by instruction family: one file per kind of work, never one per opcode. Helpers used in one file are `static`. The few shared between files are declared in `src/internal.h` and carry the `m6502_` prefix, so a static link does not collide with the host's names.
 - Keep only the large declarative opcode table in `src/opcodes.c`; do not create one file per opcode or opcode family.
 - Keep tests in a few cohesive files by subject, as in the layout above, so that none grows past what a reviewer can read. Do not create one test directory or file per opcode or per function; a helper goes in `test_common.c` only when two files use it.

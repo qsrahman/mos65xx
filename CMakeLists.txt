@@ -39,6 +39,12 @@ set_target_properties(m6502 PROPERTIES
 )
 target_compile_features(m6502 PUBLIC c_std_17)
 target_include_directories(m6502 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+
+# The optional C++ wrapper cpp/m6502.hpp, header only. It is kept out of include/ so that a build
+# that takes that directory as a C module does not see it.
+add_library(m6502_cpp INTERFACE)
+target_include_directories(m6502_cpp INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/cpp")
+target_link_libraries(m6502_cpp INTERFACE m6502)
 target_compile_options(m6502 PRIVATE ${M6502_WARNING_FLAGS})
 # PUBLIC so that anything linking the library is instrumented and links the runtime.
 if(M6502_SANITIZE)
@@ -77,6 +83,22 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     target_compile_options(m6502_tests PRIVATE ${M6502_WARNING_FLAGS})
     target_link_libraries(m6502_tests PRIVATE m6502)
     add_test(NAME m6502_tests COMMAND m6502_tests)
+
+    # cpp/m6502.hpp is header-only and optional: it is tested only where a C++ compiler exists.
+    include(CheckLanguage)
+    check_language(CXX)
+    if(CMAKE_CXX_COMPILER)
+        enable_language(CXX)
+        add_executable(m6502_cpp_tests tests/test_cpp.cpp)
+        set_target_properties(m6502_cpp_tests PROPERTIES
+            CXX_STANDARD 17
+            CXX_STANDARD_REQUIRED ON
+            CXX_EXTENSIONS OFF
+        )
+        target_compile_options(m6502_cpp_tests PRIVATE ${M6502_WARNING_FLAGS})
+        target_link_libraries(m6502_cpp_tests PRIVATE m6502_cpp)
+        add_test(NAME m6502_cpp_tests COMMAND m6502_cpp_tests)
+    endif()
 
     # Always built, so it cannot rot; registered as a test only when the external data is given.
     add_executable(m6502_singlestep tests/test_singlestep.c)

@@ -54,6 +54,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `src/debug.c` | The disassembler and the trace text |
 | `src/internal.h` | What the CPU files share: status-bit and opcode constants, `current_op` and the shared functions; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
+| `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/test_main.c` | Start-up, getter, reset, RDY and stepping tests, and the test program's `main` |
 | `tests/test_reads.c` | Loads, logic, compares, `BIT` and branches |
@@ -64,6 +65,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `tests/test_common.c`, `.h` | `CHECK`, the list of tests `main` runs, and the check helpers more than one file uses |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
 | `tests/test_snapshot.c` | Snapshots taken at every cycle of random programs and restored into a second CPU, rejected snapshots, random accepted ones run under the sanitizers, and `quiet_held_reads` |
+| `tests/test_cpp.cpp` | The C++ wrapper's tests, with their own `main`; built only where a C++ compiler exists |
 | `tests/test_cpu.c` | Checks the opcode table against a second copy; tests the disassembler and trace formatter |
 | `tests/test_singlestep.c` | Optional runner for the SingleStepTests dataset |
 | `tests/test_perfect6502.c` | Optional bus-cycle comparison with the perfect6502 netlist simulation |
@@ -181,6 +183,10 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `interrupting` | The BRK sequence in progress is really an IRQ or NMI entry |
 | `irq_seen`, `irq_due` | IRQ asserted and unmasked at the end of the last cycle, and of the one before |
 | `nmi_seen`, `nmi_due` | The same two samples of `nmi_pending` |
+
+## The C++ wrapper (`cpp/m6502.hpp`)
+
+Header only, namespace `mos65xx`; nothing in `src/` includes it. It is outside `include/` because `mos65xx-monitor` takes `include/` whole as a C module. The `m6502_cpp` CMake target adds its directory and links `m6502`. `Cpu<Bus>` stores an `m6502_t` and hands the C library three static thunks that cast the context back to `Bus` and call `read`, `write` and (only if `Bus` has one, found by `detail::has_peek`) `peek`. Each public method forwards to the C function of the same name, `assert`s that no error came back, and returns the output by value; the two errors a caller can cause (`set_registers` between instructions, `restore` of an impossible snapshot) return `false` instead. `Access` mirrors `m6502_access_kind_t` and `Tick` pairs a cycle's `m6502_cycle_info_t` with its result. The thunks are `noexcept`, so a bus that throws ends the program. `raw()` gives the C state for anything not wrapped.
 
 ## The CPU (`src/`)
 
@@ -664,6 +670,21 @@ Returns `&opcodes[opcode]`. Every byte value is valid, so there is no error case
 | `test_trace_formatting` | The fields of a line, the bounds, and that the CPU is left as it was |
 
 Writing the table twice catches typing mistakes: both copies would need the same error.
+
+### `tests/test_cpp.cpp`: the C++ wrapper
+
+Each test defines a bus, wraps it in `Cpu` and checks that the C library's behavior comes through unchanged. A test returns `false` through `CHECK`, and `main` runs them in a table.
+
+| Name | What it checks |
+|---|---|
+| `RecordingBus`, `BusWithoutPeek` | A bus that records every access and has `peek`, and one with neither |
+| `the_bus_sees_each_access_with_its_kind` | The reset sequence and a load and a store, each access with its `Access` kind |
+| `tick_step_and_run_count_cycles` | `cycle_count`, `step_instruction` and `run` |
+| `registers_can_be_set_only_between_instructions` | `set_registers` returns `false` in the middle of an instruction and changes nothing |
+| `a_snapshot_restores_the_same_run` | `snapshot` and `restore` mid-instruction give the same run, and an impossible snapshot is refused |
+| `the_input_lines_reach_the_cpu` | `set_irq` enters the handler, and `set_rdy` holds a read |
+| `a_bus_without_peek_still_works` | No `peek` is installed, so the disassembler refuses |
+| `peek_reaches_the_disassembler_and_causes_no_access` | `peek` is used by `m6502_disassemble` and makes no bus access |
 
 ### `tests/test_*.c`: behavior and bus traces
 

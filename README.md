@@ -24,6 +24,8 @@ target_link_libraries(your_program PRIVATE m6502)
 | Save and restore at any cycle | `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot` (the bus, config and memory are yours to save) |
 | Debug | `m6502_disassemble` (needs the `peek` callback), `m6502_get_trace`, `m6502_format_trace`, `m6502_get_opcode_info` |
 
+From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, reached by linking `m6502_cpp` instead of `m6502`: `mos65xx::Cpu<Bus>` takes any type with `read(address, Access)` and `write(address, value, Access)` (and optionally `peek(address)`), and forwards each call to the C API above, with the checks asserted. It adds no behavior and nothing in the library includes it. `raw()` returns the `m6502_t` for anything it does not wrap.
+
 [examples/flat_memory.c](examples/flat_memory.c) is a small host: it owns the memory and a peripheral, and drives the CPU one cycle at a time.
 
 ## Limits

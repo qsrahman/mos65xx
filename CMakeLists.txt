@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(mos65xx VERSION 0.1.0 LANGUAGES C)
+project(mos65xx VERSION 1.0.0 LANGUAGES C)
 
 # A project that embeds the library with add_subdirectory gets neither its tests nor CTest.
 if(PROJECT_IS_TOP_LEVEL)

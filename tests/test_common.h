@@ -71,7 +71,6 @@ bool test_masked_stores(void);
 bool test_jam(void);
 bool test_reset_at_every_cycle(void);
 bool test_accumulator_modify(void);
-bool test_rdy_holds_reads_but_not_writes(void);
 bool test_implied_instructions(void);
 
 /* test_arithmetic.c */

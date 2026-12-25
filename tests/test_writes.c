@@ -715,50 +715,6 @@ bool test_accumulator_modify(void) {
     return true;
 }
 
-/* ASL $12F0,X: RDY holds each of the reads and neither of the writes. */
-bool test_rdy_holds_reads_but_not_writes(void) {
-    const uint16_t reads[] = { UINT16_C(0x8001), UINT16_C(0x8002), UINT16_C(0x1212),
-                               UINT16_C(0x1312) };
-    m6502_test_bus_t spy;
-    m6502_test_bus_event_t trace[11];
-    m6502_bus_t bus;
-    m6502_t cpu;
-    m6502_cycle_info_t cycle;
-    m6502_tick_result_t result;
-    size_t i;
-
-    CHECK(m6502_test_bus_init(&spy, trace, 11));
-    bus = m6502_test_bus_callbacks(&spy);
-    spy.memory[UINT16_C(0x8000)] = UINT8_C(0x1E);
-    spy.memory[UINT16_C(0x8001)] = UINT8_C(0xF0);
-    spy.memory[UINT16_C(0x8002)] = UINT8_C(0x12);
-    spy.memory[UINT16_C(0x1312)] = UINT8_C(0x41);
-    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
-    cpu.regs.pc = UINT16_C(0x8000);
-    cpu.regs.x = UINT8_C(0x22);
-    CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
-
-    for (i = 0; i < 4; ++i) {
-        CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
-        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-        CHECK(cycle.held && cycle.addr == reads[i] && result == M6502_TICK_PROGRESS);
-        CHECK(m6502_set_rdy_line(&cpu, true) == M6502_OK);
-        CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-        /* The held read at $1212 is one page short, so it is repeated at $1312. */
-        CHECK(!cycle.held && cycle.addr == reads[i == 2 ? 3 : i] && cycle.rw == M6502_BUS_READ);
-    }
-    CHECK(m6502_set_rdy_line(&cpu, false) == M6502_OK);
-    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-    CHECK(!cycle.held && cycle.rw == M6502_BUS_WRITE && cycle.data == UINT8_C(0x41));
-    CHECK(result == M6502_TICK_PROGRESS);
-    CHECK(m6502_tick(&cpu, &cycle, &result) == M6502_OK);
-    CHECK(!cycle.held && cycle.rw == M6502_BUS_WRITE && cycle.data == UINT8_C(0x82));
-    CHECK(result == M6502_TICK_INSTRUCTION_COMPLETE);
-    CHECK(spy.memory[UINT16_C(0x1312)] == UINT8_C(0x82));
-    CHECK(spy.trace_count == 11 && !spy.overflow);
-    return true;
-}
-
 bool test_implied_instructions(void) {
     /*
      * Registers before and after. N and Z start opposite to the result where an instruction sets

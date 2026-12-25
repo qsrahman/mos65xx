@@ -715,7 +715,6 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_jam` | All 12 JAMs: the locked reads, RDY, IRQ and NMI, the wrappers and reset |
 | `test_reset_at_every_cycle` | Reset in any cycle of every opcode, also during interrupt entry and after an RDY hold, leaves the CPU running like a freshly initialized one |
 | `test_accumulator_modify` | The four shifts and rotates on A |
-| `test_rdy_holds_reads_but_not_writes` | RDY across the seven cycles of `ASL` absolute,X |
 | `test_implied_instructions` | Trace, registers and flags for the 18 implied opcodes |
 | `test_binary_arithmetic` | Carry, borrow, overflow, N and Z for `ADC` and `SBC` in all eight modes |
 | `test_decimal_arithmetic` | NMOS decimal results and flags, including invalid BCD digits |

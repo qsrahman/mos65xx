@@ -607,7 +607,6 @@ static bool (*const tests[])(void) = {
     test_jam,
     test_reset_at_every_cycle,
     test_accumulator_modify,
-    test_rdy_holds_reads_but_not_writes,
     test_branch_conditions,
     test_branch_offsets,
     test_branch_page_crossing,

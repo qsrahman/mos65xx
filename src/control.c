@@ -111,7 +111,7 @@ m6502_tick_result_t m6502_tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
         return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
     }
     push(cpu,
-         m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_PHA ? cpu->regs.a : pushed_status(cpu),
+         current_op(cpu) == M6502_OP_PHA ? cpu->regs.a : pushed_status(cpu),
          cycle_out);
     return finish(cpu);
 }
@@ -137,7 +137,7 @@ m6502_tick_result_t m6502_tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     if (!pull(cpu, cycle_out, &value)) {
         return M6502_TICK_PROGRESS;
     }
-    if (m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_PLA) {
+    if (current_op(cpu) == M6502_OP_PLA) {
         cpu->regs.a = value;
         m6502_set_nz(cpu, value);
     } else {
@@ -247,7 +247,7 @@ m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
  */
 m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
-    const bool rti = m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_RTI;
+    const bool rti = current_op(cpu) == M6502_OP_RTI;
     uint8_t value;
 
     switch (cpu->step) {
@@ -341,7 +341,7 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
         case 5:
             if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_VECTOR, cycle_out, &value)) {
                 cpu->data = value;
-                cpu->regs.p |= 0x04U;
+                cpu->regs.p |= P_I;
                 cpu->step = 6;
                 /* A sequence going through $FFFA swallows edges up to this cycle. */
                 if (cpu->addr == UINT16_C(0xFFFA)) {

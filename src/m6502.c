@@ -1,6 +1,6 @@
 /*
- * The cycle engine: start-up, bus access, fetch, reset and JAM, interrupts, and the public
- * stepping, line and register functions.
+ * The cycle engine: start-up, bus access, fetch, reset and JAM, interrupts and stepping.
+ * The input-line and register functions are in api.c.
  */
 
 #include "internal.h"
@@ -27,7 +27,7 @@ m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_confi
             config == NULL ? M6502_DEFAULT_UNSTABLE_MAGIC : config->unstable_magic,
         .config.quiet_held_reads = config != NULL && config->quiet_held_reads,
         .config.decimal_disabled = config != NULL && config->decimal_disabled,
-        .regs.p = UINT8_C(0x24),
+        .regs.p = P_U | P_I,
         .rdy = true,
         .initialized = true,
     };
@@ -102,7 +102,7 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
  *     pushed copies.
  */
 uint8_t m6502_normalized_status(uint8_t status) {
-    return (uint8_t)((status | UINT8_C(0x20)) & (uint8_t)~UINT8_C(0x10));
+    return (uint8_t)((status | P_U) & (uint8_t)~P_B);
 }
 
 /**
@@ -193,7 +193,7 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 
     /* I is set by the first reset tick, even one that RDY holds (SPECS 6.4). */
     if (step == 0) {
-        cpu->regs.p = m6502_normalized_status((uint8_t)(cpu->regs.p | UINT8_C(0x04)));
+        cpu->regs.p = m6502_normalized_status((uint8_t)(cpu->regs.p | P_I));
     }
 
     if (!m6502_read_cycle(cpu, addr, access, cycle_out, &data)) {
@@ -252,7 +252,7 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         /* A due interrupt discards the opcode, leaves PC on it and runs BRK's sequence. */
         if (cpu->irq_due || cpu->nmi_due) {
             cpu->interrupting = true;
-            cpu->opcode = 0x00;
+            cpu->opcode = OPCODE_BRK;
             cpu->step = 1;
             return M6502_TICK_PROGRESS;
         }
@@ -269,26 +269,23 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 }
 
 /**
- * Handle the interrupt sequence for the CPU.
+ * Sample the interrupt inputs at the end of a cycle.
  *
- * Samples the interrupt inputs at the end of a cycle. The next fetch acts on the sample from the
- * second-to-last cycle of an instruction, taken with I as it was then, which is why CLI, SEI and
- * PLP take effect one instruction late and RTI at once.
+ * The next fetch acts on the sample from the second-to-last cycle of an instruction, taken with I
+ * as it was then, which is why CLI, SEI and PLP take effect one instruction late and RTI at once.
  *
  * @param cpu Pointer to the CPU state.
- * @param cycle_out Pointer to store cycle information.
- * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
  */
 static void poll_interrupts(m6502_t* cpu) {
-    bool masked = (cpu->regs.p & 0x04U) != 0;
+    bool masked = (cpu->regs.p & P_I) != 0;
 
     if (!cpu->held) {
         cpu->irq_due = cpu->irq_seen;
         cpu->nmi_due = cpu->nmi_seen;
-    } else if (cpu->step == 1 && cpu->opcode == 0x58) {
+    } else if (cpu->step == 1 && cpu->opcode == OPCODE_CLI) {
         /* CLI and SEI have nothing to wait for in cycle 2, so I changes while they are held. */
         masked = false;
-    } else if (cpu->step == 1 && cpu->opcode == 0x78) {
+    } else if (cpu->step == 1 && cpu->opcode == OPCODE_SEI) {
         cpu->nmi_seen = cpu->nmi_pending;
         return;
     }
@@ -299,14 +296,17 @@ static void poll_interrupts(m6502_t* cpu) {
      * NMI is not seen in cycles 5 and 6 of BRK, IRQ and NMI, so the handler's first instruction
      * runs. A held cycle 7 is seen again.
      */
-    if (cpu->opcode == 0x00 && (cpu->step == 5 || (cpu->step == 6 && !cpu->held))) {
+    if (cpu->opcode == OPCODE_BRK && (cpu->step == 5 || (cpu->step == 6 && !cpu->held))) {
         cpu->nmi_seen = false;
     }
 }
 
 /**
- * Poll the interrupt lines and update the CPU's internal state accordingly.
+ * Run the work of one cycle: reset, JAM, fetch, or the next cycle of the instruction in progress.
  * @param cpu Pointer to the CPU state.
+ * @param cycle_out Optional pointer to receive cycle information.
+ * @param result_out Pointer to store the result of the cycle.
+ * @return M6502_OK on success, or M6502_ERROR_INVALID_STATE for a corrupted step or mode.
  */
 static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                m6502_tick_result_t* result_out) {
@@ -407,7 +407,7 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
  * @param cpu Pointer to the CPU state.
  */
 static void apply_so(m6502_t* cpu) {
-    const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
+    const m6502_operation_t op = current_op(cpu);
     const bool done = !cpu->held && cpu->step == 0;
     const bool arithmetic =
         done &&
@@ -417,7 +417,7 @@ static void apply_so(m6502_t* cpu) {
                        (!cpu->held && cpu->step == 4 && op == M6502_OP_RTI);
 
     if (cpu->so_edge && !wrote && !cpu->so_blocked) {
-        cpu->regs.p |= 0x40U;
+        cpu->regs.p |= P_V;
     }
     cpu->so_edge = false;
     cpu->so_blocked = arithmetic || (cpu->so_blocked && cpu->held && op == M6502_OP_CLV);
@@ -511,166 +511,5 @@ m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles_out) {
         }
     }
     *cycles_out = budget;
-    return M6502_OK;
-}
-
-/**
- * Set the state of the IRQ (Interrupt Request) line.
- * @param cpu Pointer to the CPU state.
- * @param asserted True if the line is asserted, false otherwise.
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted) {
-    m6502_error_t error = m6502_validate_cpu(cpu);
-    if (error != M6502_OK) {
-        return error;
-    }
-    cpu->irq = asserted;
-    return M6502_OK;
-}
-
-/**
- * Set the state of the NMI (Non-Maskable Interrupt) line.
- * @param cpu Pointer to the CPU state.
- * @param asserted True if the line is asserted, false otherwise.
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted) {
-    m6502_error_t error = m6502_validate_cpu(cpu);
-    if (error != M6502_OK) {
-        return error;
-    }
-
-    /* NMI is edge-triggered. An edge before reset's seventh cycle is dropped (SPECS 11.2). */
-    if (asserted && !cpu->nmi && !(cpu->reset_pending && cpu->step < 6)) {
-        cpu->nmi_pending = true;
-    }
-    cpu->nmi = asserted;
-    return M6502_OK;
-}
-
-/**
- * Set the state of the RDY (Ready) line.
- * @param cpu Pointer to the CPU state.
- * @param ready True if the CPU is ready, false otherwise.
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready) {
-    m6502_error_t error = m6502_validate_cpu(cpu);
-    if (error != M6502_OK) {
-        return error;
-    }
-    cpu->rdy = ready;
-    return M6502_OK;
-}
-
-/**
- * Set the state of the SO (Set Overflow) line.
- * @param cpu Pointer to the CPU state.
- * @param asserted True if the line is asserted, false otherwise.
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
-    m6502_error_t error = m6502_validate_cpu(cpu);
-    if (error != M6502_OK) {
-        return error;
-    }
-    /* Asserted is the low level of the pin, so becoming asserted is its falling edge. */
-    if (asserted && !cpu->so) {
-        cpu->so_edge = true;
-    }
-    cpu->so = asserted;
-    return M6502_OK;
-}
-
-/**
- * Get the current CPU registers.
- * @param cpu Pointer to the CPU state.
- * @param out Pointer to the structure to store the registers.
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out) {
-    m6502_error_t error = m6502_validate_call(cpu, out);
-
-    if (error != M6502_OK) {
-        return error;
-    }
-
-    *out = cpu->regs;
-    out->p = m6502_normalized_status(out->p);
-    return M6502_OK;
-}
-
-/**
- * Set the registers where an instruction has ended.
- * @param cpu Pointer to the CPU state.
- * @param regs The new registers. U and B of P are normalized, as m6502_get_registers reports it.
- * @return M6502_OK on success, M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS in the middle of an
- * instruction, an interrupt entry or reset, or when jammed, or another error code.
- * @note An interrupt that was already due at the last cycle stays due, whatever I is now.
- */
-m6502_error_t m6502_set_registers(m6502_t* cpu, const m6502_registers_t* regs) {
-    m6502_error_t error = m6502_validate_call(cpu, regs);
-
-    if (error != M6502_OK) {
-        return error;
-    }
-    if (cpu->step != 0 || cpu->jammed || cpu->reset_pending) {
-        return M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS;
-    }
-
-    cpu->regs = *regs;
-    cpu->regs.p = m6502_normalized_status(regs->p);
-    return M6502_OK;
-}
-
-/**
- * Get the current status register of the CPU.
- * @param cpu Pointer to the CPU state.
- * @param out Pointer to store the status register value.
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out) {
-    m6502_error_t error = m6502_validate_call(cpu, out);
-
-    if (error != M6502_OK) {
-        return error;
-    }
-
-    *out = m6502_normalized_status(cpu->regs.p);
-    return M6502_OK;
-}
-
-/**
- * Get the current cycle count of the CPU.
- * @param cpu Pointer to the CPU state.
- * @param out Pointer to store the cycle count.
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out) {
-    m6502_error_t error = m6502_validate_call(cpu, out);
-
-    if (error != M6502_OK) {
-        return error;
-    }
-
-    *out = cpu->cycles;
-    return M6502_OK;
-}
-
-/**
- * Check if the CPU is jammed.
- * @param cpu Pointer to the CPU state.
- * @param out Pointer to store the result (true if jammed, false otherwise).
- * @return M6502_OK on success, or an error code on failure.
- */
-m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out) {
-    m6502_error_t error = m6502_validate_call(cpu, out);
-
-    if (error != M6502_OK) {
-        return error;
-    }
-
-    *out = cpu->jammed;
     return M6502_OK;
 }

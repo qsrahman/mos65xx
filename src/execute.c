@@ -61,14 +61,14 @@ static void test_bits(m6502_t* cpu, uint8_t value) {
  */
 static void add_with_carry(m6502_t* cpu, uint8_t value) {
     const uint8_t a = cpu->regs.a;
-    const unsigned sum = (unsigned)a + value + (cpu->regs.p & 0x01U);
-    uint8_t p = (uint8_t)(cpu->regs.p & 0xBEU);
+    const unsigned sum = (unsigned)a + value + (cpu->regs.p & P_C);
+    uint8_t p = (uint8_t)(cpu->regs.p & ~(P_C | P_V));
 
     if (sum > 0xFFU) {
-        p |= 0x01U;
+        p |= P_C;
     }
     if (((a ^ sum) & (value ^ sum) & 0x80U) != 0) {
-        p |= 0x40U;
+        p |= P_V;
     }
     cpu->regs.p = p;
     cpu->regs.a = (uint8_t)sum;
@@ -77,7 +77,7 @@ static void add_with_carry(m6502_t* cpu, uint8_t value) {
 
 /** Whether ADC, SBC and ARR work in decimal: D is set, and the chip has decimal mode. */
 static bool decimal_mode(const m6502_t* cpu) {
-    return (cpu->regs.p & 0x08U) != 0 && !cpu->config.decimal_disabled;
+    return (cpu->regs.p & P_D) != 0 && !cpu->config.decimal_disabled;
 }
 
 /**
@@ -90,27 +90,27 @@ static bool decimal_mode(const m6502_t* cpu) {
  */
 static void add_decimal(m6502_t* cpu, uint8_t value) {
     const unsigned a = cpu->regs.a;
-    const unsigned carry = cpu->regs.p & 0x01U;
+    const unsigned carry = cpu->regs.p & P_C;
     unsigned low = (a & 0x0FU) + (value & 0x0FU) + carry;
     unsigned sum;
-    uint8_t p = (uint8_t)(cpu->regs.p & 0x3CU);
+    uint8_t p = (uint8_t)(cpu->regs.p & ~(P_C | P_Z | P_V | P_N));
 
     if (low > 9U) {
         low = ((low + 6U) & 0x0FU) + 0x10U;
     }
     sum = (a & 0xF0U) + (value & 0xF0U) + low;
     if (((a + value + carry) & 0xFFU) == 0) {
-        p |= 0x02U;
+        p |= P_Z;
     }
-    p |= (uint8_t)(sum & 0x80U);
+    p |= (uint8_t)(sum & P_N);
     if (((a ^ sum) & (value ^ sum) & 0x80U) != 0) {
-        p |= 0x40U;
+        p |= P_V;
     }
     if (sum >= 0xA0U) {
         sum += 0x60U;
     }
     if (sum > 0xFFU) {
-        p |= 0x01U;
+        p |= P_C;
     }
     cpu->regs.p = p;
     cpu->regs.a = (uint8_t)sum;
@@ -124,7 +124,7 @@ static void add_decimal(m6502_t* cpu, uint8_t value) {
  */
 static void subtract_with_carry(m6502_t* cpu, uint8_t value) {
     const int a = cpu->regs.a;
-    const int borrow = (cpu->regs.p & 0x01U) == 0;
+    const int borrow = (cpu->regs.p & P_C) == 0;
     int low;
     int result;
 
@@ -184,7 +184,7 @@ static uint8_t shift_left(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
 static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
     const uint8_t result = (uint8_t)((value >> 1) | (carry_in << 7));
 
-    cpu->regs.p = (uint8_t)((cpu->regs.p & 0xFEU) | (value & 0x01U));
+    cpu->regs.p = (uint8_t)((cpu->regs.p & ~P_C) | (value & P_C));
     m6502_set_nz(cpu, result);
     return result;
 }
@@ -197,20 +197,20 @@ static uint8_t shift_right(m6502_t* cpu, uint8_t value, uint8_t carry_in) {
  */
 static void and_rotate(m6502_t* cpu, uint8_t value) {
     const uint8_t anded = (uint8_t)(cpu->regs.a & value);
-    uint8_t result = shift_right(cpu, anded, cpu->regs.p & 0x01U); /* N and Z are final here */
-    uint8_t p = (uint8_t)(cpu->regs.p & 0xBEU);
+    uint8_t result = shift_right(cpu, anded, cpu->regs.p & P_C); /* N and Z are final here */
+    uint8_t p = (uint8_t)(cpu->regs.p & ~(P_C | P_V));
 
     if (!decimal_mode(cpu)) {
         p |= (uint8_t)((result >> 6) & 0x01U);                      /* C is bit 6 */
-        p |= (uint8_t)((result ^ ((unsigned)result << 1)) & 0x40U); /* V is bit 6 xor bit 5 */
+        p |= (uint8_t)((result ^ ((unsigned)result << 1)) & P_V); /* V is bit 6 xor bit 5 */
     } else {
         /* Decimal mode corrects each digit by looking at the value before the rotate. */
-        p |= (uint8_t)((anded ^ result) & 0x40U);
+        p |= (uint8_t)((anded ^ result) & P_V);
         if ((anded & 0x0FU) + (anded & 0x01U) > 5U) {
             result = (uint8_t)((result & 0xF0U) | ((result + 6U) & 0x0FU));
         }
         if ((anded & 0xF0U) + (anded & 0x10U) > 0x50U) {
-            p |= 0x01U;
+            p |= P_C;
             result = (uint8_t)(result + 0x60U);
         }
     }
@@ -227,7 +227,7 @@ static void and_rotate(m6502_t* cpu, uint8_t value) {
  * @param value The value that has been read from memory.
  */
 void m6502_execute_read(m6502_t* cpu, uint8_t value) {
-    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+    switch (current_op(cpu)) {
         case M6502_OP_LDA:
             cpu->regs.a = value;
             break;
@@ -316,7 +316,7 @@ void m6502_execute_read(m6502_t* cpu, uint8_t value) {
  * @return The value to store in memory.
  */
 uint8_t m6502_store_value(const m6502_t* cpu) {
-    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+    switch (current_op(cpu)) {
         case M6502_OP_STX:
         case M6502_OP_SHX:
             return cpu->regs.x;
@@ -342,9 +342,9 @@ uint8_t m6502_store_value(const m6502_t* cpu) {
  * @return The modified value to write back to memory.
  */
 uint8_t m6502_execute_modify(m6502_t* cpu, uint8_t value) {
-    const uint8_t carry = cpu->regs.p & 0x01U;
+    const uint8_t carry = cpu->regs.p & P_C;
 
-    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+    switch (current_op(cpu)) {
         case M6502_OP_ASL:
             return shift_left(cpu, value, 0);
         case M6502_OP_LSR:
@@ -443,7 +443,7 @@ operation_class_t m6502_operation_class(uint8_t opcode) {
 void m6502_execute_implied(m6502_t* cpu) {
     m6502_registers_t* regs = &cpu->regs;
 
-    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+    switch (current_op(cpu)) {
         case M6502_OP_TAX:
             m6502_set_nz(cpu, regs->x = regs->a);
             break;
@@ -475,25 +475,25 @@ void m6502_execute_implied(m6502_t* cpu) {
             m6502_set_nz(cpu, --regs->y);
             break;
         case M6502_OP_CLC:
-            regs->p &= 0xFEU;
+            regs->p &= (uint8_t)~P_C;
             break;
         case M6502_OP_SEC:
-            regs->p |= 0x01U;
+            regs->p |= P_C;
             break;
         case M6502_OP_CLI:
-            regs->p &= 0xFBU;
+            regs->p &= (uint8_t)~P_I;
             break;
         case M6502_OP_SEI:
-            regs->p |= 0x04U;
+            regs->p |= P_I;
             break;
         case M6502_OP_CLD:
-            regs->p &= 0xF7U;
+            regs->p &= (uint8_t)~P_D;
             break;
         case M6502_OP_SED:
-            regs->p |= 0x08U;
+            regs->p |= P_D;
             break;
         case M6502_OP_CLV:
-            regs->p &= 0xBFU;
+            regs->p &= (uint8_t)~P_V;
             break;
         default:
             break; /* NOP */

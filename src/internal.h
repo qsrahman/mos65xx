@@ -9,6 +9,26 @@
  * of the host program's own names in a static link. Everything else is static in its file.
  */
 
+/* Bits of the status register. B exists only in copies pushed to the stack. */
+#define P_C 0x01U
+#define P_Z 0x02U
+#define P_I 0x04U
+#define P_D 0x08U
+#define P_B 0x10U
+#define P_U 0x20U
+#define P_V 0x40U
+#define P_N 0x80U
+
+/* The opcodes whose behavior depends on their encoding rather than on their table row. */
+#define OPCODE_BRK 0x00U
+#define OPCODE_CLI 0x58U
+#define OPCODE_SEI 0x78U
+
+/* The operation of the instruction in progress. */
+static inline m6502_operation_t current_op(const m6502_t* cpu) {
+    return m6502_get_opcode_info(cpu->opcode)->op;
+}
+
 /* What an opcode does at its last cycle: a read, a plain store, or a read-modify-write. */
 typedef enum { OPERATION_READ, OPERATION_WRITE, OPERATION_MODIFY } operation_class_t;
 
@@ -21,7 +41,7 @@ bool m6502_read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
 void m6502_write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_kind_t access,
                        m6502_cycle_info_t* cycle_out);
 
-/* Defined in alu.c: the effect of an operation on registers and flags. */
+/* Defined in execute.c: the effect of an operation on registers and flags. */
 void m6502_set_nz(m6502_t* cpu, uint8_t value);
 void m6502_execute_read(m6502_t* cpu, uint8_t value);
 uint8_t m6502_store_value(const m6502_t* cpu);

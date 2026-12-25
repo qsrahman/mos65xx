@@ -615,7 +615,7 @@ A compact trace facility is required for development. Keep its implementation in
 
 ## 14. Project layout
 
-Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header), `src/` (`m6502.c`, `alu.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/`, `examples/flat_memory.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md` and `ONBOARDING.md`. `ONBOARDING.md` says what each file holds.
+Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header), `src/` (`m6502.c`, `api.c`, `execute.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/`, `examples/flat_memory.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md` and `ONBOARDING.md`. `ONBOARDING.md` says what each file holds.
 
 The layout rules are intentional:
 

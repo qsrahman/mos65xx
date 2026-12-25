@@ -24,9 +24,7 @@ static uint16_t masked_address(const m6502_t* cpu) {
 }
 
 /**
- * Perform the write operation for SHX, SHY, AHX, and TAS instructions.
- *
- * The write of SHX, SHY, AHX and TAS. TAS first loads SP with A & X.
+ * Perform the write of SHX, SHY, AHX and TAS. TAS first loads SP with A & X.
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
@@ -34,7 +32,7 @@ static uint16_t masked_address(const m6502_t* cpu) {
 static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value = m6502_store_value(cpu);
 
-    if (m6502_get_opcode_info(cpu->opcode)->op == M6502_OP_TAS) {
+    if (current_op(cpu) == M6502_OP_TAS) {
         cpu->regs.sp = value;
     }
     const uint8_t masked = (uint8_t)(value & (uint8_t)((cpu->base >> 8) + 1U));
@@ -82,7 +80,7 @@ static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_o
         cpu->data = m6502_execute_modify(cpu, cpu->data);
         /* The chip adds later than this, so the sum's V also overwrites an SO edge of this cycle.
          */
-        const m6502_operation_t op = m6502_get_opcode_info(cpu->opcode)->op;
+        const m6502_operation_t op = current_op(cpu);
 
         if (op == M6502_OP_RRA || op == M6502_OP_ISC) {
             cpu->so_edge = false;
@@ -408,23 +406,23 @@ m6502_tick_result_t m6502_tick_implied(m6502_t* cpu, m6502_cycle_info_t* cycle_o
  * @return True if the branch will be taken, false otherwise.
  */
 static bool branch_taken(const m6502_t* cpu) {
-    switch (m6502_get_opcode_info(cpu->opcode)->op) {
+    switch (current_op(cpu)) {
         case M6502_OP_BPL:
-            return (cpu->regs.p & 0x80U) == 0;
+            return (cpu->regs.p & P_N) == 0;
         case M6502_OP_BMI:
-            return (cpu->regs.p & 0x80U) != 0;
+            return (cpu->regs.p & P_N) != 0;
         case M6502_OP_BVC:
-            return (cpu->regs.p & 0x40U) == 0;
+            return (cpu->regs.p & P_V) == 0;
         case M6502_OP_BVS:
-            return (cpu->regs.p & 0x40U) != 0;
+            return (cpu->regs.p & P_V) != 0;
         case M6502_OP_BCC:
-            return (cpu->regs.p & 0x01U) == 0;
+            return (cpu->regs.p & P_C) == 0;
         case M6502_OP_BCS:
-            return (cpu->regs.p & 0x01U) != 0;
+            return (cpu->regs.p & P_C) != 0;
         case M6502_OP_BNE:
-            return (cpu->regs.p & 0x02U) == 0;
+            return (cpu->regs.p & P_Z) == 0;
         default:
-            return (cpu->regs.p & 0x02U) != 0; /* BEQ */
+            return (cpu->regs.p & P_Z) != 0; /* BEQ */
     }
 }
 

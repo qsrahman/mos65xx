@@ -56,6 +56,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `cmake/mos65xxConfig.cmake.in` | The template of the `find_package(mos65xx)` config file that `CMakeLists.txt` installs |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
+| `tests/install_consumer/` | A tiny C and C++ project that CI builds against an installed copy with `find_package(mos65xx)`; not part of the default build |
 | `tests/test_main.c` | Start-up, getter, reset, RDY and stepping tests, and the test program's `main` |
 | `tests/test_reads.c` | Loads, logic, compares, `BIT` and branches |
 | `tests/test_writes.c` | Stores, read-modify-write, unofficial opcodes, masked stores, JAM and implied instructions |

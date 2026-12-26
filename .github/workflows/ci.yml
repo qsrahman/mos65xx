@@ -4,25 +4,43 @@ on: [push, pull_request]
 
 # The default build is offline: the external suites (SingleStepTests, Klaus, Seddon, the netlist)
 # need data this workflow does not download.
+#
+# Each entry builds and tests the library, installs it, and builds tests/install_consumer against
+# the install the way a find_package user would. "shared" builds a .so, .dylib or .dll instead of
+# a static library; the sanitizer entry builds Debug with AddressSanitizer and UBSan.
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-gcc, os: ubuntu-latest, cc: gcc }
-          - { name: linux-clang, os: ubuntu-latest, cc: clang }
-          - { name: macos-clang, os: macos-latest }
-          - { name: windows-msvc, os: windows-latest }
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, type: Release, args: "" }
+          - { name: linux-gcc-shared, os: ubuntu-latest, cc: gcc, type: Release, args: -DBUILD_SHARED_LIBS=ON }
+          - { name: linux-clang, os: ubuntu-latest, cc: clang, type: Release, args: "" }
+          - { name: linux-clang-sanitize, os: ubuntu-latest, cc: clang, type: Debug, args: -DM6502_SANITIZE=ON }
+          - { name: macos-clang, os: macos-latest, cc: "", type: Release, args: "" }
+          - { name: macos-clang-shared, os: macos-latest, cc: "", type: Release, args: -DBUILD_SHARED_LIBS=ON }
+          - { name: windows-msvc, os: windows-latest, cc: "", type: Release, args: "" }
+          - { name: windows-msvc-shared, os: windows-latest, cc: "", type: Release, args: -DBUILD_SHARED_LIBS=ON }
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    env:
+      CC: ${{ matrix.cc }}
     steps:
       - uses: actions/checkout@v4
       - name: Configure
-        run: cmake -S . -B build -DM6502_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release
-        env:
-          CC: ${{ matrix.cc }}
+        run: cmake -S . -B build -DM6502_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=${{ matrix.type }} ${{ matrix.args }}
       - name: Build
-        run: cmake --build build --config Release --parallel
+        run: cmake --build build --config ${{ matrix.type }} --parallel
       - name: Test
-        run: ctest --test-dir build -C Release --output-on-failure
+        run: ctest --test-dir build -C ${{ matrix.type }} --output-on-failure
+      - name: Install
+        run: cmake --install build --config ${{ matrix.type }} --prefix "${{ github.workspace }}/prefix"
+      - name: Build the consumer against the install
+        run: >
+          cmake -S tests/install_consumer -B consumer-build
+          -DCMAKE_BUILD_TYPE=${{ matrix.type }} "-DCMAKE_PREFIX_PATH=${{ github.workspace }}/prefix"
+      - name: Run the consumer
+        run: |
+          cmake --build consumer-build --config ${{ matrix.type }}
+          ctest --test-dir consumer-build -C ${{ matrix.type }} --output-on-failure

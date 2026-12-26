@@ -6,6 +6,51 @@ All 256 opcodes are implemented: the 151 documented ones, with NMOS decimal mode
 
 Real chips do not agree on the unstable opcodes. This library gives them one fixed behavior (`SPECS.md` §4.5): `XAA` and `LXA` mix in `m6502_config_t.unstable_magic` (default `$EE`), `LAS` loads A, X and SP with the operand ANDed with SP, and `SHX`, `SHY`, `AHX` and `TAS` mask with the address's high byte plus one, except that a store whose preceding read RDY held goes out unmasked, as on the netlist. Do not rely on any of them matching a particular chip.
 
+## Quickstart
+
+The host supplies the memory as two callbacks, and the library runs the CPU one cycle at a time against them. This program stores 42 at `$0200` and prints it:
+
+```c
+#include <m6502.h>
+#include <stdio.h>
+
+static uint8_t ram[65536]; /* the host owns the memory */
+
+static uint8_t bus_read(void* context, uint16_t address, m6502_access_kind_t kind) {
+    (void)context;
+    (void)kind;
+    return ram[address];
+}
+
+static void bus_write(void* context, uint16_t address, uint8_t value, m6502_access_kind_t kind) {
+    (void)context;
+    (void)kind;
+    ram[address] = value;
+}
+
+int main(void) {
+    /* LDA #$2A; STA $0200; JMP $8005 */
+    const uint8_t program[] = {0xA9, 0x2A, 0x8D, 0x00, 0x02, 0x4C, 0x05, 0x80};
+    for (size_t i = 0; i < sizeof program; i++) {
+        ram[0x8000 + i] = program[i];
+    }
+    ram[0xFFFC] = 0x00; /* the reset vector points at $8000 */
+    ram[0xFFFD] = 0x80;
+
+    const m6502_bus_t bus = {.read = bus_read, .write = bus_write};
+    m6502_t cpu;
+    uint64_t cycles;
+    m6502_init(&cpu, &bus, NULL);
+    m6502_reset(&cpu);
+    m6502_run(&cpu, 20, &cycles); /* 20 cycles, one bus access each */
+
+    printf("$0200 = %u\n", (unsigned)ram[0x0200]); /* 42 */
+    return 0;
+}
+```
+
+Every function returns an `m6502_error_t`; the snippet leaves them unchecked to stay short ([examples/flat_memory.c](examples/flat_memory.c) checks them). `m6502_run` takes a cycle budget, and `m6502_step_instruction` runs one whole instruction. To drive the CPU one cycle at a time, with the bus access of each, call `m6502_tick`.
+
 ## Use
 
 Link the library and include [m6502.h](include/m6502.h), which documents every function and works from C++ too. As a subdirectory (or with `FetchContent`):

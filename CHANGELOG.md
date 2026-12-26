@@ -4,11 +4,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-26
+
 ### Added
 
 - `m6502_run_until`: `m6502_run` with a callback that sees every cycle and can end the run, for breakpoints and watchpoints. `Cpu::run_until` in the C++ wrapper takes a lambda.
 - `examples/devices.c`, a host with a timer IRQ, a periodic NMI and a console register, run by CTest.
 - `examples/c64_banking.h` and `c64_banking.c`: the 6510 I/O port and the C64 memory banking it selects, as a copy-and-use helper outside the library, with a CTest-run demo. The header says which behaviors are documented and which are chosen.
+
+### Fixed
+
+- Strict-warning build errors on GCC (a disassembler format that could in theory overflow) and on MSVC (casts of constants, in the library and the tests). The library's behavior is unchanged.
 
 ## [1.1.0] - 2026-12-26
 
@@ -33,6 +39,7 @@ The first release: a cycle-accurate, dependency-free C17 library for the origina
 - `cpp/m6502.hpp`, an optional header-only C++17 wrapper.
 - A flat-memory example, and an offline test suite with opt-in comparisons against SingleStepTests, Klaus Dormann's tests, Tom Seddon's tests, the fake6502 images and the perfect6502 netlist.
 
-[Unreleased]: https://github.com/qsrahman/mos65xx/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/qsrahman/mos65xx/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/qsrahman/mos65xx/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/qsrahman/mos65xx/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/qsrahman/mos65xx/releases/tag/v1.0.0

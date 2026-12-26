@@ -33,14 +33,22 @@ if(M6502_STRICT_WARNINGS)
     endif()
 endif()
 
-add_library(m6502 STATIC
+# Static unless BUILD_SHARED_LIBS is ON.
+add_library(m6502
     src/m6502.c src/execute.c src/addressing.c src/control.c src/snapshot.c src/debug.c src/opcodes.c)
 set_target_properties(m6502 PROPERTIES
     C_STANDARD 17
     C_STANDARD_REQUIRED ON
     C_EXTENSIONS OFF
+    C_VISIBILITY_PRESET hidden
+    VERSION ${PROJECT_VERSION}
+    SOVERSION ${PROJECT_VERSION_MAJOR}
 )
 target_compile_features(m6502 PUBLIC c_std_17)
+target_compile_definitions(m6502 PRIVATE M6502_BUILDING)
+if(BUILD_SHARED_LIBS)
+    target_compile_definitions(m6502 PUBLIC M6502_SHARED)
+endif()
 target_include_directories(m6502 PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
     "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
@@ -64,7 +72,9 @@ if(M6502_INSTALL)
     set(M6502_CMAKE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/mos65xx")
 
     install(TARGETS m6502 m6502_cpp EXPORT mos65xxTargets
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
     install(FILES include/m6502.h cpp/m6502.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
     install(EXPORT mos65xxTargets NAMESPACE mos65xx:: DESTINATION "${M6502_CMAKE_DIR}")
 

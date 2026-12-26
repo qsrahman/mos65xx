@@ -22,6 +22,8 @@ find_package(mos65xx 1 REQUIRED)
 target_link_libraries(your_program PRIVATE mos65xx::m6502)
 ```
 
+`-DBUILD_SHARED_LIBS=ON` builds a shared library instead (`libm6502.so.1`, `.1.dylib` or `m6502.dll`), for hosts that load it from another language. Its exports are exactly the functions in `m6502.h`, marked `M6502_API`; the CMake target defines `M6502_SHARED` for anything that links it, and a host that uses the header with a DLL it built elsewhere must define `M6502_SHARED` itself. The soname follows the major version, so any change to the public API of a 1.x release must stay compatible.
+
 The install rules exist only when this is the top-level project (`-DM6502_INSTALL=ON` forces them). `m6502` still names the target when the library is added as a subdirectory.
 
 | Task | Functions |

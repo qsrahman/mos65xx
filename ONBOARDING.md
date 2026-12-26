@@ -78,6 +78,10 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 
 ## Public types (`include/m6502.h`)
 
+### `M6502_API`
+
+Prefixes every public function. It is empty in a static build; with `M6502_SHARED` defined it exports the function from a DLL or shared object (`M6502_BUILDING` selects `dllexport` on Windows, otherwise `dllimport`). The library is compiled with hidden visibility, so a function without it is not exported.
+
 ### `M6502_DEFAULT_UNSTABLE_MAGIC`
 
 `$EE`. Two undocumented opcodes, `XAA` and `LXA`, mix a chip-dependent constant into their result. This is the value used unless you choose another. No instruction reads it yet.

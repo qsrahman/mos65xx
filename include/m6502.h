@@ -9,6 +9,23 @@
 extern "C" {
 #endif
 
+/*
+ * Marks the public functions. It is empty for a static library. Define M6502_SHARED when using the
+ * library as a DLL or shared object (the CMake target does). M6502_BUILDING is for the library's
+ * own sources.
+ */
+#if defined(M6502_SHARED) && defined(_WIN32)
+#ifdef M6502_BUILDING
+#define M6502_API __declspec(dllexport)
+#else
+#define M6502_API __declspec(dllimport)
+#endif
+#elif defined(M6502_SHARED) && defined(__GNUC__)
+#define M6502_API __attribute__((visibility("default")))
+#else
+#define M6502_API
+#endif
+
 #define M6502_DEFAULT_UNSTABLE_MAGIC UINT8_C(0xEE)
 
 /* API status. On error, output parameters remain unchanged and no tick is consumed. */
@@ -310,16 +327,18 @@ typedef struct {
 } m6502_snapshot_t;
 
 /* bus, cpu are required; config may be null to select defaults. */
-m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus, const m6502_config_t* config);
+M6502_API m6502_error_t m6502_init(m6502_t* cpu, const m6502_bus_t* bus,
+                                   const m6502_config_t* config);
 
 /*
  * Schedule reset; this call performs no bus access. Call it between ticks, not from a bus
  * callback: the tick in progress would overwrite the sequence it sets up.
  */
-m6502_error_t m6502_reset(m6502_t* cpu);
+M6502_API m6502_error_t m6502_reset(m6502_t* cpu);
 
 /* cycle may be null; result is required. */
-m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle, m6502_tick_result_t* result);
+M6502_API m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle,
+                                   m6502_tick_result_t* result);
 
 /*
  * Ticks to the next instruction boundary. A pending reset ends the step when its sequence
@@ -327,10 +346,10 @@ m6502_error_t m6502_tick(m6502_t* cpu, m6502_cycle_info_t* cycle, m6502_tick_res
  * M6502_STEP_JAMMED, and so does a later call, which runs no cycle.
  * May wait indefinitely if RDY holds a read; use m6502_run for a cycle budget.
  */
-m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result);
+M6502_API m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t* result);
 
 /* Runs exactly cycle_budget cycles on success; never overshoots the budget. */
-m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
+M6502_API m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
 
 /*
  * IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. Change them
@@ -338,11 +357,11 @@ m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
  * counts for that cycle rather than the next. NMI acts on the change to asserted, and one made
  * before the seventh cycle of a reset is dropped.
  */
-m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted);
-m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);
-m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready);
-m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted);
-m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
+M6502_API m6502_error_t m6502_set_irq_line(m6502_t* cpu, bool asserted);
+M6502_API m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted);
+M6502_API m6502_error_t m6502_set_rdy_line(m6502_t* cpu, bool ready);
+M6502_API m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted);
+M6502_API m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
 /*
  * Sets the registers where an instruction has ended: the next cycle then fetches an opcode at the
  * new PC. In the middle of an instruction, of an interrupt entry or of reset, or when jammed, it
@@ -350,37 +369,37 @@ m6502_error_t m6502_get_registers(const m6502_t* cpu, m6502_registers_t* out);
  * so P is stored as m6502_get_registers reports it. An interrupt that was already due at the last
  * cycle stays due, whatever I is set to now.
  */
-m6502_error_t m6502_set_registers(m6502_t* cpu, const m6502_registers_t* regs);
-m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out);
-m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out);
-m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out);
+M6502_API m6502_error_t m6502_set_registers(m6502_t* cpu, const m6502_registers_t* regs);
+M6502_API m6502_error_t m6502_get_status(const m6502_t* cpu, uint8_t* out);
+M6502_API m6502_error_t m6502_get_cycle_count(const m6502_t* cpu, uint64_t* out);
+M6502_API m6502_error_t m6502_is_jammed(const m6502_t* cpu, bool* out);
 
 /* Copies the CPU's whole state out, at an instruction boundary or in the middle of one. */
-m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out);
+M6502_API m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out);
 /*
  * Restores a snapshot, or returns M6502_ERROR_INVALID_SNAPSHOT and changes nothing if it holds a
  * state the CPU cannot be in (a step its instruction does not have, status bits that cannot be
  * set, a jam during reset). Whatever it accepts, the CPU then runs safely. The config and bus stay
  * as they were.
  */
-m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot);
+M6502_API m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot);
 /* Whether m6502_set_snapshot would accept it, for checking before anything else is changed. */
-m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot);
+M6502_API m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot);
 
 /*
  * Writes the instruction at address as text, such as "LDA ($10),Y", and its length in bytes.
  * Undocumented opcodes start with '*'. Reads only through peek, never read.
  */
-m6502_error_t m6502_disassemble(const m6502_t* cpu, uint16_t address, char* out, size_t size,
-                                uint8_t* length_out);
+M6502_API m6502_error_t m6502_disassemble(const m6502_t* cpu, uint16_t address, char* out,
+                                          size_t size, uint8_t* length_out);
 
 /* Call after m6502_tick with the cycle it reported. */
-m6502_error_t m6502_get_trace(const m6502_t* cpu, const m6502_cycle_info_t* cycle,
-                              m6502_trace_t* out);
-m6502_error_t m6502_format_trace(const m6502_trace_t* trace, char* out, size_t size);
+M6502_API m6502_error_t m6502_get_trace(const m6502_t* cpu, const m6502_cycle_info_t* cycle,
+                                         m6502_trace_t* out);
+M6502_API m6502_error_t m6502_format_trace(const m6502_trace_t* trace, char* out, size_t size);
 
 /* Returns read-only metadata for every opcode byte. */
-const m6502_opcode_info_t* m6502_get_opcode_info(uint8_t opcode);
+M6502_API const m6502_opcode_info_t* m6502_get_opcode_info(uint8_t opcode);
 
 #ifdef __cplusplus
 }

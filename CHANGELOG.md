@@ -1,0 +1,29 @@
+# Changelog
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the versions follow [Semantic Versioning](https://semver.org/). Within a major version the public API in `include/m6502.h` stays source compatible, and the shared library's soname is its major version.
+
+## [Unreleased]
+
+### Added
+
+- `find_package(mos65xx)` support. `cmake --install` installs the library, `m6502.h`, `m6502.hpp` and the CMake package, and the targets are named `mos65xx::m6502` and `mos65xx::m6502_cpp` both there and under `add_subdirectory`. The install rules exist only when this is the top-level project (`M6502_INSTALL`).
+- Shared library: `-DBUILD_SHARED_LIBS=ON` builds `libm6502.so.1`, `libm6502.1.dylib` or `m6502.dll`, versioned 1.0.0. Every public function carries the new `M6502_API` macro, which is empty in a static build, and all other symbols are hidden.
+- A README quickstart.
+- CI builds shared libraries on Linux, macOS and Windows and an AddressSanitizer and UBSan job, and builds a program against the installed library in every entry.
+
+## [1.0.0] - 2026-12-25
+
+The first release: a cycle-accurate, dependency-free C17 library for the original NMOS 6502.
+
+### Added
+
+- All 256 opcodes: the 151 documented ones, with NMOS decimal mode, and the 105 undocumented ones, including the unstable ones and JAM, with one fixed behavior set by `m6502_config_t.unstable_magic`.
+- Execution one cycle at a time (`m6502_tick`), per instruction (`m6502_step_instruction`) or for an exact cycle budget (`m6502_run`), each cycle with one real bus access.
+- Reset, IRQ, NMI (edge latch, polling latency, vector hijack), RDY stalls and the SO pin.
+- Snapshots of the CPU at any cycle, `m6502_set_registers`, a disassembler and a cycle trace formatter.
+- `m6502_config_t.quiet_held_reads`, for hosts where another device owns the bus while RDY is low, and `decimal_disabled`, for the Ricoh 2A03.
+- `cpp/m6502.hpp`, an optional header-only C++17 wrapper.
+- A flat-memory example, and an offline test suite with opt-in comparisons against SingleStepTests, Klaus Dormann's tests, Tom Seddon's tests, the fake6502 images and the perfect6502 netlist.
+
+[Unreleased]: https://github.com/qsrahman/mos65xx/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/qsrahman/mos65xx/releases/tag/v1.0.0

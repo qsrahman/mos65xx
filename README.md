@@ -84,6 +84,8 @@ From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, r
 
 [examples/flat_memory.c](examples/flat_memory.c) is a small host: it owns the memory and a peripheral, and drives the CPU one cycle at a time.
 
+What each release changes is in [CHANGELOG.md](CHANGELOG.md).
+
 ## Limits
 
 - A cycle that RDY holds repeats its read on the bus, as on the chip, and calls your `read` callback each time. A host where another device owns the bus then, such as a C64's VIC-II, sets `m6502_config_t.quiet_held_reads`: the callback is not called, and the cycle's info reports held with data 0.

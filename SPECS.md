@@ -615,7 +615,7 @@ A compact trace facility is required for development. Keep its implementation in
 
 ## 14. Project layout
 
-Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header) and the optional C++ wrapper `cpp/m6502.hpp`, `src/` (`m6502.c`, `execute.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/` (with `tests/test_cpp.cpp` for the wrapper and `tests/install_consumer/` for the install check CI runs), `cmake/mos65xxConfig.cmake.in` (the install config template), `examples/flat_memory.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md` and `ONBOARDING.md`. `ONBOARDING.md` says what each file holds.
+Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header) and the optional C++ wrapper `cpp/m6502.hpp`, `src/` (`m6502.c`, `execute.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/` (with `tests/test_cpp.cpp` for the wrapper and `tests/install_consumer/` for the install check CI runs), `cmake/mos65xxConfig.cmake.in` (the install config template), `examples/flat_memory.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md`, `ONBOARDING.md` and `CHANGELOG.md`. `ONBOARDING.md` says what each file holds.
 
 The layout rules are intentional:
 
@@ -624,7 +624,7 @@ The layout rules are intentional:
 - Keep only the large declarative opcode table in `src/opcodes.c`; do not create one file per opcode or opcode family.
 - Keep tests in a few cohesive files by subject, as in the layout above, so that none grows past what a reviewer can read. Do not create one test directory or file per opcode or per function; a helper goes in `test_common.c` only when two files use it.
 - The one private header, `src/internal.h`, exists because the split files are separate compilation units. Add nothing to it that only one file uses.
-- Do not create duplicate architecture, instruction-set, and testing documents that restate this specification. The documents are this one, `README.md` (use and build), `PLAN.md` (steps and evidence), `AGENTS.md` (workflow) and `ONBOARDING.md` (the code as it is); add another only for information that belongs in none of them.
+- Do not create duplicate architecture, instruction-set, and testing documents that restate this specification. The documents are this one, `README.md` (use and build), `PLAN.md` (steps and evidence), `AGENTS.md` (workflow), `ONBOARDING.md` (the code as it is) and `CHANGELOG.md` (what each release changes for a user); add another only for information that belongs in none of them.
 
 The source layout may grow when the implementation demonstrates a concrete need. Simplicity is the default; speculative modularity is not a goal.
 

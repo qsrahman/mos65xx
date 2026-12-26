@@ -54,6 +54,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `src/internal.h` | What the CPU files share: status-bit and opcode constants, `current_op` and the shared functions; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
+| `CHANGELOG.md` | What each release changes for a user of the library |
 | `cmake/mos65xxConfig.cmake.in` | The template of the `find_package(mos65xx)` config file that `CMakeLists.txt` installs |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/install_consumer/` | A tiny C and C++ project that CI builds against an installed copy with `find_package(mos65xx)`; not part of the default build |

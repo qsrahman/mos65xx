@@ -123,6 +123,14 @@ CTest also runs the examples. Run them yourself to see each instruction and its 
 ./build/m6502_example_dma
 ```
 
+`m6502_benchmark` reports millions of CPU cycles per second for `m6502_run`, `m6502_tick` and `m6502_step_instruction` on a mixed program; run it from a Release build, and only compare numbers from one machine:
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target m6502_benchmark
+./build-release/m6502_benchmark
+```
+
 For strict warnings (as errors) and sanitizers, use a separate build tree:
 
 ```sh

@@ -6,6 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- `m6502_benchmark`, which times `m6502_run`, `m6502_tick` and `m6502_step_instruction` in millions of cycles per second. It is not a CTest test.
 - `examples/nes_map.h` and `nes_map.c`: the NES CPU address map and the 2A03 config as a copy-and-use helper outside the library, with a CTest-run demo.
 - `examples/dma.c`: a DMA engine that stalls the CPU through RDY, with and without `quiet_held_reads`, run by CTest.
 

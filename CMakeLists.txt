@@ -115,6 +115,16 @@ if(PROJECT_IS_TOP_LEVEL)
             add_test(NAME m6502_example_${example} COMMAND m6502_example_${example})
         endif()
     endforeach()
+
+    # Timing, not a test, so CTest does not run it.
+    add_executable(m6502_benchmark examples/benchmark.c)
+    set_target_properties(m6502_benchmark PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_compile_options(m6502_benchmark PRIVATE ${M6502_WARNING_FLAGS})
+    target_link_libraries(m6502_benchmark PRIVATE m6502)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)

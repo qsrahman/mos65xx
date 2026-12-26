@@ -58,6 +58,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `cmake/mos65xxConfig.cmake.in` | The template of the `find_package(mos65xx)` config file that `CMakeLists.txt` installs |
 | `examples/nes_map.h` | A copy-and-use helper for an NES host: the CPU address map and the 2A03 config |
 | `examples/nes_map.c` | A host that uses it, with RAM, PPU register and PRG ROM decoding |
+| `examples/benchmark.c` | Times `m6502_run`, `m6502_tick` and `m6502_step_instruction` in cycles per second on a mixed program; not a CTest test |
 | `examples/dma.c` | A host whose DMA engine stalls the CPU through RDY, run with and without `quiet_held_reads` |
 | `examples/c64_banking.h` | A copy-and-use helper for a C64 host: the 6510 port at `$00` and `$01` and the memory map its bits select |
 | `examples/c64_banking.c` | A host that uses it, with stand-in ROMs and an I/O area |
@@ -860,6 +861,10 @@ Outside the library, which models the NMOS 6502 only. `m6510_port_t` holds the d
 ### `examples/nes_map.h` and `nes_map.c`: the NES address map
 
 Outside the library. `nes_decode` turns an address into a region (`NES_RAM`, `NES_PPU`, `NES_APU_IO`, `NES_DISABLED`, `NES_CARTRIDGE`, `NES_PRG_RAM`, `NES_PRG_ROM`) and an index: the RAM index is the address masked to 2 KB, the PPU one the register 0 to 7. `nes_cpu_config` returns a config with `decimal_disabled` set. `read_bus` and `write_bus` in the example decode every access with it; the program stores through `$0800`, reads `$1800` and `$3456`, then adds `$19` and `$01` with D set, and `main` checks the RAM mirror, the PPU register and the binary sum `$1A`. What the header documents, and what it leaves out (OAM and DMC DMA, the mapper, the 2A07), is in its comment.
+
+### `examples/benchmark.c`: how fast the CPU runs
+
+`program` loops through zero-page, absolute-indexed and indirect-indexed accesses, a read-modify-write, the stack, a `JSR` and a branch. `run_mode` runs it for at least a budget of cycles in one of four ways (`MODE_RUN`, `MODE_TICK`, `MODE_TICK_INFO`, `MODE_STEP`) and times it with `timespec_get`. `modes_agree` first runs 1,000,003 cycles, a stop inside an instruction, through `m6502_run` and through `m6502_tick` and fails unless the registers and a hash of memory match and the program has run. `main` prints millions of cycles per second and nanoseconds per cycle for each mode. It is not registered with CTest, because a timing result is not a pass or fail.
 
 ### `examples/dma.c`: stalling the CPU through RDY
 

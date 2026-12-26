@@ -200,7 +200,7 @@ The walkthrough below follows the order in which a cycle uses the functions, not
 
 | File | Functions |
 |---|---|
-| `m6502.c` | `m6502_init`, `m6502_validate_cpu`, `m6502_validate_call`, `m6502_reset`, `m6502_normalized_status`, `m6502_read_cycle`, `m6502_write_cycle`, `tick_reset`, `tick_fetch`, `tick_jam`, `poll_interrupts`, `run_cycle`, `apply_so`, and the public `m6502_tick`, `m6502_step_instruction`, `m6502_run`, `m6502_set_irq_line`, `m6502_set_nmi_line`, `m6502_set_rdy_line`, `m6502_set_so_line`, `m6502_get_registers`, `m6502_set_registers`, `m6502_get_status`, `m6502_get_cycle_count`, `m6502_is_jammed` |
+| `m6502.c` | `m6502_init`, `m6502_validate_cpu`, `m6502_validate_call`, `m6502_reset`, `m6502_normalized_status`, `m6502_read_cycle`, `m6502_write_cycle`, `tick_reset`, `tick_fetch`, `tick_jam`, `poll_interrupts`, `run_cycle`, `apply_so`, and the public `m6502_tick`, `m6502_step_instruction`, `m6502_run`, `m6502_run_until`, `m6502_set_irq_line`, `m6502_set_nmi_line`, `m6502_set_rdy_line`, `m6502_set_so_line`, `m6502_get_registers`, `m6502_set_registers`, `m6502_get_status`, `m6502_get_cycle_count`, `m6502_is_jammed` |
 | `execute.c` | `m6502_set_nz`, `compare`, `test_bits`, `add_with_carry`, `decimal_mode`, `add_decimal`, `subtract_with_carry`, `add`, `shift_left`, `shift_right`, `and_rotate`, `m6502_execute_read`, `m6502_store_value`, `m6502_execute_modify`, `m6502_operation_class`, `m6502_execute_implied` |
 | `addressing.c` | `m6502_fetch_operand`, the `tick_` functions of the addressing modes, `tick_access`, `tick_indexed_access`, `masked_address`, `write_masked`, `m6502_tick_implied`, `branch_taken`, `m6502_tick_branch` |
 | `control.c` | `push`, `pull`, `dummy_read`, `stack_dummy_read`, `finish`, `advance`, `pushed_status`, `m6502_tick_push`, `m6502_tick_pull`, `m6502_tick_jump`, `m6502_tick_jsr`, `m6502_tick_return`, `drop_nmi`, `m6502_tick_brk` |
@@ -583,6 +583,10 @@ It has no execution logic of its own. It can loop forever if RDY stays low, so u
 
 Calls `m6502_tick` exactly `budget` times, stopping mid-instruction if necessary; the next call carries on from there. It writes the count only on success. The arguments are checked even when `budget` is 0.
 
+### `m6502_run_until`
+
+`m6502_run` with a test after each cycle. It calls `m6502_tick` with a cycle record, then `stop(context, &cycle, result)`, and returns at the first `true` with that cycle already run and counted. `stopped` tells a stop from an exhausted budget, so a stop on the last cycle of the budget reads as stopped. Both outputs are written only on success, and the arguments are checked even when `budget` is 0. A breakpoint is `cycle->sync && cycle->addr == address`: the opcode fetch has happened, so the instruction is still in progress and the registers are not yet its result.
+
 ### `m6502_set_irq_line`
 
 Stores the IRQ level (`true` = asserted); `poll_interrupts` reads it. Like the other line setters, it is meant to be called between ticks; from a bus callback, the change counts for the cycle in progress.
@@ -685,6 +689,7 @@ Each test defines a bus, wraps it in `Cpu` and checks that the C library's behav
 | `RecordingBus`, `BusWithoutPeek` | A bus that records every access and has `peek`, and one with neither |
 | `the_bus_sees_each_access_with_its_kind` | The reset sequence and a load and a store, each access with its `Access` kind |
 | `tick_step_and_run_count_cycles` | `cycle_count`, `step_instruction` and `run` |
+| `run_until_stops_at_a_breakpoint` | `run_until` with a lambda that stops on an opcode fetch, and with a const callable that never does |
 | `registers_can_be_set_only_between_instructions` | `set_registers` returns `false` in the middle of an instruction and changes nothing |
 | `a_snapshot_restores_the_same_run` | `snapshot` and `restore` mid-instruction give the same run, and an impossible snapshot is refused |
 | `the_input_lines_reach_the_cpu` | `set_irq` enters the handler, and `set_rdy` holds a read |
@@ -710,6 +715,7 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `same_trace` | Helper: two spies recorded identical accesses |
 | `init_nop_machine` | Helper: a CPU about to reset into a run of `NOP`s |
 | `test_run_consumes_exactly_the_budget` | `m6502_run` matches manual ticking |
+| `test_run_until_ends_after_the_stopping_cycle` | `m6502_run_until`: the whole budget when nothing stops, the stopping cycle counted, a stop on the last cycle, and null arguments; `stop_probe_t` and `stop_at_call` are its callback |
 | `test_step_stops_at_boundaries` | `m6502_step_instruction` stops in the right places |
 | `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
 | `immediate_start`, `check_immediate` | Helpers: starting registers, and one immediate instruction with its full trace |

@@ -516,6 +516,47 @@ m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles_out) {
 }
 
 /**
+ * Run cycles until a callback asks to stop or the budget is used up.
+ * @param cpu Pointer to the CPU state.
+ * @param budget The most cycles to run.
+ * @param stop Called after each cycle; returning true ends the run.
+ * @param context Passed to stop.
+ * @param cycles_out Receives the number of cycles run.
+ * @param stopped_out Receives whether stop ended the run.
+ * @return M6502_OK on success, or an error code on failure.
+ */
+m6502_error_t m6502_run_until(m6502_t* cpu, uint64_t budget, m6502_stop_fn stop, void* context,
+                              uint64_t* cycles_out, bool* stopped_out) {
+    m6502_cycle_info_t cycle;
+    m6502_tick_result_t tick;
+    uint64_t i;
+    m6502_error_t error = m6502_validate_call(cpu, cycles_out);
+
+    if (error != M6502_OK) {
+        return error;
+    }
+    if (stop == NULL || stopped_out == NULL) {
+        return M6502_ERROR_NULL_ARGUMENT;
+    }
+
+    for (i = 0; i < budget;) {
+        error = m6502_tick(cpu, &cycle, &tick);
+        if (error != M6502_OK) {
+            return error;
+        }
+        ++i;
+        if (stop(context, &cycle, tick)) {
+            *cycles_out = i;
+            *stopped_out = true;
+            return M6502_OK;
+        }
+    }
+    *cycles_out = budget;
+    *stopped_out = false;
+    return M6502_OK;
+}
+
+/**
  * Set the state of the IRQ (Interrupt Request) line.
  * @param cpu Pointer to the CPU state.
  * @param asserted True if the line is asserted, false otherwise.

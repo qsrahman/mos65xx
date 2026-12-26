@@ -352,6 +352,23 @@ M6502_API m6502_error_t m6502_step_instruction(m6502_t* cpu, m6502_step_result_t
 M6502_API m6502_error_t m6502_run(m6502_t* cpu, uint64_t budget, uint64_t* cycles);
 
 /*
+ * Called after every cycle of m6502_run_until with the cycle's bus access and result. Return true
+ * to end the run. It must not call back into the same CPU.
+ */
+typedef bool (*m6502_stop_fn)(void* context, const m6502_cycle_info_t* cycle,
+                              m6502_tick_result_t result);
+
+/*
+ * Like m6502_run, but calls stop after each cycle and ends the run after the first one for which it
+ * returns true, so a breakpoint or watchpoint is a test on the cycle: cycle->sync with cycle->addr
+ * for an opcode fetch, or cycle->rw and cycle->addr for a bus access. *cycles is the number of
+ * cycles run, including the stopping one, and *stopped says whether stop ended the run or the
+ * budget did. A stop on the last cycle of the budget counts as stopped.
+ */
+M6502_API m6502_error_t m6502_run_until(m6502_t* cpu, uint64_t budget, m6502_stop_fn stop,
+                                        void* context, uint64_t* cycles, bool* stopped);
+
+/*
  * IRQ, NMI, and SO asserted values are active-high abstractions; RDY true means ready. Change them
  * between ticks. A call made from a bus callback is seen by the cycle in progress, so the line then
  * counts for that cycle rather than the next. NMI acts on the change to asserted, and one made

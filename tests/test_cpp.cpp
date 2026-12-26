@@ -117,6 +117,30 @@ bool tick_step_and_run_count_cycles() {
     return true;
 }
 
+bool run_until_stops_at_a_breakpoint() {
+    RecordingBus bus;
+    Cpu<RecordingBus> cpu(bus);
+    int calls = 0;
+
+    bus.load(program_start, {0xA9, 0x2A, 0x8D, 0x00, 0x02, 0xEA});  // LDA #$2A, STA $0200, NOP
+    start(cpu);
+
+    // A breakpoint on the opcode fetch of the STA: the LDA's two cycles, then the fetch.
+    const auto [cycles, stopped] =
+        cpu.run_until(100, [&calls](const m6502_cycle_info_t& cycle, m6502_tick_result_t) {
+            ++calls;
+            return cycle.sync && cycle.addr == program_start + 2;
+        });
+    CHECK(stopped && cycles == 3 && calls == 3);
+    CHECK(cpu.registers().a == 0x2A && bus.memory[0x0200] == 0);
+
+    // A callable that is const, and a run the callable never ends.
+    const auto never = [](const m6502_cycle_info_t&, m6502_tick_result_t) { return false; };
+    const auto rest = cpu.run_until(5, never);
+    CHECK(rest.first == 5 && !rest.second && bus.memory[0x0200] == 0x2A);
+    return true;
+}
+
 bool registers_can_be_set_only_between_instructions() {
     RecordingBus bus;
     Cpu<RecordingBus> cpu(bus);
@@ -228,6 +252,7 @@ int main() {
     const Test tests[] = {
         { the_bus_sees_each_access_with_its_kind, "the_bus_sees_each_access_with_its_kind" },
         { tick_step_and_run_count_cycles, "tick_step_and_run_count_cycles" },
+        { run_until_stops_at_a_breakpoint, "run_until_stops_at_a_breakpoint" },
         { registers_can_be_set_only_between_instructions, "registers_can_be_set_only_between_instructions" },
         { a_snapshot_restores_the_same_run, "a_snapshot_restores_the_same_run" },
         { the_input_lines_reach_the_cpu, "the_input_lines_reach_the_cpu" },

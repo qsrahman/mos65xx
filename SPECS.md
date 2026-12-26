@@ -347,6 +347,8 @@ It must not have a separate instruction-level execution implementation. All memo
 
 Provide `m6502_run` or `m6502_run_cycles` that advances at most the requested number of CPU cycles. It must never overshoot the budget. A budget of zero performs no cycles and reports zero cycles consumed. On success, its required output receives the number of cycles consumed, which equals the budget; JAM cycles remain clocked bus cycles and do not stop the run early. A caller can run exactly N cycles, then clock its peripherals or inspect the trace.
 
+`m6502_run_until` is `m6502_run` with a stop callback that receives each cycle's `m6502_cycle_info_t` and tick result and ends the run after the first cycle for which it returns true. The outputs are the cycles run, including the stopping one, and whether the callback ended the run. It is the same tick loop as `m6502_run` and adds no behavior to the CPU.
+
 ### 8.5 Suggested public API
 
 Exact names may be adjusted during scaffolding only if the semantics remain unchanged. Use the `m6502_` prefix consistently.
@@ -387,6 +389,14 @@ m6502_error_t m6502_run(
     m6502_t *cpu,
     uint64_t cycle_budget,
     uint64_t *cycles_out
+);
+m6502_error_t m6502_run_until(
+    m6502_t *cpu,
+    uint64_t cycle_budget,
+    m6502_stop_fn stop,
+    void *context,
+    uint64_t *cycles_out,
+    bool *stopped_out
 );
 
 m6502_error_t m6502_set_irq_line(m6502_t *cpu, bool asserted);

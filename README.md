@@ -74,7 +74,7 @@ The install rules exist only when this is the top-level project (`-DM6502_INSTAL
 | Task | Functions |
 |---|---|
 | Set up and reset | `m6502_init`, `m6502_reset` |
-| Run | `m6502_tick` for one cycle, `m6502_step_instruction`, `m6502_run` for an exact number of cycles |
+| Run | `m6502_tick` for one cycle, `m6502_step_instruction`, `m6502_run` for an exact number of cycles, `m6502_run_until` for a breakpoint or watchpoint |
 | Drive the input lines | `m6502_set_irq_line`, `m6502_set_nmi_line`, `m6502_set_rdy_line`, `m6502_set_so_line` |
 | Inspect | `m6502_get_registers`, `m6502_set_registers` (between instructions), `m6502_get_status`, `m6502_get_cycle_count`, `m6502_is_jammed` |
 | Save and restore at any cycle | `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot` (the bus, config and memory are yours to save) |

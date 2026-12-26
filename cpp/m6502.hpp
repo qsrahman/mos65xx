@@ -95,6 +95,24 @@ public:
         return cycles;
     }
 
+    /*
+     * Runs up to budget cycles, calling stop(cycle, result) after each and ending at the first
+     * that returns true. Returns the cycles run and whether stop ended the run. stop must not
+     * throw, and it is copied once, so its state lasts for the whole run.
+     */
+    template <class Stop>
+    std::pair<std::uint64_t, bool> run_until(std::uint64_t budget, Stop stop) {
+        std::uint64_t cycles = 0;
+        bool stopped = false;
+        auto thunk = [](void* context, const m6502_cycle_info_t* cycle,
+                        m6502_tick_result_t result) {
+            return (*static_cast<Stop*>(context))(*cycle, result);
+        };
+
+        check(m6502_run_until(&cpu_, budget, thunk, &stop, &cycles, &stopped));
+        return {cycles, stopped};
+    }
+
     /* The input lines; change them between ticks. */
     void set_irq(bool asserted) { check(m6502_set_irq_line(&cpu_, asserted)); }
     void set_nmi(bool asserted) { check(m6502_set_nmi_line(&cpu_, asserted)); }

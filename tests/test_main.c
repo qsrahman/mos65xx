@@ -451,6 +451,78 @@ static bool init_nop_machine(m6502_t* cpu, m6502_test_bus_t* spy, m6502_test_bus
     return true;
 }
 
+typedef struct {
+    uint64_t calls;
+    uint64_t stop_at; /* the call, counting from 1, that returns true */
+    bool saw_sync_at_8001;
+} stop_probe_t;
+
+static bool stop_at_call(void* context, const m6502_cycle_info_t* cycle,
+                         m6502_tick_result_t result) {
+    stop_probe_t* probe = context;
+
+    (void)result;
+    ++probe->calls;
+    if (cycle->sync && cycle->addr == UINT16_C(0x8001)) {
+        probe->saw_sync_at_8001 = true;
+    }
+    return probe->calls == probe->stop_at;
+}
+
+bool test_run_until_ends_after_the_stopping_cycle(void) {
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_t ticked_spy;
+    m6502_test_bus_event_t trace[16];
+    m6502_test_bus_event_t ticked_trace[16];
+    m6502_t cpu;
+    m6502_t ticked;
+    m6502_tick_result_t result;
+    stop_probe_t probe = {0};
+    uint64_t cycles = 99;
+    bool stopped = true;
+    int i;
+
+    /* Never stopping is the same as m6502_run: the whole budget, not stopped, one call a cycle. */
+    CHECK(init_nop_machine(&cpu, &spy, trace, 16));
+    CHECK(m6502_run_until(&cpu, 0, stop_at_call, &probe, &cycles, &stopped) == M6502_OK);
+    CHECK(cycles == 0 && !stopped && probe.calls == 0 && cpu.cycles == 0);
+    CHECK(m6502_run_until(&cpu, 9, stop_at_call, &probe, &cycles, &stopped) == M6502_OK);
+    CHECK(cycles == 9 && !stopped && probe.calls == 9 && cpu.cycles == 9);
+
+    /* The stopping cycle is run and counted, and the next call carries on. The reset takes seven
+       cycles, so the opcode fetch at $8001 is the tenth. */
+    CHECK(init_nop_machine(&cpu, &spy, trace, 16));
+    CHECK(init_nop_machine(&ticked, &ticked_spy, ticked_trace, 16));
+    probe = (stop_probe_t){.stop_at = 4};
+    CHECK(m6502_run_until(&cpu, 100, stop_at_call, &probe, &cycles, &stopped) == M6502_OK);
+    CHECK(cycles == 4 && stopped && probe.calls == 4 && cpu.cycles == 4);
+    probe = (stop_probe_t){.stop_at = 100};
+    CHECK(m6502_run_until(&cpu, 6, stop_at_call, &probe, &cycles, &stopped) == M6502_OK);
+    CHECK(cycles == 6 && !stopped && probe.saw_sync_at_8001 && cpu.cycles == 10);
+    for (i = 0; i < 10; ++i) {
+        CHECK(m6502_tick(&ticked, NULL, &result) == M6502_OK);
+    }
+    CHECK(same_trace(&spy, &ticked_spy) && cpu.step == ticked.step);
+
+    /* Stopping on the last cycle of the budget counts as stopped. */
+    probe = (stop_probe_t){.stop_at = 3};
+    CHECK(m6502_run_until(&cpu, 3, stop_at_call, &probe, &cycles, &stopped) == M6502_OK);
+    CHECK(cycles == 3 && stopped);
+
+    /* Bad arguments change nothing. */
+    cycles = 99;
+    stopped = true;
+    CHECK(m6502_run_until(NULL, 1, stop_at_call, &probe, &cycles, &stopped) ==
+          M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_run_until(&cpu, 1, NULL, &probe, &cycles, &stopped) == M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_run_until(&cpu, 1, stop_at_call, &probe, NULL, &stopped) ==
+          M6502_ERROR_NULL_ARGUMENT);
+    CHECK(m6502_run_until(&cpu, 1, stop_at_call, &probe, &cycles, NULL) ==
+          M6502_ERROR_NULL_ARGUMENT);
+    CHECK(cycles == 99 && stopped);
+    return true;
+}
+
 bool test_run_consumes_exactly_the_budget(void) {
     static m6502_test_bus_t ticked_spy;
     static m6502_test_bus_t run_spy;
@@ -562,6 +634,7 @@ static bool (*const tests[])(void) = {
     test_nop_completes_in_two_cycles,
     test_rdy_holds_the_nop_dummy_read,
     test_run_consumes_exactly_the_budget,
+    test_run_until_ends_after_the_stopping_cycle,
     test_step_stops_at_boundaries,
     test_wrapper_errors_leave_outputs,
     test_immediate_loads,

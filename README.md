@@ -8,12 +8,21 @@ Real chips do not agree on the unstable opcodes. This library gives them one fix
 
 ## Use
 
-Link the `m6502` target and include [m6502.h](include/m6502.h), which documents every function and works from C++ too:
+Link the library and include [m6502.h](include/m6502.h), which documents every function and works from C++ too. As a subdirectory (or with `FetchContent`):
 
 ```cmake
 add_subdirectory(mos65xx)
-target_link_libraries(your_program PRIVATE m6502)
+target_link_libraries(your_program PRIVATE mos65xx::m6502)
 ```
+
+Or install it and find it. `cmake --install build --prefix <dir>` installs `libm6502.a`, `m6502.h`, `m6502.hpp` and the CMake package, and a project that has `<dir>` on its `CMAKE_PREFIX_PATH` uses the same target name:
+
+```cmake
+find_package(mos65xx 1 REQUIRED)
+target_link_libraries(your_program PRIVATE mos65xx::m6502)
+```
+
+The install rules exist only when this is the top-level project (`-DM6502_INSTALL=ON` forces them). `m6502` still names the target when the library is added as a subdirectory.
 
 | Task | Functions |
 |---|---|
@@ -24,7 +33,7 @@ target_link_libraries(your_program PRIVATE m6502)
 | Save and restore at any cycle | `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot` (the bus, config and memory are yours to save) |
 | Debug | `m6502_disassemble` (needs the `peek` callback), `m6502_get_trace`, `m6502_format_trace`, `m6502_get_opcode_info` |
 
-From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, reached by linking `m6502_cpp` instead of `m6502`: `mos65xx::Cpu<Bus>` takes any type with `read(address, Access)` and `write(address, value, Access)` (and optionally `peek(address)`), and forwards each call to the C API above, with the checks asserted. It adds no behavior and nothing in the library includes it. `raw()` returns the `m6502_t` for anything it does not wrap.
+From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, reached by linking `mos65xx::m6502_cpp` (or `m6502_cpp`) instead of `mos65xx::m6502`: `mos65xx::Cpu<Bus>` takes any type with `read(address, Access)` and `write(address, value, Access)` (and optionally `peek(address)`), and forwards each call to the C API above, with the checks asserted. It adds no behavior and nothing in the library includes it. `raw()` returns the `m6502_t` for anything it does not wrap.
 
 [examples/flat_memory.c](examples/flat_memory.c) is a small host: it owns the memory and a peripheral, and drives the CPU one cycle at a time.
 

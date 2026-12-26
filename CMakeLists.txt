@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.21)
 
 project(mos65xx VERSION 1.0.0 LANGUAGES C)
 
+include(GNUInstallDirs)
+
 # A project that embeds the library with add_subdirectory gets neither its tests nor CTest.
 if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
@@ -9,6 +11,7 @@ endif()
 
 option(M6502_STRICT_WARNINGS "Treat warnings as errors and enable extra diagnostics" OFF)
 option(M6502_SANITIZE "Build with AddressSanitizer (plus UBSan on GCC/Clang)" OFF)
+option(M6502_INSTALL "Generate the install rules and find_package(mos65xx) support" ${PROJECT_IS_TOP_LEVEL})
 set(M6502_SINGLESTEP_DIR "" CACHE PATH "SingleStepTests 65x02 6502/v1 directory; empty skips it")
 
 set(M6502_PERFECT6502_DIR "" CACHE PATH "perfect6502 checkout; empty skips the netlist comparison")
@@ -38,13 +41,41 @@ set_target_properties(m6502 PROPERTIES
     C_EXTENSIONS OFF
 )
 target_compile_features(m6502 PUBLIC c_std_17)
-target_include_directories(m6502 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(m6502 PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 
 # The optional C++ wrapper cpp/m6502.hpp, header only. It is kept out of include/ so that a build
 # that takes that directory as a C module does not see it.
 add_library(m6502_cpp INTERFACE)
-target_include_directories(m6502_cpp INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/cpp")
+target_include_directories(m6502_cpp INTERFACE
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/cpp>"
+    "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_link_libraries(m6502_cpp INTERFACE m6502)
+
+# The same names whether the library is added with add_subdirectory or found with find_package.
+add_library(mos65xx::m6502 ALIAS m6502)
+add_library(mos65xx::m6502_cpp ALIAS m6502_cpp)
+set_target_properties(m6502 PROPERTIES EXPORT_NAME m6502)
+set_target_properties(m6502_cpp PROPERTIES EXPORT_NAME m6502_cpp)
+
+if(M6502_INSTALL)
+    include(CMakePackageConfigHelpers)
+    set(M6502_CMAKE_DIR "${CMAKE_INSTALL_LIBDIR}/cmake/mos65xx")
+
+    install(TARGETS m6502 m6502_cpp EXPORT mos65xxTargets
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+    install(FILES include/m6502.h cpp/m6502.hpp DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
+    install(EXPORT mos65xxTargets NAMESPACE mos65xx:: DESTINATION "${M6502_CMAKE_DIR}")
+
+    configure_package_config_file(cmake/mos65xxConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/mos65xxConfig.cmake" INSTALL_DESTINATION "${M6502_CMAKE_DIR}")
+    write_basic_package_version_file("${CMAKE_CURRENT_BINARY_DIR}/mos65xxConfigVersion.cmake"
+        COMPATIBILITY SameMajorVersion ARCH_INDEPENDENT)
+    install(FILES "${CMAKE_CURRENT_BINARY_DIR}/mos65xxConfig.cmake"
+                  "${CMAKE_CURRENT_BINARY_DIR}/mos65xxConfigVersion.cmake"
+            DESTINATION "${M6502_CMAKE_DIR}")
+endif()
 target_compile_options(m6502 PRIVATE ${M6502_WARNING_FLAGS})
 # PUBLIC so that anything linking the library is instrumented and links the runtime.
 if(M6502_SANITIZE)

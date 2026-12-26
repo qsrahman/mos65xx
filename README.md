@@ -86,7 +86,11 @@ From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, r
 
 [examples/devices.c](examples/devices.c) adds what a real machine has: a timer that raises IRQ until the program acknowledges it, a periodic NMI, and a console register on the bus. It shows how to clock devices once per CPU cycle and how to drive the IRQ level and the NMI edge.
 
-[examples/c64_banking.h](examples/c64_banking.h) is a copy-and-use helper for a C64 host: the 6510's on-chip I/O port at `$00` and `$01`, and the C64 memory map that its LORAM, HIRAM and CHAREN bits select. [examples/c64_banking.c](examples/c64_banking.c) uses it with a stand-in BASIC ROM and I/O area. The library itself models the NMOS 6502 only, so none of this is in it; the header lists which of its behaviors come from the C64-Wiki pages and which are choices made here (what `$01` reads for input pins, the reset values, and that a write to ROM reaches the RAM beneath it).
+[examples/c64_banking.h](examples/c64_banking.h) is a copy-and-use helper for a C64 host: the 6510's on-chip I/O port at `$00` and `$01`, and the C64 memory map that its LORAM, HIRAM and CHAREN bits select. [examples/c64_banking.c](examples/c64_banking.c) uses it with a stand-in BASIC ROM and I/O area. The library itself models the NMOS 6502 only, so none of this is in it; the header lists which of its behaviors the C64-Wiki and C64 OS pages document and which are choices made here (what an output bit of `$01` reads back, the reset values, which the two sources give differently, and `$00` and bits 6 and 7).
+
+[examples/nes_map.h](examples/nes_map.h) is the same kind of helper for an NES host: the CPU address map, with the 2 KB of RAM and the PPU registers mirrored, and the 2A03's missing decimal mode as an `m6502_config_t`. [examples/nes_map.c](examples/nes_map.c) uses it and shows decimal mode having no effect.
+
+[examples/dma.c](examples/dma.c) shows a DMA engine taking the bus: the host pulls RDY low, the CPU stops at its next read, the engine copies 256 bytes, and the host lets go. It runs with and without `quiet_held_reads` to show what the CPU's held reads do to a bus that another device owns.
 
 What each release changes is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -115,6 +119,8 @@ CTest also runs the examples. Run them yourself to see each instruction and its 
 ./build/m6502_example_flat_memory
 ./build/m6502_example_devices
 ./build/m6502_example_c64_banking
+./build/m6502_example_nes_map
+./build/m6502_example_dma
 ```
 
 For strict warnings (as errors) and sanitizers, use a separate build tree:

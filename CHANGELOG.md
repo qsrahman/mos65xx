@@ -4,6 +4,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- `examples/nes_map.h` and `nes_map.c`: the NES CPU address map and the 2A03 config as a copy-and-use helper outside the library, with a CTest-run demo.
+- `examples/dma.c`: a DMA engine that stalls the CPU through RDY, with and without `quiet_held_reads`, run by CTest.
+
+### Changed
+
+- The C64 helper's header now separates what the C64-Wiki and C64 OS pages document (an input reads its pin, the banking lines and the cassette sense line have pull-ups, a write to ROM reaches the RAM beneath) from what it chooses (what an output bit reads back, the reset values, `$00` and bits 6 and 7).
+
 ## [1.2.0] - 2026-12-26
 
 ### Added

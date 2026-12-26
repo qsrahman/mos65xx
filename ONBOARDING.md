@@ -56,6 +56,9 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `CHANGELOG.md` | What each release changes for a user of the library |
 | `cmake/mos65xxConfig.cmake.in` | The template of the `find_package(mos65xx)` config file that `CMakeLists.txt` installs |
+| `examples/nes_map.h` | A copy-and-use helper for an NES host: the CPU address map and the 2A03 config |
+| `examples/nes_map.c` | A host that uses it, with RAM, PPU register and PRG ROM decoding |
+| `examples/dma.c` | A host whose DMA engine stalls the CPU through RDY, run with and without `quiet_held_reads` |
 | `examples/c64_banking.h` | A copy-and-use helper for a C64 host: the 6510 port at `$00` and `$01` and the memory map its bits select |
 | `examples/c64_banking.c` | A host that uses it, with stand-in ROMs and an I/O area |
 | `examples/devices.c` | A second host: a timer that raises IRQ, a periodic NMI and a console register, with the program and handlers in machine code |
@@ -853,6 +856,14 @@ Built always, run only with `M6502_KLAUS_DIR`. Each program is a 64 KB image tha
 ### `examples/c64_banking.h` and `c64_banking.c`: the 6510 port and C64 banking
 
 Outside the library, which models the NMOS 6502 only. `m6510_port_t` holds the direction register, the output latch and `pins`, the levels the machine drives. `m6510_port_levels` gives `(data & ddr) | (pins & ~ddr)`, which `m6510_port_read` returns for `$01` and `c64_zone` uses to say what a read of an address sees: RAM, BASIC ROM, KERNAL ROM, character ROM or I/O. The header's comment separates what the C64-Wiki pages give (the registers, the bit meanings, the mode table) from what is chosen (the read rule, the reset values, writes under ROM). `machine_t` in the example holds RAM and the three stand-in ROMs; `read_bus` and `write_bus` try the port first, then ask `c64_zone`. `mode_table_matches` checks all eight combinations against the wiki's table, and `main_program`'s bytes read `$A000` with BASIC in, write RAM under it, switch it out and read the RAM, then switch I/O in and read `$01` back.
+
+### `examples/nes_map.h` and `nes_map.c`: the NES address map
+
+Outside the library. `nes_decode` turns an address into a region (`NES_RAM`, `NES_PPU`, `NES_APU_IO`, `NES_DISABLED`, `NES_CARTRIDGE`, `NES_PRG_RAM`, `NES_PRG_ROM`) and an index: the RAM index is the address masked to 2 KB, the PPU one the register 0 to 7. `nes_cpu_config` returns a config with `decimal_disabled` set. `read_bus` and `write_bus` in the example decode every access with it; the program stores through `$0800`, reads `$1800` and `$3456`, then adds `$19` and `$01` with D set, and `main` checks the RAM mirror, the PPU register and the binary sum `$1A`. What the header documents, and what it leaves out (OAM and DMC DMA, the mapper, the 2A07), is in its comment.
+
+### `examples/dma.c`: stalling the CPU through RDY
+
+`program` stores to `$D000`, which `write_bus` takes as the DMA start, then runs `LDA #$77` and `STA $0400`. `run` ticks the CPU one cycle at a time; after the write it calls `m6502_set_rdy_line(false)`, and every cycle whose `cycle.held` is set belongs to the engine: `dma_cycle` spends the first as the halted cycle and then alternates a read into `latch` and a write into `destination`. After 513 held cycles it sets RDY again. `run` checks the copy, that the stall is 513 cycles, and that the marker store comes `513 + 6` cycles after the DMA start, so the CPU lost exactly the DMA. `main` runs it twice: by default the CPU's repeated read reaches `read_bus` on each held cycle (513 calls), and with `quiet_held_reads` it never does. A real NES takes 513 or 514 cycles, because of an alignment cycle that this does not model.
 
 ### `tests/test_perfect6502.c`: the netlist comparison
 

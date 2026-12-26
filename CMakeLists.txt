@@ -102,17 +102,19 @@ if(PROJECT_IS_TOP_LEVEL)
     if(MSVC)
         add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
     endif()
-    add_executable(m6502_example_flat_memory examples/flat_memory.c)
-    set_target_properties(m6502_example_flat_memory PROPERTIES
-        C_STANDARD 17
-        C_STANDARD_REQUIRED ON
-        C_EXTENSIONS OFF
-    )
-    target_compile_options(m6502_example_flat_memory PRIVATE ${M6502_WARNING_FLAGS})
-    target_link_libraries(m6502_example_flat_memory PRIVATE m6502)
-    if(BUILD_TESTING)
-        add_test(NAME m6502_example_flat_memory COMMAND m6502_example_flat_memory)
-    endif()
+    foreach(example flat_memory devices)
+        add_executable(m6502_example_${example} examples/${example}.c)
+        set_target_properties(m6502_example_${example} PROPERTIES
+            C_STANDARD 17
+            C_STANDARD_REQUIRED ON
+            C_EXTENSIONS OFF
+        )
+        target_compile_options(m6502_example_${example} PRIVATE ${M6502_WARNING_FLAGS})
+        target_link_libraries(m6502_example_${example} PRIVATE m6502)
+        if(BUILD_TESTING)
+            add_test(NAME m6502_example_${example} COMMAND m6502_example_${example})
+        endif()
+    endforeach()
 endif()
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)

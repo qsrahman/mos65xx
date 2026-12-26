@@ -84,6 +84,8 @@ From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, r
 
 [examples/flat_memory.c](examples/flat_memory.c) is a small host: it owns the memory and a peripheral, and drives the CPU one cycle at a time.
 
+[examples/devices.c](examples/devices.c) adds what a real machine has: a timer that raises IRQ until the program acknowledges it, a periodic NMI, and a console register on the bus. It shows how to clock devices once per CPU cycle and how to drive the IRQ level and the NMI edge.
+
 What each release changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Limits
@@ -105,10 +107,11 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-CTest also runs the example. Run it yourself to see each instruction and its cycle:
+CTest also runs the examples. Run them yourself to see each instruction and its cycle, and each interrupt:
 
 ```sh
 ./build/m6502_example_flat_memory
+./build/m6502_example_devices
 ```
 
 For strict warnings (as errors) and sanitizers, use a separate build tree:

@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - `m6502_run_until`: `m6502_run` with a callback that sees every cycle and can end the run, for breakpoints and watchpoints. `Cpu::run_until` in the C++ wrapper takes a lambda.
+- `examples/devices.c`, a host with a timer IRQ, a periodic NMI and a console register, run by CTest.
 
 ## [1.1.0] - 2026-12-26
 

@@ -98,6 +98,10 @@ if(M6502_SANITIZE)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
+    # The examples and tests use sscanf and fopen, which MSVC deprecates; the library uses neither.
+    if(MSVC)
+        add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
+    endif()
     add_executable(m6502_example_flat_memory examples/flat_memory.c)
     set_target_properties(m6502_example_flat_memory PROPERTIES
         C_STANDARD 17

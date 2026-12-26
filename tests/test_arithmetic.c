@@ -199,7 +199,7 @@ bool test_decimal_arithmetic_exhaustively(void) {
         CHECK(run_immediate(&cpu, &spy, 0x69, a, m, 0x2CU | carry));
         CHECK(cpu.regs.a == (sum & 0xFF));
         CHECK((cpu.regs.p & 0xC0U) == nv);
-        CHECK((cpu.regs.p & 0x01U) == (sum >= 0x100));
+        CHECK((cpu.regs.p & 0x01U) == (unsigned)(sum >= 0x100));
         CHECK((cpu.regs.p & 0x02U) == (binary_adc & 0x02U));
 
         low = (int)(a & 0x0FU) - (int)(m & 0x0FU) + (int)carry - 1;

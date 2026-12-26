@@ -47,6 +47,12 @@ static uint8_t peek_memory(void* context, uint16_t address) {
     return machine->memory[address];
 }
 
+/* Stores a little-endian address at a vector. */
+static void set_vector(machine_t* machine, uint16_t vector, uint16_t target) {
+    machine->memory[vector] = (uint8_t)(target & 0xFFU);
+    machine->memory[vector + 1U] = (uint8_t)(target >> 8);
+}
+
 int main(void) {
     static machine_t machine;
     const m6502_bus_t bus = {
@@ -56,8 +62,7 @@ int main(void) {
     uint64_t cycles = 0;
 
     memcpy(&machine.memory[PROGRAM], program, sizeof program);
-    machine.memory[0xFFFC] = (uint8_t)PROGRAM;
-    machine.memory[0xFFFD] = (uint8_t)(PROGRAM >> 8);
+    set_vector(&machine, 0xFFFC, PROGRAM);
     if (m6502_init(&cpu, &bus, NULL) != M6502_OK || m6502_reset(&cpu) != M6502_OK) {
         fputs("cannot start the CPU\n", stderr);
         return EXIT_FAILURE;

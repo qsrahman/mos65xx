@@ -186,6 +186,9 @@ static bool disassembles(m6502_test_bus_t* spy, const m6502_t* cpu, uint16_t add
                 "disassembly of $%02X at $%04X: want \"%s\" (%u bytes), got \"%s\" (%u), error %d\n",
                 (unsigned)bytes[0], (unsigned)address, want, (unsigned)length, text, (unsigned)got,
                 (int)error);
+        fprintf(stderr, "memory $FFFF=%02X $0000=%02X $0001=%02X peek $0000=%02X $0001=%02X\n",
+                (unsigned)spy->memory[0xFFFF], (unsigned)spy->memory[0], (unsigned)spy->memory[1],
+                (unsigned)cpu->bus.peek(cpu->bus.context, 0), (unsigned)cpu->bus.peek(cpu->bus.context, 1));
         return false;
     }
     return true;

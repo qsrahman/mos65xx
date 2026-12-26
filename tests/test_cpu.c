@@ -172,16 +172,20 @@ bool test_opcode_table(void) {
 /* Disassembles bytes placed at address and compares the text and the length. */
 static bool disassembles(m6502_test_bus_t* spy, const m6502_t* cpu, uint16_t address,
                          const uint8_t* bytes, uint8_t length, const char* want) {
-    char text[M6502_DISASSEMBLY_SIZE];
+    char text[M6502_DISASSEMBLY_SIZE] = "";
     uint8_t got = 0;
     uint8_t i;
+    m6502_error_t error;
 
     for (i = 0; i < length; ++i) {
         spy->memory[(uint16_t)(address + i)] = bytes[i];
     }
-    if (m6502_disassemble(cpu, address, text, sizeof text, &got) != M6502_OK || got != length ||
-        strcmp(text, want) != 0) {
-        fprintf(stderr, "disassembly of $%02X: want \"%s\"\n", (unsigned)bytes[0], want);
+    error = m6502_disassemble(cpu, address, text, sizeof text, &got);
+    if (error != M6502_OK || got != length || strcmp(text, want) != 0) {
+        fprintf(stderr,
+                "disassembly of $%02X at $%04X: want \"%s\" (%u bytes), got \"%s\" (%u), error %d\n",
+                (unsigned)bytes[0], (unsigned)address, want, (unsigned)length, text, (unsigned)got,
+                (int)error);
         return false;
     }
     return true;

@@ -56,6 +56,8 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `CHANGELOG.md` | What each release changes for a user of the library |
 | `cmake/mos65xxConfig.cmake.in` | The template of the `find_package(mos65xx)` config file that `CMakeLists.txt` installs |
+| `examples/c64_banking.h` | A copy-and-use helper for a C64 host: the 6510 port at `$00` and `$01` and the memory map its bits select |
+| `examples/c64_banking.c` | A host that uses it, with stand-in ROMs and an I/O area |
 | `examples/devices.c` | A second host: a timer that raises IRQ, a periodic NMI and a console register, with the program and handlers in machine code |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/install_consumer/` | A tiny C and C++ project that CI builds against an installed copy with `find_package(mos65xx)`; not part of the default build |
@@ -847,6 +849,10 @@ Built always, run only with `M6502_KLAUS_DIR`. Each program is a 64 KB image tha
 ### `examples/devices.c`: devices, IRQ and NMI
 
 `machine_t` holds the memory, and `irq_acknowledged`, which `write_bus` sets when the program writes `$D000`; writes to `$D001` print a character. The program in `main_program` waits for three NMIs and prints `OK`; `irq_handler` acknowledges the timer and counts the interrupt, and `nmi_handler` counts the NMI. `main` clocks the devices after each `m6502_tick`: every 100th cycle it asserts the IRQ line, which stays asserted until the acknowledged write has been seen and `m6502_set_irq_line(false)` is called between ticks; every 500th it asserts NMI for one cycle and releases it on the next, because the CPU reacts to the edge. It prints the cycle at which each handler's first instruction is fetched, and fails if the NMI count is not 3 or the program's IRQ count differs from the number of acknowledgements the bus saw.
+
+### `examples/c64_banking.h` and `c64_banking.c`: the 6510 port and C64 banking
+
+Outside the library, which models the NMOS 6502 only. `m6510_port_t` holds the direction register, the output latch and `pins`, the levels the machine drives. `m6510_port_levels` gives `(data & ddr) | (pins & ~ddr)`, which `m6510_port_read` returns for `$01` and `c64_zone` uses to say what a read of an address sees: RAM, BASIC ROM, KERNAL ROM, character ROM or I/O. The header's comment separates what the C64-Wiki pages give (the registers, the bit meanings, the mode table) from what is chosen (the read rule, the reset values, writes under ROM). `machine_t` in the example holds RAM and the three stand-in ROMs; `read_bus` and `write_bus` try the port first, then ask `c64_zone`. `mode_table_matches` checks all eight combinations against the wiki's table, and `main_program`'s bytes read `$A000` with BASIC in, write RAM under it, switch it out and read the RAM, then switch I/O in and read `$01` back.
 
 ### `tests/test_perfect6502.c`: the netlist comparison
 

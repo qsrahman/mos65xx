@@ -625,7 +625,7 @@ A compact trace facility is required for development. Keep its implementation in
 
 ## 14. Project layout
 
-Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header) and the optional C++ wrapper `cpp/m6502.hpp`, `src/` (`m6502.c`, `execute.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/` (with `tests/test_cpp.cpp` for the wrapper and `tests/install_consumer/` for the install check CI runs), `cmake/mos65xxConfig.cmake.in` (the install config template), `examples/flat_memory.c`, `examples/devices.c` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md`, `ONBOARDING.md` and `CHANGELOG.md`. `ONBOARDING.md` says what each file holds.
+Use a deliberately small layout. Do not create directories or files for components that do not yet exist. The sources are `include/m6502.h` (the one public header) and the optional C++ wrapper `cpp/m6502.hpp`, `src/` (`m6502.c`, `execute.c`, `addressing.c`, `control.c`, `snapshot.c`, `debug.c`, `opcodes.c` and the private `internal.h`), `tests/` (with `tests/test_cpp.cpp` for the wrapper and `tests/install_consumer/` for the install check CI runs), `cmake/mos65xxConfig.cmake.in` (the install config template), `examples/flat_memory.c`, `examples/devices.c`, `examples/c64_banking.c` with its header `examples/c64_banking.h` and the top-level `CMakeLists.txt`, `README.md`, `SPECS.md`, `PLAN.md`, `AGENTS.md`, `ONBOARDING.md` and `CHANGELOG.md`. `ONBOARDING.md` says what each file holds.
 
 The layout rules are intentional:
 

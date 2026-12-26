@@ -86,6 +86,8 @@ From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, r
 
 [examples/devices.c](examples/devices.c) adds what a real machine has: a timer that raises IRQ until the program acknowledges it, a periodic NMI, and a console register on the bus. It shows how to clock devices once per CPU cycle and how to drive the IRQ level and the NMI edge.
 
+[examples/c64_banking.h](examples/c64_banking.h) is a copy-and-use helper for a C64 host: the 6510's on-chip I/O port at `$00` and `$01`, and the C64 memory map that its LORAM, HIRAM and CHAREN bits select. [examples/c64_banking.c](examples/c64_banking.c) uses it with a stand-in BASIC ROM and I/O area. The library itself models the NMOS 6502 only, so none of this is in it; the header lists which of its behaviors come from the C64-Wiki pages and which are choices made here (what `$01` reads for input pins, the reset values, and that a write to ROM reaches the RAM beneath it).
+
 What each release changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Limits
@@ -112,6 +114,7 @@ CTest also runs the examples. Run them yourself to see each instruction and its 
 ```sh
 ./build/m6502_example_flat_memory
 ./build/m6502_example_devices
+./build/m6502_example_c64_banking
 ```
 
 For strict warnings (as errors) and sanitizers, use a separate build tree:

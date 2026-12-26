@@ -8,6 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - `m6502_run_until`: `m6502_run` with a callback that sees every cycle and can end the run, for breakpoints and watchpoints. `Cpu::run_until` in the C++ wrapper takes a lambda.
 - `examples/devices.c`, a host with a timer IRQ, a periodic NMI and a console register, run by CTest.
+- `examples/c64_banking.h` and `c64_banking.c`: the 6510 I/O port and the C64 memory banking it selects, as a copy-and-use helper outside the library, with a CTest-run demo. The header says which behaviors are documented and which are chosen.
 
 ## [1.1.0] - 2026-12-26
 

@@ -75,7 +75,11 @@ static void add_with_carry(m6502_t* cpu, uint8_t value) {
     m6502_set_nz(cpu, cpu->regs.a);
 }
 
-/** Whether ADC, SBC and ARR work in decimal: D is set, and the chip has decimal mode. */
+/** 
+ * Whether ADC, SBC and ARR work in decimal: D is set, and the chip has decimal mode.
+ * @param cpu Pointer to the CPU state.
+ * @return true if decimal mode is active, false otherwise.
+ */
 static bool decimal_mode(const m6502_t* cpu) {
     return (cpu->regs.p & P_D) != 0 && !cpu->config.decimal_disabled;
 }
@@ -201,7 +205,7 @@ static void and_rotate(m6502_t* cpu, uint8_t value) {
     uint8_t p = (uint8_t)(cpu->regs.p & ~(P_C | P_V));
 
     if (!decimal_mode(cpu)) {
-        p |= (uint8_t)((result >> 6) & 0x01U);                      /* C is bit 6 */
+        p |= (uint8_t)((result >> 6) & 0x01U);                    /* C is bit 6 */
         p |= (uint8_t)((result ^ ((unsigned)result << 1)) & P_V); /* V is bit 6 xor bit 5 */
     } else {
         /* Decimal mode corrects each digit by looking at the value before the rotate. */

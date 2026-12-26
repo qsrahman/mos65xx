@@ -174,19 +174,24 @@ static bool disassembles(m6502_test_bus_t* spy, const m6502_t* cpu, uint16_t add
                          const uint8_t* bytes, uint8_t length, const char* want) {
     char text[M6502_DISASSEMBLY_SIZE] = "";
     uint8_t got = 0;
-    uint8_t i;
-    uint16_t at = address;
     m6502_error_t error;
 
-    /* The 16-bit increment wraps $FFFF to $0000, which the operand of the last case relies on. */
-    for (i = 0; i < length; ++i, ++at) {
-        spy->memory[at] = bytes[i];
+    /* The address wraps from $FFFF to $0000, which the operand of the last case relies on. */
+    spy->memory[address] = bytes[0];
+    if (length > 1) {
+        spy->memory[(uint16_t)(address + 1U)] = bytes[1];
+    }
+    if (length > 2) {
+        spy->memory[(uint16_t)(address + 2U)] = bytes[2];
     }
     error = m6502_disassemble(cpu, address, text, sizeof text, &got);
     if (error != M6502_OK || got != length || strcmp(text, want) != 0) {
         fprintf(stderr, "disassembly of $%02X at $%04X: want \"%s\" (%u), got \"%s\" (%u, %d)\n",
                 (unsigned)bytes[0], (unsigned)address, want, (unsigned)length, text, (unsigned)got,
                 (int)error);
+        fprintf(stderr, "bytes %02X %02X %02X, memory $0000=%02X $0001=%02X\n", (unsigned)bytes[0],
+                (unsigned)bytes[1], (unsigned)bytes[2], (unsigned)spy->memory[0],
+                (unsigned)spy->memory[1]);
         return false;
     }
     return true;

@@ -4,10 +4,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-26
+
 ### Added
 
 - `find_package(mos65xx)` support. `cmake --install` installs the library, `m6502.h`, `m6502.hpp` and the CMake package, and the targets are named `mos65xx::m6502` and `mos65xx::m6502_cpp` both there and under `add_subdirectory`. The install rules exist only when this is the top-level project (`M6502_INSTALL`).
-- Shared library: `-DBUILD_SHARED_LIBS=ON` builds `libm6502.so.1`, `libm6502.1.dylib` or `m6502.dll`, versioned 1.0.0. Every public function carries the new `M6502_API` macro, which is empty in a static build, and all other symbols are hidden.
+- Shared library: `-DBUILD_SHARED_LIBS=ON` builds `libm6502.so.1`, `libm6502.1.dylib` or `m6502.dll`, versioned 1.1.0. Every public function carries the new `M6502_API` macro, which is empty in a static build, and all other symbols are hidden.
 - A README quickstart.
 - CI builds shared libraries on Linux, macOS and Windows and an AddressSanitizer and UBSan job, and builds a program against the installed library in every entry.
 
@@ -25,5 +27,6 @@ The first release: a cycle-accurate, dependency-free C17 library for the origina
 - `cpp/m6502.hpp`, an optional header-only C++17 wrapper.
 - A flat-memory example, and an offline test suite with opt-in comparisons against SingleStepTests, Klaus Dormann's tests, Tom Seddon's tests, the fake6502 images and the perfect6502 netlist.
 
-[Unreleased]: https://github.com/qsrahman/mos65xx/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/qsrahman/mos65xx/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/qsrahman/mos65xx/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/qsrahman/mos65xx/releases/tag/v1.0.0

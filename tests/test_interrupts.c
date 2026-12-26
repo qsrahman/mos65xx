@@ -310,7 +310,7 @@ bool test_so_edge_only_and_no_extra_cycle(void) {
     CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
     CHECK((cpu.regs.p & 0x40U) != 0 && spy.trace_count == 1);
     /* Staying asserted and being released set nothing. */
-    cpu.regs.p &= (uint8_t)~0x40U;
+    cpu.regs.p = (uint8_t)(cpu.regs.p & ~0x40U);
     CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);
     CHECK(m6502_set_so_line(&cpu, false) == M6502_OK);
     CHECK(m6502_tick(&cpu, NULL, &result) == M6502_OK);

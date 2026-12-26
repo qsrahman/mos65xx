@@ -110,10 +110,10 @@ m6502_error_t m6502_disassemble(const m6502_t* cpu, uint16_t address, char* out,
             (void)snprintf(operand, sizeof operand, " ($%04X)", word);
             break;
         case M6502_ADDRESSING_INDEXED_INDIRECT:
-            (void)snprintf(operand, sizeof operand, " ($%02X,X)", word);
+            (void)snprintf(operand, sizeof operand, " ($%02X,X)", word & 0xFFU);
             break;
         case M6502_ADDRESSING_INDIRECT_INDEXED:
-            (void)snprintf(operand, sizeof operand, " ($%02X),Y", word);
+            (void)snprintf(operand, sizeof operand, " ($%02X),Y", word & 0xFFU);
             break;
     }
 

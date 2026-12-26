@@ -475,25 +475,25 @@ void m6502_execute_implied(m6502_t* cpu) {
             m6502_set_nz(cpu, --regs->y);
             break;
         case M6502_OP_CLC:
-            regs->p &= (uint8_t)~P_C;
+            regs->p = (uint8_t)(regs->p & ~P_C);
             break;
         case M6502_OP_SEC:
             regs->p |= P_C;
             break;
         case M6502_OP_CLI:
-            regs->p &= (uint8_t)~P_I;
+            regs->p = (uint8_t)(regs->p & ~P_I);
             break;
         case M6502_OP_SEI:
             regs->p |= P_I;
             break;
         case M6502_OP_CLD:
-            regs->p &= (uint8_t)~P_D;
+            regs->p = (uint8_t)(regs->p & ~P_D);
             break;
         case M6502_OP_SED:
             regs->p |= P_D;
             break;
         case M6502_OP_CLV:
-            regs->p &= (uint8_t)~P_V;
+            regs->p = (uint8_t)(regs->p & ~P_V);
             break;
         default:
             break; /* NOP */

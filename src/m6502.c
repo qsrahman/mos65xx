@@ -103,7 +103,7 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
  *     pushed copies.
  */
 uint8_t m6502_normalized_status(uint8_t status) {
-    return (uint8_t)((status | P_U) & (uint8_t)~P_B);
+    return (uint8_t)((status | P_U) & ~P_B);
 }
 
 /**

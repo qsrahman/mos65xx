@@ -252,14 +252,14 @@ typedef struct {
     m6502_config_t config;
     m6502_registers_t regs;
     uint64_t cycles;  // Total number of cycles executed.
-    /* addr, base and data carry values from one tick to the next.
+    /* work_addr, unindexed_addr and carried_data carry values from one tick to the next.
      * These values are used internally to track the state of the current instruction across ticks.
      */
-    uint16_t addr;      // Address for the current instruction.
-    uint16_t base;      // Base value for the current instruction.
-    uint8_t opcode;     // Opcode for the current instruction.
-    uint8_t step;       // Step counter for the current instruction.
-    uint8_t data;       // Data for the current instruction.
+    uint16_t work_addr;       // Address for the current instruction.
+    uint16_t unindexed_addr;  // Address before indexing, for the current instruction.
+    uint8_t opcode;           // Opcode for the current instruction.
+    uint8_t step;             // Step counter for the current instruction.
+    uint8_t carried_data;     // Byte for the current instruction.
     bool initialized;   // True if the CPU has been initialized.
     bool jammed;        // True if the CPU is jammed.
     bool index_fixed;    // RDY held an unfixed indexed read, so its address is now the fixed one.

@@ -200,7 +200,7 @@ m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     switch (cpu->step) {
         case JUMP_FETCH_LOW:
             if (m6502_fetch_operand(cpu, cycle_out, &value)) {
-                cpu->addr = value;
+                cpu->work_addr = value;
                 cpu->step = JUMP_FETCH_HIGH;
             }
             break;
@@ -208,27 +208,27 @@ m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
             if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
                 break;
             }
-            cpu->addr = (uint16_t)(cpu->addr | ((uint16_t)value << 8));
+            cpu->work_addr = (uint16_t)(cpu->work_addr | ((uint16_t)value << 8));
             if (m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ABSOLUTE) {
-                cpu->regs.pc = cpu->addr;
+                cpu->regs.pc = cpu->work_addr;
                 return finish(cpu);
             }
             cpu->step = JUMP_READ_TARGET_LOW;
             break;
         case JUMP_READ_TARGET_LOW:
-            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
-                cpu->data = value;
+            if (m6502_read_cycle(cpu, cpu->work_addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->carried_data = value;
                 cpu->step = JUMP_READ_TARGET_HIGH;
             }
             break;
         case JUMP_READ_TARGET_HIGH:
         default: {
-            const uint16_t high = (uint16_t)((cpu->addr & 0xFF00U) | ((cpu->addr + 1U) & 0x00FFU));
+            const uint16_t high = (uint16_t)((cpu->work_addr & 0xFF00U) | ((cpu->work_addr + 1U) & 0x00FFU));
 
             if (!m6502_read_cycle(cpu, high, M6502_ACCESS_DATA, cycle_out, &value)) {
                 break;
             }
-            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->carried_data);
             return finish(cpu);
         }
     }
@@ -269,7 +269,7 @@ m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
     switch (cpu->step) {
         case JSR_FETCH_TARGET_LOW:
             if (m6502_fetch_operand(cpu, cycle_out, &value)) {
-                cpu->data = value;
+                cpu->carried_data = value;
                 cpu->step = JSR_STACK_DUMMY_READ;
             }
             break;
@@ -291,7 +291,7 @@ m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
             if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
                 break;
             }
-            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->carried_data);
             return finish(cpu);
     }
     return M6502_TICK_PROGRESS;
@@ -336,7 +336,7 @@ m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
                 if (rti) {
                     cpu->regs.p = m6502_normalized_status(value);
                 } else {
-                    cpu->data = value;
+                    cpu->carried_data = value;
                 }
                 cpu->step = RETURN_PULL_SECOND;
             }
@@ -344,9 +344,9 @@ m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         case RETURN_PULL_SECOND:
             if (pull(cpu, cycle_out, &value)) {
                 if (rti) {
-                    cpu->data = value;
+                    cpu->carried_data = value;
                 } else {
-                    cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+                    cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->carried_data);
                 }
                 cpu->step = RETURN_LAST;
             }
@@ -357,7 +357,7 @@ m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
                 if (!pull(cpu, cycle_out, &value)) {
                     break;
                 }
-                cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+                cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->carried_data);
             } else {
                 if (!dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
                     break;
@@ -418,19 +418,19 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
             push(cpu, cpu->interrupt_entry ? m6502_normalized_status(cpu->regs.p) : pushed_status(cpu),
                  cycle_out);
             /* Only an NMI that had arrived before this cycle is in time. */
-            cpu->addr = cpu->nmi_last_poll ? VECTOR_NMI : VECTOR_IRQ;
+            cpu->work_addr = cpu->nmi_last_poll ? VECTOR_NMI : VECTOR_IRQ;
             if (cpu->nmi_last_poll) {
                 drop_nmi(cpu);
             }
             cpu->step = BRK_READ_VECTOR_LOW;
             break;
         case BRK_READ_VECTOR_LOW:
-            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_VECTOR, cycle_out, &value)) {
-                cpu->data = value;
+            if (m6502_read_cycle(cpu, cpu->work_addr, M6502_ACCESS_VECTOR, cycle_out, &value)) {
+                cpu->carried_data = value;
                 cpu->regs.p |= P_I;
                 cpu->step = BRK_READ_VECTOR_HIGH;
                 /* A sequence going through $FFFA swallows edges up to this cycle. */
-                if (cpu->addr == VECTOR_NMI) {
+                if (cpu->work_addr == VECTOR_NMI) {
                     drop_nmi(cpu);
                 }
             }
@@ -441,14 +441,14 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
              * An NMI edge too late for the vector counts only if the line is still asserted in the
              * first cycle here.
              */
-            if (cpu->addr == VECTOR_IRQ && !cpu->rdy_held && !cpu->nmi) {
+            if (cpu->work_addr == VECTOR_IRQ && !cpu->rdy_held && !cpu->nmi) {
                 drop_nmi(cpu);
             }
-            if (!m6502_read_cycle(cpu, (uint16_t)(cpu->addr + 1U), M6502_ACCESS_VECTOR, cycle_out,
+            if (!m6502_read_cycle(cpu, (uint16_t)(cpu->work_addr + 1U), M6502_ACCESS_VECTOR, cycle_out,
                             &value)) {
                 break;
             }
-            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
+            cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->carried_data);
             cpu->step = STEP_OPCODE_FETCH;
             if (cpu->interrupt_entry) {
                 cpu->interrupt_entry = false;

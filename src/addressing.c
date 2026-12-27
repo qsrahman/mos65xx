@@ -15,12 +15,12 @@
  * @return The masked address.
  */
 static uint16_t masked_address(const m6502_t* cpu) {
-    if (((cpu->base ^ cpu->addr) & 0xFF00U) == 0) {
-        return cpu->addr;
+    if (((cpu->unindexed_addr ^ cpu->work_addr) & 0xFF00U) == 0) {
+        return cpu->work_addr;
     }
-    const uint8_t masked = (uint8_t)(m6502_store_value(cpu) & (uint8_t)((cpu->base >> 8) + 1U));
+    const uint8_t masked = (uint8_t)(m6502_store_value(cpu) & (uint8_t)((cpu->unindexed_addr >> 8) + 1U));
 
-    return (uint16_t)(((unsigned)masked << 8) | (cpu->addr & 0x00FFU));
+    return (uint16_t)(((unsigned)masked << 8) | (cpu->work_addr & 0x00FFU));
 }
 
 /**
@@ -35,11 +35,11 @@ static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     if (current_op(cpu) == M6502_OP_TAS) {
         cpu->regs.sp = value;
     }
-    const uint8_t masked = (uint8_t)(value & (uint8_t)((cpu->base >> 8) + 1U));
+    const uint8_t masked = (uint8_t)(value & (uint8_t)((cpu->unindexed_addr >> 8) + 1U));
 
-    cpu->addr = masked_address(cpu);
+    cpu->work_addr = masked_address(cpu);
     /* RDY held the read before: the addition has settled by now, and the value goes out whole. */
-    m6502_write_cycle(cpu, cpu->addr, cpu->store_unmasked ? value : masked, M6502_ACCESS_DATA,
+    m6502_write_cycle(cpu, cpu->work_addr, cpu->store_unmasked ? value : masked, M6502_ACCESS_DATA,
                       cycle_out);
     cpu->store_unmasked = false;
 }
@@ -47,7 +47,7 @@ static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
 /**
  * Handle the memory access phase of an instruction.
  *
- * The cycles at the effective address in cpu->addr; first_step is the step of the first of them.
+ * The cycles at the effective address in cpu->work_addr; first_step is the step of the first of them.
  * A read or a store takes one. A read-modify-write takes three: it reads the value, writes the same
  * value back while computing the new one, then writes that.
  *
@@ -68,20 +68,20 @@ static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_o
     if (kind == OPERATION_WRITE && m6502_get_opcode_info(cpu->opcode)->unstable) {
         write_masked(cpu, cycle_out);
     } else if (kind == OPERATION_WRITE) {
-        m6502_write_cycle(cpu, cpu->addr, m6502_store_value(cpu), M6502_ACCESS_DATA, cycle_out);
+        m6502_write_cycle(cpu, cpu->work_addr, m6502_store_value(cpu), M6502_ACCESS_DATA, cycle_out);
     } else if (cpu->step == first_step) {
-        if (!m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+        if (!m6502_read_cycle(cpu, cpu->work_addr, M6502_ACCESS_DATA, cycle_out, &value)) {
             return M6502_TICK_PROGRESS;
         }
         if (kind == OPERATION_MODIFY) {
-            cpu->data = value;
+            cpu->carried_data = value;
             cpu->step = write_back_step;
             return M6502_TICK_PROGRESS;
         }
         m6502_execute_read(cpu, value);
     } else if (cpu->step == write_back_step) {
-        m6502_write_cycle(cpu, cpu->addr, cpu->data, M6502_ACCESS_DUMMY, cycle_out);
-        cpu->data = m6502_execute_modify(cpu, cpu->data);
+        m6502_write_cycle(cpu, cpu->work_addr, cpu->carried_data, M6502_ACCESS_DUMMY, cycle_out);
+        cpu->carried_data = m6502_execute_modify(cpu, cpu->carried_data);
         /* The chip adds later than this, so the sum's V also overwrites an SO edge of this cycle.
          */
         const m6502_operation_t op = current_op(cpu);
@@ -92,7 +92,7 @@ static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_o
         cpu->step = final_write_step;
         return M6502_TICK_PROGRESS;
     } else {
-        m6502_write_cycle(cpu, cpu->addr, cpu->data, M6502_ACCESS_DATA, cycle_out);
+        m6502_write_cycle(cpu, cpu->work_addr, cpu->carried_data, M6502_ACCESS_DATA, cycle_out);
     }
     cpu->step = STEP_OPCODE_FETCH;
     return M6502_TICK_INSTRUCTION_COMPLETE;
@@ -166,7 +166,7 @@ m6502_tick_result_t m6502_tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_
         return tick_access(cpu, cycle_out, ZEROPAGE_ACCESS);
     }
     if (m6502_fetch_operand(cpu, cycle_out, &value)) {
-        cpu->addr = value;
+        cpu->work_addr = value;
         cpu->step = ZEROPAGE_ACCESS;
     }
     return M6502_TICK_PROGRESS;
@@ -207,15 +207,15 @@ m6502_tick_result_t m6502_tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t
     }
     if (cpu->step == ZEROPAGE_INDEXED_FETCH_BASE) {
         if (m6502_fetch_operand(cpu, cycle_out, &value)) {
-            cpu->addr = value;
+            cpu->work_addr = value;
             cpu->step = ZEROPAGE_INDEXED_DUMMY_READ;
         }
-    } else if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+    } else if (m6502_read_cycle(cpu, cpu->work_addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
         const uint8_t index =
             m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ZERO_PAGE_X ? cpu->regs.x
                                                                                      : cpu->regs.y;
 
-        cpu->addr = (uint8_t)(cpu->addr + index);
+        cpu->work_addr = (uint8_t)(cpu->work_addr + index);
         cpu->step = ZEROPAGE_INDEXED_ACCESS;
     }
     return M6502_TICK_PROGRESS;
@@ -256,10 +256,10 @@ m6502_tick_result_t m6502_tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_
         return M6502_TICK_PROGRESS;
     }
     if (cpu->step == ABSOLUTE_FETCH_LOW) {
-        cpu->addr = value;
+        cpu->work_addr = value;
         cpu->step = ABSOLUTE_FETCH_HIGH;
     } else {
-        cpu->addr = (uint16_t)(cpu->addr | ((uint16_t)value << 8));
+        cpu->work_addr = (uint16_t)(cpu->work_addr | ((uint16_t)value << 8));
         cpu->step = ABSOLUTE_ACCESS;
     }
     return M6502_TICK_PROGRESS;
@@ -268,7 +268,7 @@ m6502_tick_result_t m6502_tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_
 /**
  * Handle the indexed access phase of an instruction.
  *
- * The end of an indexed sequence, with cpu->base the unindexed address and cpu->addr the indexed
+ * The end of an indexed sequence, with cpu->unindexed_addr the unindexed address and cpu->work_addr the indexed
  * one. The chip first has the index added to the low byte only, so on the cycle numbered by
  * provisional_step it is looking at the base page. A read with no carry is done right there.
  * Otherwise, and always before a write, that cycle is a discarded read and the access follows it.
@@ -280,7 +280,7 @@ m6502_tick_result_t m6502_tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_
  */
 static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                                uint8_t provisional_step) {
-    const uint16_t provisional = (uint16_t)((cpu->base & 0xFF00U) | (cpu->addr & 0x00FFU));
+    const uint16_t provisional = (uint16_t)((cpu->unindexed_addr & 0xFF00U) | (cpu->work_addr & 0x00FFU));
     /* The step after the read at the provisional address: the access at the final one. */
     const uint8_t access_step = (uint8_t)(provisional_step + 1U);
     uint8_t discarded;
@@ -288,7 +288,7 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     if (cpu->step != provisional_step) {
         return tick_access(cpu, cycle_out, access_step);
     }
-    if (!cpu->index_fixed && provisional == cpu->addr &&
+    if (!cpu->index_fixed && provisional == cpu->work_addr &&
         m6502_operation_class(cpu->opcode) == OPERATION_READ) {
         return tick_access(cpu, cycle_out, provisional_step);
     }
@@ -299,14 +299,14 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
      */
     const bool masked_write = m6502_operation_class(cpu->opcode) == OPERATION_WRITE &&
                               m6502_get_opcode_info(cpu->opcode)->unstable;
-    const uint16_t fixed = masked_write ? masked_address(cpu) : cpu->addr;
+    const uint16_t fixed = masked_write ? masked_address(cpu) : cpu->work_addr;
 
     if (m6502_read_cycle(cpu, cpu->index_fixed ? fixed : provisional, M6502_ACCESS_DUMMY, cycle_out,
                    &discarded)) {
         cpu->step = access_step;
         cpu->index_fixed = false;
     } else {
-        cpu->index_fixed = provisional != cpu->addr;
+        cpu->index_fixed = provisional != cpu->work_addr;
         cpu->store_unmasked = true;
     }
     return M6502_TICK_PROGRESS;
@@ -353,7 +353,7 @@ m6502_tick_result_t m6502_tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t
             return M6502_TICK_PROGRESS;
         }
         if (cpu->step == ABSOLUTE_INDEXED_FETCH_LOW) {
-            cpu->base = value;
+            cpu->unindexed_addr = value;
             cpu->step = ABSOLUTE_INDEXED_FETCH_HIGH;
         } else {
             const uint8_t index =
@@ -361,8 +361,8 @@ m6502_tick_result_t m6502_tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t
                     ? cpu->regs.x
                     : cpu->regs.y;
 
-            cpu->base = (uint16_t)(cpu->base | ((uint16_t)value << 8));
-            cpu->addr = (uint16_t)(cpu->base + index);
+            cpu->unindexed_addr = (uint16_t)(cpu->unindexed_addr | ((uint16_t)value << 8));
+            cpu->work_addr = (uint16_t)(cpu->unindexed_addr + index);
             cpu->step = ABSOLUTE_INDEXED_READ;
         }
         return M6502_TICK_PROGRESS;
@@ -409,26 +409,26 @@ m6502_tick_result_t m6502_tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_t
     switch (cpu->step) {
         case INDEXED_INDIRECT_FETCH_POINTER:
             if (m6502_fetch_operand(cpu, cycle_out, &value)) {
-                cpu->addr = value;
+                cpu->work_addr = value;
                 cpu->step = INDEXED_INDIRECT_DUMMY_READ;
             }
             break;
         case INDEXED_INDIRECT_DUMMY_READ:
-            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
-                cpu->addr = (uint8_t)(cpu->addr + cpu->regs.x);
+            if (m6502_read_cycle(cpu, cpu->work_addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
+                cpu->work_addr = (uint8_t)(cpu->work_addr + cpu->regs.x);
                 cpu->step = INDEXED_INDIRECT_READ_ADDRESS_LOW;
             }
             break;
         case INDEXED_INDIRECT_READ_ADDRESS_LOW:
-            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
-                cpu->base = value;
+            if (m6502_read_cycle(cpu, cpu->work_addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->unindexed_addr = value;
                 cpu->step = INDEXED_INDIRECT_READ_ADDRESS_HIGH;
             }
             break;
         case INDEXED_INDIRECT_READ_ADDRESS_HIGH:
-            if (m6502_read_cycle(cpu, (uint8_t)(cpu->addr + 1U), M6502_ACCESS_DATA, cycle_out,
+            if (m6502_read_cycle(cpu, (uint8_t)(cpu->work_addr + 1U), M6502_ACCESS_DATA, cycle_out,
                                  &value)) {
-                cpu->addr = (uint16_t)(cpu->base | ((uint16_t)value << 8));
+                cpu->work_addr = (uint16_t)(cpu->unindexed_addr | ((uint16_t)value << 8));
                 cpu->step = INDEXED_INDIRECT_ACCESS;
             }
             break;
@@ -480,21 +480,21 @@ m6502_tick_result_t m6502_tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_t
     switch (cpu->step) {
         case INDIRECT_INDEXED_FETCH_POINTER:
             if (m6502_fetch_operand(cpu, cycle_out, &value)) {
-                cpu->addr = value;
+                cpu->work_addr = value;
                 cpu->step = INDIRECT_INDEXED_READ_POINTER_LOW;
             }
             break;
         case INDIRECT_INDEXED_READ_POINTER_LOW:
-            if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
-                cpu->base = value;
+            if (m6502_read_cycle(cpu, cpu->work_addr, M6502_ACCESS_DATA, cycle_out, &value)) {
+                cpu->unindexed_addr = value;
                 cpu->step = INDIRECT_INDEXED_READ_POINTER_HIGH;
             }
             break;
         case INDIRECT_INDEXED_READ_POINTER_HIGH:
-            if (m6502_read_cycle(cpu, (uint8_t)(cpu->addr + 1U), M6502_ACCESS_DATA, cycle_out,
+            if (m6502_read_cycle(cpu, (uint8_t)(cpu->work_addr + 1U), M6502_ACCESS_DATA, cycle_out,
                                  &value)) {
-                cpu->base = (uint16_t)(cpu->base | ((uint16_t)value << 8));
-                cpu->addr = (uint16_t)(cpu->base + cpu->regs.y);
+                cpu->unindexed_addr = (uint16_t)(cpu->unindexed_addr | ((uint16_t)value << 8));
+                cpu->work_addr = (uint16_t)(cpu->unindexed_addr + cpu->regs.y);
                 cpu->step = INDIRECT_INDEXED_READ;
             }
             break;
@@ -596,15 +596,15 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     if (cpu->step == BRANCH_FIX_PAGE) {
         if (!m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
             /* Going forward, PC's high byte is fixed even while RDY holds; going back, not. */
-            if (cpu->data < 0x80U) {
-                cpu->regs.pc = cpu->addr;
+            if (cpu->carried_data < 0x80U) {
+                cpu->regs.pc = cpu->work_addr;
             }
             return M6502_TICK_PROGRESS;
         }
         /* Crossing a page polls again, and either poll is enough. */
         cpu->irq_last_poll = cpu->irq_last_poll || cpu->irq_prev_poll;
         cpu->nmi_last_poll = cpu->nmi_last_poll || cpu->nmi_prev_poll;
-        cpu->regs.pc = cpu->addr;
+        cpu->regs.pc = cpu->work_addr;
         cpu->step = STEP_OPCODE_FETCH;
         return M6502_TICK_INSTRUCTION_COMPLETE;
     }
@@ -617,7 +617,7 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
             cpu->step = STEP_OPCODE_FETCH;
             return M6502_TICK_INSTRUCTION_COMPLETE;
         }
-        cpu->data = value;
+        cpu->carried_data = value;
         cpu->step = BRANCH_ADD_OFFSET;
         return M6502_TICK_PROGRESS;
     }
@@ -632,9 +632,9 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     cpu->irq_last_poll = cpu->irq_prev_poll;
     cpu->nmi_last_poll = cpu->nmi_prev_poll;
     /* The offset is signed and counts from the instruction after the branch. */
-    target = (uint16_t)(cpu->regs.pc + cpu->data - (cpu->data >= 0x80U ? 0x100 : 0));
+    target = (uint16_t)(cpu->regs.pc + cpu->carried_data - (cpu->carried_data >= 0x80U ? 0x100 : 0));
     if ((target & 0xFF00U) != (cpu->regs.pc & 0xFF00U)) {
-        cpu->addr = target;
+        cpu->work_addr = target;
         cpu->regs.pc = (uint16_t)((cpu->regs.pc & 0xFF00U) | (target & 0x00FFU));
         cpu->step = BRANCH_FIX_PAGE;
         return M6502_TICK_PROGRESS;

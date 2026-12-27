@@ -86,11 +86,11 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     cpu->nmi_prev_poll = false;
     cpu->reset_pending = true;
     cpu->nmi_latched = false;
-    cpu->addr = 0;
-    cpu->base = 0;
+    cpu->work_addr = 0;
+    cpu->unindexed_addr = 0;
     cpu->opcode = 0;
     cpu->step = STEP_OPCODE_FETCH;
-    cpu->data = 0;
+    cpu->carried_data = 0;
 
     return M6502_OK;
 }
@@ -215,9 +215,9 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         cpu->regs.sp = (uint8_t)(cpu->regs.sp - UINT8_C(1));
     } else if (step == RESET_READ_VECTOR_LOW) {
         /* PC changes only once both vector bytes have arrived. */
-        cpu->addr = data;
+        cpu->work_addr = data;
     } else if (step == RESET_READ_VECTOR_HIGH) {
-        cpu->regs.pc = (uint16_t)(((uint16_t)data << 8) | cpu->addr);
+        cpu->regs.pc = (uint16_t)(((uint16_t)data << 8) | cpu->work_addr);
         cpu->reset_pending = false;
         cpu->step = STEP_OPCODE_FETCH;
         return M6502_TICK_RESET_COMPLETE;

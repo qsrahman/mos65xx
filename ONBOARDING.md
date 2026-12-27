@@ -47,15 +47,15 @@ The bytes `BD 34 12` are at `$8002`, and X is `$22`. The table is what the libra
 | Tick | Bus access | Runs | After the tick |
 |---|---|---|---|
 | 1 | read `$8002`, opcode fetch, gets `$BD` | `run_cycle` sees `step == 0`, so `tick_fetch`: it keeps the opcode | PC `$8003`, `step` 1 |
-| 2 | read `$8003`, operand fetch, gets `$34` | `run_cycle` looks the opcode up: `LDA`, absolute,X, so `m6502_tick_absolute_indexed` at `ABSOLUTE_INDEXED_FETCH_LOW` | `base` `$0034`, PC `$8004`, `step` 2 |
-| 3 | read `$8004`, operand fetch, gets `$12` | the same function at `ABSOLUTE_INDEXED_FETCH_HIGH` | `base` `$1234`, `addr` `$1256` (base + X), PC `$8005`, `step` 3 |
-| 4 | read `$1256`, data, gets `$80` | the same function at `ABSOLUTE_INDEXED_READ` hands over to `tick_indexed_access`: the sum stayed in the page of `base` and `LDA` is a read, so this read is the real one and `tick_access` does it, with `m6502_execute_read` setting A to `$80` and N | `step` 0, result `M6502_TICK_INSTRUCTION_COMPLETE` |
+| 2 | read `$8003`, operand fetch, gets `$34` | `run_cycle` looks the opcode up: `LDA`, absolute,X, so `m6502_tick_absolute_indexed` at `ABSOLUTE_INDEXED_FETCH_LOW` | `unindexed_addr` `$0034`, PC `$8004`, `step` 2 |
+| 3 | read `$8004`, operand fetch, gets `$12` | the same function at `ABSOLUTE_INDEXED_FETCH_HIGH` | `unindexed_addr` `$1234`, `work_addr` `$1256` (base + X), PC `$8005`, `step` 3 |
+| 4 | read `$1256`, data, gets `$80` | the same function at `ABSOLUTE_INDEXED_READ` hands over to `tick_indexed_access`: the sum stayed in the page of `unindexed_addr` and `LDA` is a read, so this read is the real one and `tick_access` does it, with `m6502_execute_read` setting A to `$80` and N | `step` 0, result `M6502_TICK_INSTRUCTION_COMPLETE` |
 
-With X = `$F0` the sum is `$1324`, in another page. The chip applies the carry into the high byte one cycle late, so it first reads at the right low byte on the old high byte. Ticks 1 to 3 are the same, apart from `addr` being `$1324`. Then:
+With X = `$F0` the sum is `$1324`, in another page. The chip applies the carry into the high byte one cycle late, so it first reads at the right low byte on the old high byte. Ticks 1 to 3 are the same, apart from `work_addr` being `$1324`. Then:
 
 | Tick | Bus access | Runs | After the tick |
 |---|---|---|---|
-| 4 | read `$1224`, a dummy read: the new low byte on the old high byte | `tick_indexed_access` sees that `addr` and the address it read from differ, so this read is dropped | `step` 4 |
+| 4 | read `$1224`, a dummy read: the new low byte on the old high byte | `tick_indexed_access` sees that `work_addr` and the address it read from differ, so this read is dropped | `step` 4 |
 | 5 | read `$1324`, data, gets `$80` | `tick_indexed_access` is now past `ABSOLUTE_INDEXED_READ`, so `tick_access` runs at `step` 4 and `m6502_execute_read` loads A | `step` 0, `M6502_TICK_INSTRUCTION_COMPLETE` |
 
 So the 4 or 5 cycles of `LDA abs,X` are not looked up from a table: the page check in `tick_indexed_access` makes the extra tick happen, and it happens only for a read. A store (`STA $1234,X`) and a read-modify-write (`INC $1234,X`) always take the dummy read first, which is why they always cost more.
@@ -269,9 +269,9 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `cycles` | Cycles since init, held ones included |
 | `opcode` | The instruction in progress |
 | `step` | Cycles of the current sequence already done; 0 means fetch next |
-| `addr` | The effective address being built or used (reset keeps the low vector byte here; a branch its target) |
-| `base` | The unindexed address of an indexed sequence |
-| `data` | A byte carried between ticks: a branch offset, or the value being modified |
+| `work_addr` | The effective address being built or used (reset keeps the low vector byte here; a branch its target) |
+| `unindexed_addr` | The unindexed address of an indexed sequence |
+| `carried_data` | A byte carried between ticks: a branch offset, or the value being modified |
 | `initialized` | Set by `m6502_init` |
 | `jammed` | The CPU has locked up on a JAM opcode; only reset clears it |
 | `index_fixed` | RDY held the read before an indexed address was fixed, so later reads use the fixed address |
@@ -350,7 +350,7 @@ One cycle of the seven-cycle reset.
 | 0 | `RESET_READ_PC_1` | PC | dummy | I set (before the read) |
 | 1 | `RESET_READ_PC_2` | PC | dummy | none |
 | 2–4 | `RESET_READ_STACK_1` to `_3` | `$0100 \| SP` | stack | SP − 1 |
-| 5 | `RESET_READ_VECTOR_LOW` | `$FFFC` (`VECTOR_RESET`) | vector | low byte saved in `addr` |
+| 5 | `RESET_READ_VECTOR_LOW` | `$FFFC` (`VECTOR_RESET`) | vector | low byte saved in `work_addr` |
 | 6 | `RESET_READ_VECTOR_HIGH` | `$FFFD` | vector | PC loaded, reset finished |
 
 Reset has no opcode fetch, so unlike `BRK` its first cycle is step 0. The function's comment has the same table by cycle number.
@@ -445,7 +445,7 @@ $8001: 80   tick 2: operand read, X = $80, N set, PC → $8002 → complete
 
 ### `m6502_tick_zeropage`
 
-Cycles 2 and 3 of a zero-page read. `step` 1 (`ZEROPAGE_FETCH_ADDRESS`, an enum local to `addressing.c`) fetches the address byte into `addr`; `step` 2 (`ZEROPAGE_ACCESS`) is `tick_access`. The function's comment has the cycle table, with the read-modify-write cycles. `addr` holds only the low byte, so the read is always in page zero.
+Cycles 2 and 3 of a zero-page read. `step` 1 (`ZEROPAGE_FETCH_ADDRESS`, an enum local to `addressing.c`) fetches the address byte into `work_addr`; `step` 2 (`ZEROPAGE_ACCESS`) is `tick_access`. The function's comment has the cycle table, with the read-modify-write cycles. `work_addr` holds only the low byte, so the read is always in page zero.
 
 ```text
 $8000: A5   tick 1: fetch, PC → $8001
@@ -455,7 +455,7 @@ $0010: 80   tick 3: data read, A = $80, N set → complete
 
 ### `m6502_tick_zeropage_indexed`
 
-Cycles 2 to 4 of a zero page,X or zero page,Y read. The steps are `ZEROPAGE_INDEXED_FETCH_BASE`, `ZEROPAGE_INDEXED_DUMMY_READ` and `ZEROPAGE_INDEXED_ACCESS` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. `step` 1 fetches the base address into `addr`. `step` 2 reads that unindexed address as a dummy read and then adds X or Y, chosen by the opcode table's addressing mode, dropping any carry. `step` 3 is `tick_access`.
+Cycles 2 to 4 of a zero page,X or zero page,Y read. The steps are `ZEROPAGE_INDEXED_FETCH_BASE`, `ZEROPAGE_INDEXED_DUMMY_READ` and `ZEROPAGE_INDEXED_ACCESS` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. `step` 1 fetches the base address into `work_addr`. `step` 2 reads that unindexed address as a dummy read and then adds X or Y, chosen by the opcode table's addressing mode, dropping any carry. `step` 3 is `tick_access`.
 
 ```text
 X = $22
@@ -467,7 +467,7 @@ $0012: 80   tick 4: data read, A = $80, N set → complete
 
 ### `m6502_tick_absolute`
 
-Cycles 2 to 4 of an absolute read. The steps are `ABSOLUTE_FETCH_LOW`, `ABSOLUTE_FETCH_HIGH` and `ABSOLUTE_ACCESS` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. `step` 1 fetches the low address byte into `addr`, `step` 2 adds the high byte, and `step` 3 is `tick_access`.
+Cycles 2 to 4 of an absolute read. The steps are `ABSOLUTE_FETCH_LOW`, `ABSOLUTE_FETCH_HIGH` and `ABSOLUTE_ACCESS` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. `step` 1 fetches the low address byte into `work_addr`, `step` 2 adds the high byte, and `step` 3 is `tick_access`.
 
 ```text
 $8000: AD   tick 1: fetch, PC → $8001
@@ -482,7 +482,7 @@ The write counterpart of `m6502_read_cycle`: calls your `write`, counts the cycl
 
 ### `masked_address`
 
-The address `SHX`, `SHY`, `AHX` and `TAS` write to. If indexing crossed a page, the register (`m6502_store_value`) ANDed with the high byte of the unindexed address plus one replaces the high byte of `addr`; otherwise it is `addr`.
+The address `SHX`, `SHY`, `AHX` and `TAS` write to. If indexing crossed a page, the register (`m6502_store_value`) ANDed with the high byte of the unindexed address plus one replaces the high byte of `work_addr`; otherwise it is `work_addr`.
 
 ### `write_masked`
 
@@ -498,13 +498,13 @@ Sorts an opcode into read, write or read-modify-write. This is what separates th
 
 ### `tick_access`
 
-The cycles at the effective address in `addr`; the caller says which `step` is the first of them. A read-modify-write runs on from there as `write_back_step` (the old value written back) and `final_write_step` (the new value written), which the function computes from that first step.
+The cycles at the effective address in `work_addr`; the caller says which `step` is the first of them. A read-modify-write runs on from there as `write_back_step` (the old value written back) and `final_write_step` (the new value written), which the function computes from that first step.
 
 | Class | Cycles |
 |---|---|
 | Read | one read, then `m6502_execute_read` |
 | Write | one write of `m6502_store_value`, through `write_masked` for `SHX`, `SHY`, `AHX` and `TAS` |
-| Read-modify-write | read into `data`; write it back unchanged (a dummy write); write the result of `m6502_execute_modify` |
+| Read-modify-write | read into `carried_data`; write it back unchanged (a dummy write); write the result of `m6502_execute_modify` |
 
 ```text
 ASL $10, value $41
@@ -517,13 +517,13 @@ $0010: 82   tick 5: write the new value → complete
 
 ### `tick_indexed_access`
 
-The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. The caller passes the step of the read at the unindexed address, and `access_step`, the step after it, is where `tick_access` runs at `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
+The end of an indexed sequence, given the unindexed address in `unindexed_addr` and the indexed one in `work_addr`. The caller passes the step of the read at the unindexed address, and `access_step`, the step after it, is where `tick_access` runs at `work_addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `work_addr`. The sum wraps from `$FFFF` to `$0000`.
 
-If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `index_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access. Before the write of `SHX`, `SHY`, `AHX` and `TAS` that address is `masked_address`, as on the netlist.
+If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `index_fixed` is set, later ticks read `work_addr`, and the dummy read is completed there before the real access. Before the write of `SHX`, `SHY`, `AHX` and `TAS` that address is `masked_address`, as on the netlist.
 
 ### `m6502_tick_absolute_indexed`
 
-Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. The steps are `ABSOLUTE_INDEXED_FETCH_LOW`, `ABSOLUTE_INDEXED_FETCH_HIGH` and `ABSOLUTE_INDEXED_READ` (1 to 3, local to `addressing.c`; `tick_indexed_access` runs the step after `READ` at the final address), and the function's comment has the cycle table, including the cycle that a read without a page cross skips. `step` 1 and 2 fetch the base address into `base`, and `step` 2 also puts base plus index in `addr`. From `step` 3 it is `tick_indexed_access`.
+Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. The steps are `ABSOLUTE_INDEXED_FETCH_LOW`, `ABSOLUTE_INDEXED_FETCH_HIGH` and `ABSOLUTE_INDEXED_READ` (1 to 3, local to `addressing.c`; `tick_indexed_access` runs the step after `READ` at the final address), and the function's comment has the cycle table, including the cycle that a read without a page cross skips. `step` 1 and 2 fetch the base address into `unindexed_addr`, and `step` 2 also puts base plus index in `work_addr`. From `step` 3 it is `tick_indexed_access`.
 
 ```text
 X = $22
@@ -550,7 +550,7 @@ $1234: 80   tick 6: data read → complete
 
 ### `m6502_tick_indirect_indexed`
 
-Cycles 2 to 5 or 6 of a `(zero-page),Y` read. The steps are `INDIRECT_INDEXED_FETCH_POINTER`, `_READ_POINTER_LOW`, `_READ_POINTER_HIGH` and `_READ` (1 to 4, local to `addressing.c`; `tick_indexed_access` runs the step after `_READ` at the final address), and the function's comment has the cycle table. `step` 1 fetches the zero-page address, `step` 2 and 3 read the pointer into `base`, and `step` 3 also puts pointer plus Y in `addr`. From `step` 4 it is `tick_indexed_access`.
+Cycles 2 to 5 or 6 of a `(zero-page),Y` read. The steps are `INDIRECT_INDEXED_FETCH_POINTER`, `_READ_POINTER_LOW`, `_READ_POINTER_HIGH` and `_READ` (1 to 4, local to `addressing.c`; `tick_indexed_access` runs the step after `_READ` at the final address), and the function's comment has the cycle table. `step` 1 fetches the zero-page address, `step` 2 and 3 read the pointer into `unindexed_addr`, and `step` 3 also puts pointer plus Y in `work_addr`. From `step` 4 it is `tick_indexed_access`.
 
 ```text
 Y = $33
@@ -581,7 +581,7 @@ Picks the flag and sense from the opcode table: `BPL`/`BMI` test N, `BVC`/`BVS` 
 
 ### `m6502_tick_branch`
 
-The steps are `BRANCH_FETCH_OFFSET`, `BRANCH_ADD_OFFSET` and `BRANCH_FIX_PAGE` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats. A branch that stays in its page acts on the interrupt sample from its first cycle; one that crosses takes either that sample or the one from cycle 3.
+The steps are `BRANCH_FETCH_OFFSET`, `BRANCH_ADD_OFFSET` and `BRANCH_FIX_PAGE` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `carried_data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `work_addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats. A branch that stays in its page acts on the interrupt sample from its first cycle; one that crosses takes either that sample or the one from cycle 3.
 
 ```text
 Z = 0
@@ -725,7 +725,7 @@ Returns `jammed`.
 
 ### `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot`
 
-`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupt_entry` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
+`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. Its `addr`, `base` and `data` are `m6502_t`'s `work_addr`, `unindexed_addr` and `carried_data`, which `snapshot.c` maps. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupt_entry` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
 
 ### Diagnostics: `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace`
 

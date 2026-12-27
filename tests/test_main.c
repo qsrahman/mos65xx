@@ -38,8 +38,8 @@ bool test_initialization_and_getters(void) {
     CHECK(first.bus.read == test_read && first.bus.write == test_write && first.bus.peek == NULL);
     CHECK(first.regs.a == 0 && first.regs.x == 0 && first.regs.y == 0);
     CHECK(first.regs.sp == 0 && first.regs.pc == 0 && first.regs.p == UINT8_C(0x24));
-    CHECK(first.addr == 0 && first.base == 0 && first.opcode == 0 && first.step == 0);
-    CHECK(first.data == 0 && first.initialized);
+    CHECK(first.work_addr == 0 && first.unindexed_addr == 0 && first.opcode == 0 && first.step == 0);
+    CHECK(first.carried_data == 0 && first.initialized);
     CHECK(first.cycles == 0 && !first.jammed && first.rdy);
     CHECK(!first.reset_pending && !first.irq && !first.nmi && !first.nmi_latched && !first.so);
     CHECK(m6502_get_registers(&first, &registers) == M6502_OK);

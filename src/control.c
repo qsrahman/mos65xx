@@ -146,11 +146,28 @@ m6502_tick_result_t m6502_tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     return finish(cpu);
 }
 
+/* The steps of JMP. */
+enum {
+    JUMP_FETCH_LOW = 1,        /* cycle 2 */
+    JUMP_FETCH_HIGH = 2,       /* cycle 3: JMP absolute ends here */
+    JUMP_READ_TARGET_LOW = 3,  /* cycle 4: JMP indirect only */
+    JUMP_READ_TARGET_HIGH = 4  /* cycle 5: JMP indirect only, the last */
+};
+
 /**
  * Handle the JMP (Jump) instruction sequence.
  *
  * JMP absolute ends with the second address byte. JMP indirect uses that address as a pointer, and
  * the NMOS part does not carry into the pointer's high byte: ($10FF) reads $10FF and $1000.
+ *
+ *   Cycle  Step                   What happens
+ *     1                           opcode fetch (tick_fetch, not here)
+ *     2    JUMP_FETCH_LOW         read the low address byte into addr
+ *     3    JUMP_FETCH_HIGH        read the high address byte into addr. JMP absolute then sets PC
+ *                                 to addr and ends
+ *     4    JUMP_READ_TARGET_LOW   JMP indirect only: read the low byte of the target at addr
+ *     5    JUMP_READ_TARGET_HIGH  JMP indirect only: read the high byte at addr + 1, with no carry
+ *                                 out of the low byte; PC is then the target
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
@@ -160,13 +177,13 @@ m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     uint8_t value;
 
     switch (cpu->step) {
-        case 1:
+        case JUMP_FETCH_LOW:
             if (m6502_fetch_operand(cpu, cycle_out, &value)) {
                 cpu->addr = value;
-                cpu->step = 2;
+                cpu->step = JUMP_FETCH_HIGH;
             }
             break;
-        case 2:
+        case JUMP_FETCH_HIGH:
             if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
                 break;
             }
@@ -175,14 +192,15 @@ m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
                 cpu->regs.pc = cpu->addr;
                 return finish(cpu);
             }
-            cpu->step = 3;
+            cpu->step = JUMP_READ_TARGET_LOW;
             break;
-        case 3:
+        case JUMP_READ_TARGET_LOW:
             if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
                 cpu->data = value;
-                cpu->step = 4;
+                cpu->step = JUMP_READ_TARGET_HIGH;
             }
             break;
+        case JUMP_READ_TARGET_HIGH:
         default: {
             const uint16_t high = (uint16_t)((cpu->addr & 0xFF00U) | ((cpu->addr + 1U) & 0x00FFU));
 

@@ -520,7 +520,7 @@ P as `PHP` and `BRK` push it, with B and U set.
 
 ### `m6502_tick_jump`
 
-`JMP` absolute takes PC from the two operand bytes. `JMP` indirect reads the target from the address they form, without carrying into its high byte, so `($10FF)` reads `$10FF` and `$1000`.
+The steps are `JUMP_FETCH_LOW`, `JUMP_FETCH_HIGH`, `JUMP_READ_TARGET_LOW` and `JUMP_READ_TARGET_HIGH` (1 to 4, local to `control.c`), and the function's comment has the cycle table. `JMP` absolute takes PC from the two operand bytes. `JMP` indirect reads the target from the address they form, without carrying into its high byte, so `($10FF)` reads `$10FF` and `$1000`.
 
 ### `m6502_tick_jsr`
 

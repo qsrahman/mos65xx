@@ -98,10 +98,12 @@ The hardware behaviours that are easy to break by accident, with the function th
 | Reset reads the stack where an interrupt would push, and SP still drops by 3 | `tick_reset` | `test_reset_sequence`, `test_control_sequences_together` |
 | An NMI edge before reset's last cycle is dropped | `m6502_set_nmi_line` | `test_nmi_edge_during_reset`, `test_interrupt_results_and_reset` |
 | A jammed CPU reads the byte after the opcode, `$FFFF`, `$FFFE` twice, then `$FFFF` | `tick_jam` | `test_jam` |
+| A jammed CPU is at step 1 to 5, never 0 or 6, so a snapshot outside that is refused | `m6502_check_snapshot` | `test_snapshot_rejects_impossible_states` |
 | An interrupt acts on the sample from the second-to-last cycle, which makes `CLI`, `SEI` and `PLP` take effect one instruction late | `poll_interrupts`, `tick_fetch` | `test_irq_entry_and_polling`, `test_interrupts_with_rdy` |
 | IRQ is sampled with I as it is in that cycle | `poll_interrupts` | `test_irq_entry_and_polling` |
 | NMI is an edge, not a level | `m6502_set_nmi_line` | `test_nmi_entry`, `test_nmi_during_an_interrupt_sequence` |
 | A taken branch that stays in its page polls on its first cycle | `m6502_tick_branch` | `test_branch_polling` |
+| A taken branch across a page polls again in its fourth cycle, and keeps an IRQ seen in its first | `m6502_tick_branch` | `test_branch_polling` |
 | NMI is not seen in cycles 5 and 6 of an interrupt sequence | `poll_interrupts` | `test_nmi_during_an_interrupt_sequence` |
 | An NMI that has arrived by the P push takes over the vector of `BRK` and IRQ | `m6502_tick_brk` | `test_nmi_entry`, `test_nmi_during_an_interrupt_sequence` |
 | `BRK` and `PHP` push P with B and U set | `pushed_status` | `test_brk_and_rti`, `test_stack_push` |
@@ -125,9 +127,7 @@ The hardware behaviours that are easy to break by accident, with the function th
 | An SO edge sets V after the cycle, and an instruction that writes V wins over it | `apply_so` | `test_so_sets_v` |
 | A CPU without decimal mode (the 2A03) adds in binary even with D set | `decimal_mode` | `test_decimal_disabled` |
 
-Two behaviours have no test that fails when they break, in the own tests or in the three external comparisons:
-- **`m6502_tick_branch`'s second poll on a branch across a page** (`irq_seen` and `nmi_seen` taking `irq_due` and `nmi_due` as well). The comment there says either poll is enough, so it may be redundant, or it may be untested.
-- **The upper bound on the step of a jammed snapshot** in `m6502_check_snapshot`: loosening it from 5 to 9 is not noticed, so `test_snapshot_rejects_impossible_states` does not try a jammed step above 5.
+One behaviour has no test that fails when it breaks, in the own tests or in the three external comparisons: **the NMI half of that second poll in `m6502_tick_branch`** (`nmi_seen` taking `nmi_due`). Removing it changes nothing in any of the cycle windows tried against the netlist, for IRQ or for NMI. NMI is an edge that stays pending until it is taken, so the half may be redundant; it has not been shown either way.
 
 ## Files
 
@@ -864,7 +864,7 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_rdy_on_every_read_cycle` | Every read cycle of every opcode but the JAMs held once and twice, including the fixed-address case, and RDY low in every write cycle |
 | `cycles_t`, `lines_t`, `during` | When IRQ, NMI and RDY change in a run |
 | `check_lines`, `CHECK_LINES`, `at_8000` | Helpers: run with those changes and check every address |
-| `test_irq_entry_and_polling`, `test_nmi_entry`, `test_branch_polling` | Entry sequences, masking, CLI, SEI, PLP, RTI and branch polls |
+| `test_irq_entry_and_polling`, `test_nmi_entry`, `test_branch_polling` | Entry sequences, masking, CLI, SEI, PLP, RTI and branch polls, including an IRQ that is gone before a page-crossing branch ends |
 | `test_nmi_during_an_interrupt_sequence` | Vector takeover and late edges |
 | `test_interrupts_with_rdy` | Polls during held cycles, and pushes that RDY cannot stop |
 | `v_after_so`, `test_so_sets_v` | The first SO edge that leaves V set after each instruction that writes V |
@@ -882,7 +882,7 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `check_rdy_on_indexed_lda` | Helper: hold each cycle of an indexed `LDA` once |
 | `test_rdy_holds_the_indexed_reads` | RDY on zero page,X, page-crossing absolute,X and both indirect forms of `LDA` |
 | `test_snapshot_round_trip` | A snapshot taken at every cycle of random programs, restored into a second CPU, which then runs identically |
-| `test_snapshot_rejects_impossible_states` | `m6502_check_snapshot` and `m6502_set_snapshot` refuse each state the CPU cannot be in, leaving the CPU unchanged |
+| `test_snapshot_rejects_impossible_states` | `m6502_check_snapshot` and `m6502_set_snapshot` refuse each state the CPU cannot be in, leaving the CPU unchanged; a jammed CPU is accepted at steps 1 and 5 and refused at 0 and 6 |
 | `test_accepted_random_snapshots_run_safely` | Random snapshots that pass the check run under the sanitizers without a fault |
 | `test_quiet_held_reads` | The same NOP program with `quiet_held_reads` off and on: held cycles report `held`, the quiet CPU makes no `read` call and reports data 0 in them, and the program runs the same |
 | `test_quiet_held_cpu_still_writes` | A quiet CPU still makes a write while RDY is low |

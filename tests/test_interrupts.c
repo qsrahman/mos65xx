@@ -181,6 +181,15 @@ bool test_branch_polling(void) {
     start.pc = 0x80FD;
     lines.irq = (cycles_t){ 3, 99 };
     CHECK_LINES(across, start, NULL, 0x80FD, 0x80FE, 0x80FF, 0x800F, 0x810F, 0x810F, 0x01FF);
+    /*
+     * An IRQ that is gone before the third cycle ends still counts: the fourth cycle polls again
+     * and keeps what the first cycle saw. The netlist does the same (perfect6502 takes the
+     * interrupt at the same fetch for each of these).
+     */
+    lines.irq = (cycles_t){ 1, 1 };
+    CHECK_LINES(across, start, NULL, 0x80FD, 0x80FE, 0x80FF, 0x800F, 0x810F, 0x810F, 0x01FF);
+    lines.irq = (cycles_t){ 1, 2 };
+    CHECK_LINES(across, start, NULL, 0x80FD, 0x80FE, 0x80FF, 0x800F, 0x810F, 0x810F, 0x01FF);
     return true;
 }
 

@@ -217,6 +217,19 @@ bool test_snapshot_rejects_impossible_states(void) {
     bad.opcode = 0xEA;
     CHECK(m6502_check_snapshot(&bad) == M6502_ERROR_INVALID_SNAPSHOT);
 
+    /* A jammed CPU has steps 1 to 5: 5 repeats, and there is no 0 or 6. */
+    bad = good;
+    bad.jammed = true;
+    bad.opcode = 0x02; /* a JAM */
+    bad.step = 1;
+    CHECK(m6502_check_snapshot(&bad) == M6502_OK);
+    bad.step = 5;
+    CHECK(m6502_check_snapshot(&bad) == M6502_OK);
+    bad.step = 0;
+    CHECK(m6502_check_snapshot(&bad) == M6502_ERROR_INVALID_SNAPSHOT);
+    bad.step = 6;
+    CHECK(m6502_check_snapshot(&bad) == M6502_ERROR_INVALID_SNAPSHOT);
+
     /* A refused snapshot changes nothing. */
     bad = good;
     bad.regs.a = 0x99;

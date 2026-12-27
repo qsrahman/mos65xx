@@ -40,6 +40,30 @@ m6502_tick
 
 Stores, shifts, increments and decrements use the same function as the reads of their addressing mode. Which of them an opcode is decides what happens at the effective address, so the cycle counts depend on it.
 
+## A worked example: `LDA $1234,X`
+
+The bytes `BD 34 12` are at `$8002`, and X is `$22`. The table is what the library does on each tick, the same as a bus trace of it. Each row says which function runs and the value of `cpu->step` once the tick is over, which is what the next tick starts from.
+
+| Tick | Bus access | Runs | After the tick |
+|---|---|---|---|
+| 1 | read `$8002`, opcode fetch, gets `$BD` | `run_cycle` sees `step == 0`, so `tick_fetch`: it keeps the opcode | PC `$8003`, `step` 1 |
+| 2 | read `$8003`, operand fetch, gets `$34` | `run_cycle` looks the opcode up: `LDA`, absolute,X, so `m6502_tick_absolute_indexed` at `ABSOLUTE_INDEXED_FETCH_LOW` | `base` `$0034`, PC `$8004`, `step` 2 |
+| 3 | read `$8004`, operand fetch, gets `$12` | the same function at `ABSOLUTE_INDEXED_FETCH_HIGH` | `base` `$1234`, `addr` `$1256` (base + X), PC `$8005`, `step` 3 |
+| 4 | read `$1256`, data, gets `$80` | the same function at `ABSOLUTE_INDEXED_READ` hands over to `tick_indexed_access`: the sum stayed in the page of `base` and `LDA` is a read, so this read is the real one and `tick_access` does it, with `m6502_execute_read` setting A to `$80` and N | `step` 0, result `M6502_TICK_INSTRUCTION_COMPLETE` |
+
+With X = `$F0` the sum is `$1324`, in another page. The chip applies the carry into the high byte one cycle late, so it first reads at the right low byte on the old high byte. Ticks 1 to 3 are the same, apart from `addr` being `$1324`. Then:
+
+| Tick | Bus access | Runs | After the tick |
+|---|---|---|---|
+| 4 | read `$1224`, a dummy read: the new low byte on the old high byte | `tick_indexed_access` sees that `addr` and the address it read from differ, so this read is dropped | `step` 4 |
+| 5 | read `$1324`, data, gets `$80` | `tick_indexed_access` is now past `ABSOLUTE_INDEXED_READ`, so `tick_access` runs at `step` 4 and `m6502_execute_read` loads A | `step` 0, `M6502_TICK_INSTRUCTION_COMPLETE` |
+
+So the 4 or 5 cycles of `LDA abs,X` are not looked up from a table: the page check in `tick_indexed_access` makes the extra tick happen, and it happens only for a read. A store (`STA $1234,X`) and a read-modify-write (`INC $1234,X`) always take the dummy read first, which is why they always cost more.
+
+Two things run after every tick, whichever function ran in it. `apply_so` sets V for a noted SO edge, and `poll_interrupts` samples IRQ and NMI so that the next `tick_fetch` can start an interrupt instead of an instruction. Neither shows up in the bus trace.
+
+To read the same sequence for another instruction, find the routine for its addressing mode in `addressing.c` (or for `JSR`, `RTS`, `RTI`, `JMP`, push, pull and `BRK`, in `control.c`). Its comment has a table of cycles against the `step` names, and `internal.h` has the names for `BRK`, reset, jam and the returns.
+
 ## Files
 
 | File | Contents |

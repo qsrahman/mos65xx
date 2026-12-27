@@ -88,6 +88,47 @@ Move the assertion one cycle later, to just before cycle 2. The sample is taken 
 
 `poll_interrupts` has the details this leaves out: what a held (RDY) cycle does to the samples, the special cases for `CLI` and `SEI`, and why NMI is not seen in cycles 5 and 6 of the interrupt sequence.
 
+## Quirks: where each lives and what pins it
+
+The hardware behaviours that are easy to break by accident, with the function that implements each and the tests that fail when it is broken. The names are test functions in `tests/`; `m6502_tests` runs them all. Each row was checked by breaking that one behaviour in a scratch copy and running every test, so the tests listed here are ones that did fail, not ones that look related. A row lists the most specific tests, not every one that failed. The SingleStepTests, Seddon and perfect6502 comparisons need their data directories and check most of these as well.
+
+| Behaviour | Function | Tests |
+|---|---|---|
+| Reset sets I on its first tick | `tick_reset` | `test_reset_sequence` |
+| Reset reads the stack where an interrupt would push, and SP still drops by 3 | `tick_reset` | `test_reset_sequence`, `test_control_sequences_together` |
+| An NMI edge before reset's last cycle is dropped | `m6502_set_nmi_line` | `test_nmi_edge_during_reset`, `test_interrupt_results_and_reset` |
+| A jammed CPU reads the byte after the opcode, `$FFFF`, `$FFFE` twice, then `$FFFF` | `tick_jam` | `test_jam` |
+| An interrupt acts on the sample from the second-to-last cycle, which makes `CLI`, `SEI` and `PLP` take effect one instruction late | `poll_interrupts`, `tick_fetch` | `test_irq_entry_and_polling`, `test_interrupts_with_rdy` |
+| IRQ is sampled with I as it is in that cycle | `poll_interrupts` | `test_irq_entry_and_polling` |
+| NMI is an edge, not a level | `m6502_set_nmi_line` | `test_nmi_entry`, `test_nmi_during_an_interrupt_sequence` |
+| A taken branch that stays in its page polls on its first cycle | `m6502_tick_branch` | `test_branch_polling` |
+| NMI is not seen in cycles 5 and 6 of an interrupt sequence | `poll_interrupts` | `test_nmi_during_an_interrupt_sequence` |
+| An NMI that has arrived by the P push takes over the vector of `BRK` and IRQ | `m6502_tick_brk` | `test_nmi_entry`, `test_nmi_during_an_interrupt_sequence` |
+| `BRK` and `PHP` push P with B and U set | `pushed_status` | `test_brk_and_rti`, `test_stack_push` |
+| IRQ and NMI entry push P with B clear | `m6502_tick_brk` | `test_irq_entry_and_polling`, `test_control_sequences_together` |
+| IRQ and NMI entry do not skip the byte after the opcode, which `BRK` does | `m6502_tick_brk` | `test_control_sequences_together` |
+| `PLP` and `RTI` load P with U set and B clear | `m6502_normalized_status` | `test_stack_pull`, `test_brk_and_rti` |
+| `JSR` pushes the address of its last byte | `m6502_tick_jsr` | `test_subroutines` |
+| `JMP (indirect)` does not carry into the pointer's high byte | `m6502_tick_jump` | `test_jumps` |
+| Zero page,X and ,Y wrap within page zero | `m6502_tick_zeropage_indexed` | `test_indexed_loads`, `test_stores` |
+| The pointer of `(zp,X)` wraps within page zero | `m6502_tick_indexed_indirect` | `test_indirect_lda` |
+| The pointer of `(zp),Y` wraps within page zero | `m6502_tick_indirect_indexed` | `test_indirect_lda` |
+| An indexed read that stays in its page takes no extra cycle; one that crosses reads the unfixed address first | `tick_indexed_access` | `test_indexed_reads_at_page_boundaries` |
+| An indexed store or read-modify-write always does that extra read | `tick_indexed_access` | `test_stores`, `test_memory_modify` |
+| A read-modify-write writes the old value back before the new one | `tick_access` | `test_memory_modify`, `test_modify_and_combine` |
+| An implied or accumulator instruction reads the byte after its opcode | `m6502_tick_implied` | `test_nop_completes_in_two_cycles`, `test_implied_instructions` |
+| `SHX`, `SHY`, `AHX` and `TAS` mask the stored value, and the address after a page cross | `masked_address`, `write_masked` | `test_masked_stores`, `test_masked_stores_after_an_rdy_stall` |
+| `XAA` and `LXA` use the configured magic constant | `m6502_execute_read` | `test_unstable_reads` |
+| RDY stalls a read | `m6502_read_cycle` | `test_rdy_holds_reads`, `test_rdy_on_every_read_cycle` |
+| RDY does not stall a write | `m6502_write_cycle` | `test_rdy_on_every_read_cycle`, `test_interrupts_with_rdy` |
+| With `quiet_held_reads`, a held read makes no bus access | `m6502_read_cycle` | `test_quiet_held_reads` |
+| An SO edge sets V after the cycle, and an instruction that writes V wins over it | `apply_so` | `test_so_sets_v` |
+| A CPU without decimal mode (the 2A03) adds in binary even with D set | `decimal_mode` | `test_decimal_disabled` |
+
+Two behaviours have no test that fails when they break, in the own tests or in the three external comparisons:
+- **`m6502_tick_branch`'s second poll on a branch across a page** (`irq_seen` and `nmi_seen` taking `irq_due` and `nmi_due` as well). The comment there says either poll is enough, so it may be redundant, or it may be untested.
+- **The upper bound on the step of a jammed snapshot** in `m6502_check_snapshot`: loosening it from 5 to 9 is not noticed, so `test_snapshot_rejects_impossible_states` does not try a jammed step above 5.
+
 ## Files
 
 | File | Contents |

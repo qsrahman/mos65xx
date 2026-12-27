@@ -64,7 +64,8 @@ m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot) {
     if (snapshot->reset_pending) {
         step_exists = !snapshot->jammed && snapshot->step <= RESET_READ_VECTOR_HIGH;
     } else if (snapshot->jammed) {
-        step_exists = info->op == M6502_OP_KIL && snapshot->step >= 1 && snapshot->step <= 5;
+        step_exists = info->op == M6502_OP_KIL && snapshot->step >= JAM_READ_NEXT &&
+                      snapshot->step <= JAM_READ_FFFF_2;
     } else {
         step_exists = snapshot->step < info->max_cycles;
     }

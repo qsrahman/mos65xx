@@ -52,6 +52,18 @@ enum {
     RESET_READ_VECTOR_HIGH = 6 /* cycle 7, the last */
 };
 
+/*
+ * The cycles of a jammed CPU, by step. A KIL's fetch leaves step at 1, and each cycle read after
+ * that moves it on until JAM_READ_FFFF_2, which repeats.
+ */
+enum {
+    JAM_READ_NEXT = 1,    /* the byte after the opcode */
+    JAM_READ_FFFF_1 = 2,  /* $FFFF */
+    JAM_READ_FFFE_1 = 3,  /* $FFFE, twice */
+    JAM_READ_FFFE_2 = 4,
+    JAM_READ_FFFF_2 = 5   /* $FFFF, and again every cycle until reset */
+};
+
 /* The vectors: where the low byte of a handler's address is, and the high byte follows. */
 #define VECTOR_NMI UINT16_C(0xFFFA)
 #define VECTOR_RESET UINT16_C(0xFFFC)

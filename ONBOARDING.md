@@ -276,7 +276,7 @@ The first cycle of every instruction: reads the opcode at PC. If not held, it re
 
 ### `tick_jam`
 
-A jammed CPU only reads: the byte after the opcode, then `$FFFF`, `$FFFE` twice and `$FFFF` from then on. `step` counts up to the last of these and stays. RDY repeats a read as usual, and IRQ and NMI are ignored.
+A jammed CPU only reads: the byte after the opcode, then `$FFFF`, `$FFFE` twice and `$FFFF` from then on. `step` counts up to the last of these and stays. The steps are `JAM_READ_NEXT` (1), `JAM_READ_FFFF_1`, `JAM_READ_FFFE_1`, `JAM_READ_FFFE_2` and `JAM_READ_FFFF_2` (5), in `internal.h`; the fetch of the `KIL` leaves `step` at 1. RDY repeats a read as usual, and IRQ and NMI are ignored.
 
 ### `m6502_set_nz`
 

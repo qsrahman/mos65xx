@@ -233,18 +233,27 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
  * A jammed CPU only reads, until reset: the byte after the opcode, then $FFFF, $FFFE twice and
  * $FFFF from then on (SPECS.md 10.7). step stops at the last of these.
  *
+ *   Step             Reads from
+ *   JAM_READ_NEXT    PC (the byte after the KIL; PC does not move)
+ *   JAM_READ_FFFF_1  $FFFF
+ *   JAM_READ_FFFE_1  $FFFE
+ *   JAM_READ_FFFE_2  $FFFE
+ *   JAM_READ_FFFF_2  $FFFF, every cycle from here on
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Optional pointer to receive cycle information.
  * @return The result of the tick, indicating the CPU remains jammed.
  * @note cpu->step counts the completed cycles of the instruction in progress; 0 means fetch next.
  */
 static m6502_tick_result_t tick_jam(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
-    const uint16_t addr = cpu->step == 1                     ? cpu->regs.pc
-                          : cpu->step == 3 || cpu->step == 4 ? UINT16_C(0xFFFE)
-                                                             : UINT16_C(0xFFFF);
+    const uint16_t addr = cpu->step == JAM_READ_NEXT ? cpu->regs.pc
+                          : cpu->step == JAM_READ_FFFE_1 || cpu->step == JAM_READ_FFFE_2
+                              ? UINT16_C(0xFFFE)
+                              : UINT16_C(0xFFFF);
     uint8_t discarded;
 
-    if (m6502_read_cycle(cpu, addr, M6502_ACCESS_JAM, cycle_out, &discarded) && cpu->step < 5) {
+    if (m6502_read_cycle(cpu, addr, M6502_ACCESS_JAM, cycle_out, &discarded) &&
+        cpu->step < JAM_READ_FFFF_2) {
         cpu->step = (uint8_t)(cpu->step + 1U);
     }
     return M6502_TICK_JAMMED;

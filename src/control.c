@@ -264,6 +264,15 @@ m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
  * RTS and RTI start like a pull. RTI then pulls P and PC. RTS pulls PC, reads the byte there and
  * steps past it.
  *
+ *   Cycle  Step                     RTS                          RTI
+ *     1                             opcode fetch (tick_fetch, not here)
+ *     2    RETURN_DUMMY_READ        read at PC and drop the byte
+ *     3    RETURN_STACK_DUMMY_READ  read the stack at SP and drop the byte
+ *     4    RETURN_PULL_FIRST        pull PCL                     pull P
+ *     5    RETURN_PULL_SECOND       pull PCH; PC is set          pull PCL
+ *     6    RETURN_LAST              read at PC and drop it;      pull PCH; PC is set
+ *                                   PC moves past it
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
@@ -273,30 +282,37 @@ m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     uint8_t value;
 
     switch (cpu->step) {
-        case 1:
-            return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
-        case 2:
-            return advance(cpu, stack_dummy_read(cpu, cycle_out));
-        case 3:
+        case RETURN_DUMMY_READ:
+            if (dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
+                cpu->step = RETURN_STACK_DUMMY_READ;
+            }
+            break;
+        case RETURN_STACK_DUMMY_READ:
+            if (stack_dummy_read(cpu, cycle_out)) {
+                cpu->step = RETURN_PULL_FIRST;
+            }
+            break;
+        case RETURN_PULL_FIRST:
             if (pull(cpu, cycle_out, &value)) {
                 if (rti) {
                     cpu->regs.p = m6502_normalized_status(value);
                 } else {
                     cpu->data = value;
                 }
-                cpu->step = 4;
+                cpu->step = RETURN_PULL_SECOND;
             }
             break;
-        case 4:
+        case RETURN_PULL_SECOND:
             if (pull(cpu, cycle_out, &value)) {
                 if (rti) {
                     cpu->data = value;
                 } else {
                     cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
                 }
-                cpu->step = 5;
+                cpu->step = RETURN_LAST;
             }
             break;
+        case RETURN_LAST:
         default:
             if (rti) {
                 if (!pull(cpu, cycle_out, &value)) {

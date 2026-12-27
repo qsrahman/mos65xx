@@ -436,7 +436,7 @@ static void apply_so(m6502_t* cpu) {
         (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV || op == M6502_OP_RRA ||
          op == M6502_OP_ISC || op == M6502_OP_USBC || op == M6502_OP_ARR);
     const bool wrote = arithmetic || (done && (op == M6502_OP_BIT || op == M6502_OP_PLP)) ||
-                       (!cpu->held && cpu->step == 4 && op == M6502_OP_RTI);
+                       (!cpu->held && cpu->step == RETURN_PULL_SECOND && op == M6502_OP_RTI);
 
     if (cpu->so_edge && !wrote && !cpu->so_blocked) {
         cpu->regs.p |= P_V;

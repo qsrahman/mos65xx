@@ -39,6 +39,19 @@ enum {
 };
 
 /*
+ * The cycles of RTS and RTI, by step. RTI pulls P, then PCL and PCH; RTS pulls PCL and PCH, then
+ * steps past the byte at the address it returns to. As for BRK, a step is one less than the
+ * cycle's number.
+ */
+enum {
+    RETURN_DUMMY_READ = 1,       /* cycle 2: a read at PC, dropped */
+    RETURN_STACK_DUMMY_READ = 2, /* cycle 3: a read of the stack at SP, dropped */
+    RETURN_PULL_FIRST = 3,       /* cycle 4: RTI pulls P; RTS pulls PCL */
+    RETURN_PULL_SECOND = 4,      /* cycle 5: RTI pulls PCL; RTS pulls PCH */
+    RETURN_LAST = 5              /* cycle 6: RTI pulls PCH; RTS reads at PC and steps past it */
+};
+
+/*
  * The cycles of reset, by the step at which each runs. Reset has no opcode fetch: its first cycle
  * is step 0, so a step is one less than the cycle's number, as for BRK, and there are seven.
  */

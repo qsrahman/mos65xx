@@ -51,7 +51,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `src/control.c` | Stack access, jumps, calls, returns and `BRK` |
 | `src/snapshot.c` | Saving, checking and restoring the CPU state |
 | `src/debug.c` | The disassembler and the trace text |
-| `src/internal.h` | What the CPU files share: status-bit and opcode constants, the `BRK_*` and `RESET_*` step names and `VECTOR_*` addresses, `current_op` and the shared functions; not part of the API |
+| `src/internal.h` | What the CPU files share: status-bit and opcode constants, the `BRK_*`, `RESET_*`, `JAM_*` and `RETURN_*` step names and `VECTOR_*` addresses, `current_op` and the shared functions; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `CHANGELOG.md` | What each release changes for a user of the library |
@@ -539,7 +539,7 @@ The pushed address is that of the `JSR`'s last byte.
 
 ### `m6502_tick_return`
 
-`RTS` and `RTI` begin with a dummy read at PC and one of the stack. `RTI` then pulls P, PCL and PCH. `RTS` pulls PCL and PCH, reads the byte at that address and moves PC past it.
+The steps are `RETURN_DUMMY_READ`, `RETURN_STACK_DUMMY_READ`, `RETURN_PULL_FIRST`, `RETURN_PULL_SECOND` and `RETURN_LAST` (1 to 5, in `internal.h`, since `apply_so` uses `RETURN_PULL_SECOND` to see that `RTI` has pulled P), and the function's comment has the cycle table. `RTS` and `RTI` begin with a dummy read at PC and one of the stack. `RTI` then pulls P, PCL and PCH. `RTS` pulls PCL and PCH, reads the byte at that address and moves PC past it.
 
 ### `drop_nmi`
 

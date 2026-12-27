@@ -516,7 +516,7 @@ P as `PHP` and `BRK` push it, with B and U set.
 
 ### `m6502_tick_push` and `m6502_tick_pull`
 
-`PHA`/`PHP`: dummy read at PC, then the push. `PLA`/`PLP`: dummy read at PC, dummy read of the stack, then the pull. `PLA` sets N and Z; `PLP` takes P with U forced on and B off.
+`m6502_tick_push` has the steps `PUSH_DUMMY_READ` and `PUSH_WRITE` (1 and 2, local to `control.c`), and its comment has the cycle table. `PHA`/`PHP`: dummy read at PC, then the push. `PLA`/`PLP`: dummy read at PC, dummy read of the stack, then the pull. `PLA` sets N and Z; `PLP` takes P with U forced on and B off.
 
 ### `m6502_tick_jump`
 

@@ -97,18 +97,32 @@ static uint8_t pushed_status(const m6502_t* cpu) {
     return (uint8_t)(cpu->regs.p | 0x30U);
 }
 
+/* The steps of PHA and PHP. */
+enum {
+    PUSH_DUMMY_READ = 1, /* cycle 2 */
+    PUSH_WRITE = 2       /* cycle 3, the last */
+};
+
 /**
  * Handle the PHA (Push Accumulator) and PHP (Push Processor Status) instruction sequence.
  *
  * PHA and PHP: a dummy read of the next byte, then the write.
+ *
+ *   Cycle  Step             What happens
+ *     1                     opcode fetch (tick_fetch, not here)
+ *     2    PUSH_DUMMY_READ  read at PC and drop the byte
+ *     3    PUSH_WRITE       write A (PHA) or P with B and U set (PHP) at $0100 | SP; SP drops
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
  */
 m6502_tick_result_t m6502_tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
-    if (cpu->step == 1) {
-        return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
+    if (cpu->step == PUSH_DUMMY_READ) {
+        if (dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
+            cpu->step = PUSH_WRITE;
+        }
+        return M6502_TICK_PROGRESS;
     }
     push(cpu,
          current_op(cpu) == M6502_OP_PHA ? cpu->regs.a : pushed_status(cpu),

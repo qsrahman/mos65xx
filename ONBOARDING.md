@@ -725,7 +725,7 @@ Returns `jammed`.
 
 ### `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot`
 
-`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. It keeps the older names for the interrupt state (`irq_seen`, `irq_due`, `nmi_seen`, `nmi_due`, `nmi_pending`), because hosts such as qnes store them by name; `snapshot.c` maps them to `irq_last_poll`, `irq_prev_poll`, `nmi_last_poll`, `nmi_prev_poll` and `nmi_latched`. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupting` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
+`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupting` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
 
 ### Diagnostics: `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace`
 

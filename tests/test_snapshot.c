@@ -285,12 +285,12 @@ bool test_accepted_random_snapshots_run_safely(void) {
         snapshot.so_edge = next_random(&state) % 2U != 0U;
         snapshot.so_blocked = next_random(&state) % 2U != 0U;
         snapshot.interrupting = next_random(&state) % 8U == 0U;
-        snapshot.irq_seen = next_random(&state) % 2U != 0U;
-        snapshot.irq_due = next_random(&state) % 2U != 0U;
-        snapshot.nmi_seen = next_random(&state) % 2U != 0U;
-        snapshot.nmi_due = next_random(&state) % 2U != 0U;
+        snapshot.irq_last_poll = next_random(&state) % 2U != 0U;
+        snapshot.irq_prev_poll = next_random(&state) % 2U != 0U;
+        snapshot.nmi_last_poll = next_random(&state) % 2U != 0U;
+        snapshot.nmi_prev_poll = next_random(&state) % 2U != 0U;
         snapshot.reset_pending = next_random(&state) % 8U == 0U;
-        snapshot.nmi_pending = next_random(&state) % 2U != 0U;
+        snapshot.nmi_latched = next_random(&state) % 2U != 0U;
         if (m6502_check_snapshot(&snapshot) != M6502_OK) {
             continue;
         }

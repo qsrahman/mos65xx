@@ -434,7 +434,7 @@ If RDY holds that dummy read and a page was crossed, the chip fixes the high byt
 
 ### `m6502_tick_absolute_indexed`
 
-Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. `step` 1 and 2 fetch the base address into `base`, and `step` 2 also puts base plus index in `addr`. From `step` 3 it is `tick_indexed_access`.
+Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. The steps are `ABSOLUTE_INDEXED_FETCH_LOW`, `ABSOLUTE_INDEXED_FETCH_HIGH` and `ABSOLUTE_INDEXED_READ` (1 to 3, local to `addressing.c`; `tick_indexed_access` runs the step after `READ` at the final address), and the function's comment has the cycle table, including the cycle that a read without a page cross skips. `step` 1 and 2 fetch the base address into `base`, and `step` 2 also puts base plus index in `addr`. From `step` 3 it is `tick_indexed_access`.
 
 ```text
 X = $22

@@ -306,10 +306,34 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     return M6502_TICK_PROGRESS;
 }
 
+/*
+ * The steps of an absolute,X or ,Y instruction. tick_indexed_access takes it from READ on, and
+ * runs the cycles after it, from step READ + 1, at the final address.
+ */
+enum {
+    ABSOLUTE_INDEXED_FETCH_LOW = 1,  /* cycle 2 */
+    ABSOLUTE_INDEXED_FETCH_HIGH = 2, /* cycle 3 */
+    ABSOLUTE_INDEXED_READ = 3        /* cycle 4: a read at the address before the carry is added */
+};
+
 /**
  * Execute an instruction with absolute indexed addressing mode.
  *
  * Cycles 2 and 3 fetch the base address; tick_indexed_access does the rest from cycle 4.
+ *
+ *   Cycle  Step                         What happens
+ *     1                                 opcode fetch (tick_fetch, not here)
+ *     2    ABSOLUTE_INDEXED_FETCH_LOW   read the low base byte into base
+ *     3    ABSOLUTE_INDEXED_FETCH_HIGH  read the high base byte; addr = base + X or Y
+ *     4    ABSOLUTE_INDEXED_READ        read at the high byte of base and the low byte of addr.
+ *                                       A read that did not cross a page ends here, as that
+ *                                       address is the right one. Otherwise the byte is dropped:
+ *                                       a read that crossed a page, a store and a
+ *                                       read-modify-write all spend this cycle on it
+ *     5    ABSOLUTE_INDEXED_READ + 1    at addr: the read after a page cross, a store, or the
+ *                                       value read of a read-modify-write
+ *     6                                 read-modify-write only: write the old value back
+ *     7                                 read-modify-write only: write the new value
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
@@ -318,12 +342,13 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
 m6502_tick_result_t m6502_tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step < 3) {
+    if (cpu->step < ABSOLUTE_INDEXED_READ) {
         if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
             return M6502_TICK_PROGRESS;
         }
-        if (cpu->step == 1) {
+        if (cpu->step == ABSOLUTE_INDEXED_FETCH_LOW) {
             cpu->base = value;
+            cpu->step = ABSOLUTE_INDEXED_FETCH_HIGH;
         } else {
             const uint8_t index =
                 m6502_get_opcode_info(cpu->opcode)->mode == M6502_ADDRESSING_ABSOLUTE_X
@@ -332,12 +357,12 @@ m6502_tick_result_t m6502_tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t
 
             cpu->base = (uint16_t)(cpu->base | ((uint16_t)value << 8));
             cpu->addr = (uint16_t)(cpu->base + index);
+            cpu->step = ABSOLUTE_INDEXED_READ;
         }
-        cpu->step = (uint8_t)(cpu->step + 1U);
         return M6502_TICK_PROGRESS;
     }
 
-    return tick_indexed_access(cpu, cycle_out, 3);
+    return tick_indexed_access(cpu, cycle_out, ABSOLUTE_INDEXED_READ);
 }
 
 /**

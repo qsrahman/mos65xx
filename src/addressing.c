@@ -504,6 +504,11 @@ m6502_tick_result_t m6502_tick_indirect_indexed(m6502_t* cpu, m6502_cycle_info_t
  * An implied or accumulator instruction has no operand, but the NMOS part still reads the byte
  * after the opcode and discards it, leaving PC there so that the same byte is fetched next.
  *
+ *   Cycle  What happens
+ *     1    opcode fetch (tick_fetch, not here)
+ *     2    read at PC and drop the byte, and do the operation; the instruction ends. It has one
+ *          step, 1, so there is nothing to name
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
  * @return The tick result indicating progress or completion.

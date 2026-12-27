@@ -89,7 +89,7 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     cpu->addr = 0;
     cpu->base = 0;
     cpu->opcode = 0;
-    cpu->step = 0;
+    cpu->step = STEP_OPCODE_FETCH;
     cpu->data = 0;
 
     return M6502_OK;
@@ -219,7 +219,7 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     } else if (step == RESET_READ_VECTOR_HIGH) {
         cpu->regs.pc = (uint16_t)(((uint16_t)data << 8) | cpu->addr);
         cpu->reset_pending = false;
-        cpu->step = 0;
+        cpu->step = STEP_OPCODE_FETCH;
         return M6502_TICK_RESET_COMPLETE;
     }
 
@@ -279,7 +279,7 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         cpu->opcode = opcode;
         cpu->mask_lost = false;
         cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
-        cpu->step = 1;
+        cpu->step = STEP_AFTER_FETCH;
         if (m6502_get_opcode_info(opcode)->op == M6502_OP_KIL) {
             cpu->jammed = true;
             return M6502_TICK_JAMMED;
@@ -302,10 +302,10 @@ static void poll_interrupts(m6502_t* cpu) {
     if (!cpu->held) {
         cpu->irq_due = cpu->irq_seen;
         cpu->nmi_due = cpu->nmi_seen;
-    } else if (cpu->step == 1 && cpu->opcode == OPCODE_CLI) {
+    } else if (cpu->step == STEP_AFTER_FETCH && cpu->opcode == OPCODE_CLI) {
         /* CLI and SEI have nothing to wait for in cycle 2, so I changes while they are held. */
         masked = false;
-    } else if (cpu->step == 1 && cpu->opcode == OPCODE_SEI) {
+    } else if (cpu->step == STEP_AFTER_FETCH && cpu->opcode == OPCODE_SEI) {
         cpu->nmi_seen = cpu->nmi_pending;
         return;
     }
@@ -345,7 +345,7 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
         return M6502_OK;
     }
 
-    if (cpu->step == 0) {
+    if (cpu->step == STEP_OPCODE_FETCH) {
         *result_out = tick_fetch(cpu, cycle_out);
         return M6502_OK;
     }
@@ -430,7 +430,7 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
  */
 static void apply_so(m6502_t* cpu) {
     const m6502_operation_t op = current_op(cpu);
-    const bool done = !cpu->held && cpu->step == 0;
+    const bool done = !cpu->held && cpu->step == STEP_OPCODE_FETCH;
     const bool arithmetic =
         done &&
         (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV || op == M6502_OP_RRA ||
@@ -678,7 +678,7 @@ m6502_error_t m6502_set_registers(m6502_t* cpu, const m6502_registers_t* regs) {
     if (error != M6502_OK) {
         return error;
     }
-    if (cpu->step != 0 || cpu->jammed || cpu->reset_pending) {
+    if (cpu->step != STEP_OPCODE_FETCH || cpu->jammed || cpu->reset_pending) {
         return M6502_ERROR_NOT_BETWEEN_INSTRUCTIONS;
     }
 

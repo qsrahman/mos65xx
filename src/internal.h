@@ -25,6 +25,17 @@
 #define OPCODE_SEI 0x78U
 
 /*
+ * The two steps that every instruction has. cpu->step counts the cycles of the instruction already
+ * run: STEP_OPCODE_FETCH means none has, so the next cycle fetches an opcode, and an instruction
+ * that finishes returns to it. STEP_AFTER_FETCH is the opcode just fetched, with the instruction's
+ * own cycles still to come.
+ */
+enum {
+    STEP_OPCODE_FETCH = 0,
+    STEP_AFTER_FETCH = 1
+};
+
+/*
  * The cycles of BRK, and of the IRQ and NMI entries, which run the same sequence. cpu->step counts
  * the cycles of the instruction already run, and 0 means the next one is the opcode fetch, so each
  * name is the step at which the cycle it names runs. The opcode fetch itself is cycle 1.

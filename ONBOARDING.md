@@ -75,7 +75,7 @@ To read the same sequence for another instruction, find the routine for its addr
 | `src/control.c` | Stack access, jumps, calls, returns and `BRK` |
 | `src/snapshot.c` | Saving, checking and restoring the CPU state |
 | `src/debug.c` | The disassembler and the trace text |
-| `src/internal.h` | What the CPU files share: status-bit and opcode constants, the `BRK_*`, `RESET_*`, `JAM_*` and `RETURN_*` step names and `VECTOR_*` addresses, `current_op` and the shared functions; not part of the API |
+| `src/internal.h` | What the CPU files share: status-bit and opcode constants, the `STEP_*` names of the two steps every instruction has, the `BRK_*`, `RESET_*`, `JAM_*` and `RETURN_*` step names and `VECTOR_*` addresses, `current_op` and the shared functions; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `CHANGELOG.md` | What each release changes for a user of the library |
@@ -296,7 +296,7 @@ I is set even if RDY holds the first cycle. PC changes only once both vector byt
 
 ### `tick_fetch`
 
-The first cycle of every instruction: reads the opcode at PC. If not held, it remembers the opcode, advances PC and sets `step = 1`. It decodes nothing but JAM, which sets `jammed` there and then; the next tick does the rest.
+The first cycle of every instruction: reads the opcode at PC. If not held, it remembers the opcode, advances PC and sets `step` to `STEP_AFTER_FETCH` (1). Every instruction ends by setting `step` back to `STEP_OPCODE_FETCH` (0), which is what `run_cycle` tests to choose `tick_fetch`. It decodes nothing but JAM, which sets `jammed` there and then; the next tick does the rest.
 
 ### `tick_jam`
 
@@ -433,7 +433,7 @@ Sorts an opcode into read, write or read-modify-write. This is what separates th
 
 ### `tick_access`
 
-The cycles at the effective address in `addr`; the caller says which `step` is the first of them.
+The cycles at the effective address in `addr`; the caller says which `step` is the first of them. A read-modify-write runs on from there as `write_back_step` (the old value written back) and `final_write_step` (the new value written), which the function computes from that first step.
 
 | Class | Cycles |
 |---|---|
@@ -452,7 +452,7 @@ $0010: 82   tick 5: write the new value → complete
 
 ### `tick_indexed_access`
 
-The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
+The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. The caller passes the step of the read at the unindexed address, and `access_step`, the step after it, is where `tick_access` runs at `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
 
 If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `high_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access. Before the write of `SHX`, `SHY`, `AHX` and `TAS` that address is `masked_address`, as on the netlist.
 

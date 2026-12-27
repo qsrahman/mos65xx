@@ -68,7 +68,7 @@ static bool stack_dummy_read(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
  * @return M6502_TICK_INSTRUCTION_COMPLETE.
  */
 static m6502_tick_result_t finish(m6502_t* cpu) {
-    cpu->step = 0;
+    cpu->step = STEP_OPCODE_FETCH;
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
@@ -449,7 +449,7 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
                 break;
             }
             cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
-            cpu->step = 0;
+            cpu->step = STEP_OPCODE_FETCH;
             if (cpu->interrupting) {
                 cpu->interrupting = false;
                 return M6502_TICK_INTERRUPT_COMPLETE;

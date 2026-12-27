@@ -73,19 +73,6 @@ static m6502_tick_result_t finish(m6502_t* cpu) {
 }
 
 /**
- * The result of any other cycle: move on only if it was not held.
- * @param cpu Pointer to the CPU state.
- * @param done True if the current cycle completed successfully.
- * @return M6502_TICK_PROGRESS.
- */
-static m6502_tick_result_t advance(m6502_t* cpu, bool done) {
-    if (done) {
-        cpu->step = (uint8_t)(cpu->step + 1U);
-    }
-    return M6502_TICK_PROGRESS;
-}
-
-/**
  * Get the status byte as it would be pushed onto the stack.
  *
  * The status byte as PHP and BRK push it: B and U, which are not real flags, read as 1.
@@ -130,10 +117,24 @@ m6502_tick_result_t m6502_tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     return finish(cpu);
 }
 
+/* The steps of PLA and PLP. */
+enum {
+    PULL_DUMMY_READ = 1,       /* cycle 2 */
+    PULL_STACK_DUMMY_READ = 2, /* cycle 3 */
+    PULL_READ = 3              /* cycle 4, the last */
+};
+
 /**
  * Handle the PLA (Pull Accumulator) and PLP (Pull Processor Status) instruction sequence.
  *
  * PLA and PLP: dummy reads of the next byte and of the stack while SP moves, then the pull.
+ *
+ *   Cycle  Step                   What happens
+ *     1                           opcode fetch (tick_fetch, not here)
+ *     2    PULL_DUMMY_READ        read at PC and drop the byte
+ *     3    PULL_STACK_DUMMY_READ  read the stack at SP and drop the byte; SP rises
+ *     4    PULL_READ              read the value at $0100 | SP: PLA loads A and sets N and Z, PLP
+ *                                 loads P with U set and B clear
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
@@ -142,11 +143,17 @@ m6502_tick_result_t m6502_tick_push(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
 m6502_tick_result_t m6502_tick_pull(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step == 1) {
-        return advance(cpu, dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out));
+    if (cpu->step == PULL_DUMMY_READ) {
+        if (dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
+            cpu->step = PULL_STACK_DUMMY_READ;
+        }
+        return M6502_TICK_PROGRESS;
     }
-    if (cpu->step == 2) {
-        return advance(cpu, stack_dummy_read(cpu, cycle_out));
+    if (cpu->step == PULL_STACK_DUMMY_READ) {
+        if (stack_dummy_read(cpu, cycle_out)) {
+            cpu->step = PULL_READ;
+        }
+        return M6502_TICK_PROGRESS;
     }
     if (!pull(cpu, cycle_out, &value)) {
         return M6502_TICK_PROGRESS;

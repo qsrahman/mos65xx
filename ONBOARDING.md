@@ -210,7 +210,7 @@ The walkthrough below follows the order in which a cycle uses the functions, not
 | `m6502.c` | `m6502_init`, `m6502_validate_cpu`, `m6502_validate_call`, `m6502_reset`, `m6502_normalized_status`, `m6502_read_cycle`, `m6502_write_cycle`, `tick_reset`, `tick_fetch`, `tick_jam`, `poll_interrupts`, `run_cycle`, `apply_so`, and the public `m6502_tick`, `m6502_step_instruction`, `m6502_run`, `m6502_run_until`, `m6502_set_irq_line`, `m6502_set_nmi_line`, `m6502_set_rdy_line`, `m6502_set_so_line`, `m6502_get_registers`, `m6502_set_registers`, `m6502_get_status`, `m6502_get_cycle_count`, `m6502_is_jammed` |
 | `execute.c` | `m6502_set_nz`, `compare`, `test_bits`, `add_with_carry`, `decimal_mode`, `add_decimal`, `subtract_with_carry`, `add`, `shift_left`, `shift_right`, `and_rotate`, `m6502_execute_read`, `m6502_store_value`, `m6502_execute_modify`, `m6502_operation_class`, `m6502_execute_implied` |
 | `addressing.c` | `m6502_fetch_operand`, the `tick_` functions of the addressing modes, `tick_access`, `tick_indexed_access`, `masked_address`, `write_masked`, `m6502_tick_implied`, `branch_taken`, `m6502_tick_branch` |
-| `control.c` | `push`, `pull`, `dummy_read`, `stack_dummy_read`, `finish`, `advance`, `pushed_status`, `m6502_tick_push`, `m6502_tick_pull`, `m6502_tick_jump`, `m6502_tick_jsr`, `m6502_tick_return`, `drop_nmi`, `m6502_tick_brk` |
+| `control.c` | `push`, `pull`, `dummy_read`, `stack_dummy_read`, `finish`, `pushed_status`, `m6502_tick_push`, `m6502_tick_pull`, `m6502_tick_jump`, `m6502_tick_jsr`, `m6502_tick_return`, `drop_nmi`, `m6502_tick_brk` |
 | `snapshot.c` | `m6502_get_snapshot`, `m6502_check_snapshot`, `m6502_set_snapshot` |
 | `debug.c` | `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace` |
 
@@ -506,9 +506,9 @@ $8082: ..   tick 4: dummy read, PC → $7F82 → complete
 
 `push` writes at `$0100 | SP` and moves SP down. `pull` reads one above SP and moves SP up, only if the read was not held. The dummy reads are the discarded cycles of the stack sequences.
 
-### `finish` and `advance`
+### `finish`
 
-The two ways a cycle of these sequences ends: `finish` completes the instruction; `advance` moves to the next `step` unless the cycle was held.
+Ends the instruction: it sets `step` back to 0 and returns `M6502_TICK_INSTRUCTION_COMPLETE`. A cycle that does not end the instruction sets its own next `step`, only if the bus access was not held.
 
 ### `pushed_status`
 
@@ -516,7 +516,7 @@ P as `PHP` and `BRK` push it, with B and U set.
 
 ### `m6502_tick_push` and `m6502_tick_pull`
 
-`m6502_tick_push` has the steps `PUSH_DUMMY_READ` and `PUSH_WRITE` (1 and 2, local to `control.c`), and its comment has the cycle table. `PHA`/`PHP`: dummy read at PC, then the push. `PLA`/`PLP`: dummy read at PC, dummy read of the stack, then the pull. `PLA` sets N and Z; `PLP` takes P with U forced on and B off.
+`m6502_tick_push` has the steps `PUSH_DUMMY_READ` and `PUSH_WRITE` (1 and 2), and `m6502_tick_pull` has `PULL_DUMMY_READ`, `PULL_STACK_DUMMY_READ` and `PULL_READ` (1 to 3); all are local to `control.c`, and the comments have the cycle tables. `PHA`/`PHP`: dummy read at PC, then the push. `PLA`/`PLP`: dummy read at PC, dummy read of the stack, then the pull. `PLA` sets N and Z; `PLP` takes P with U forced on and B off.
 
 ### `m6502_tick_jump`
 

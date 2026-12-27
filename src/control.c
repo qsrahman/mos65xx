@@ -196,11 +196,29 @@ m6502_tick_result_t m6502_tick_jump(m6502_t* cpu, m6502_cycle_info_t* cycle_out)
     return M6502_TICK_PROGRESS;
 }
 
+/* The steps of JSR. */
+enum {
+    JSR_FETCH_TARGET_LOW = 1,  /* cycle 2 */
+    JSR_STACK_DUMMY_READ = 2,  /* cycle 3 */
+    JSR_PUSH_PCH = 3,          /* cycle 4 */
+    JSR_PUSH_PCL = 4,          /* cycle 5 */
+    JSR_FETCH_TARGET_HIGH = 5  /* cycle 6, the last */
+};
+
 /**
  * Handle the JSR (Jump to Subroutine) instruction sequence.
  *
  * JSR fetches the target's high byte only after pushing PC, so the pushed address is that of the
  * JSR's last byte. RTS adds the one back.
+ *
+ *   Cycle  Step                   What happens
+ *     1                           opcode fetch (tick_fetch, not here)
+ *     2    JSR_FETCH_TARGET_LOW   read the low byte of the target into data
+ *     3    JSR_STACK_DUMMY_READ   read the stack at SP and drop the byte
+ *     4    JSR_PUSH_PCH           push the high byte of PC, which is the address of the last
+ *                                 operand byte
+ *     5    JSR_PUSH_PCL           push the low byte of PC
+ *     6    JSR_FETCH_TARGET_HIGH  read the high byte of the target; PC is the target
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
@@ -210,22 +228,26 @@ m6502_tick_result_t m6502_tick_jsr(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
     uint8_t value;
 
     switch (cpu->step) {
-        case 1:
+        case JSR_FETCH_TARGET_LOW:
             if (m6502_fetch_operand(cpu, cycle_out, &value)) {
                 cpu->data = value;
-                cpu->step = 2;
+                cpu->step = JSR_STACK_DUMMY_READ;
             }
             break;
-        case 2:
-            return advance(cpu, stack_dummy_read(cpu, cycle_out));
-        case 3:
+        case JSR_STACK_DUMMY_READ:
+            if (stack_dummy_read(cpu, cycle_out)) {
+                cpu->step = JSR_PUSH_PCH;
+            }
+            break;
+        case JSR_PUSH_PCH:
             push(cpu, (uint8_t)(cpu->regs.pc >> 8), cycle_out);
-            cpu->step = 4;
+            cpu->step = JSR_PUSH_PCL;
             break;
-        case 4:
+        case JSR_PUSH_PCL:
             push(cpu, (uint8_t)cpu->regs.pc, cycle_out);
-            cpu->step = 5;
+            cpu->step = JSR_FETCH_TARGET_HIGH;
             break;
+        case JSR_FETCH_TARGET_HIGH:
         default:
             if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
                 break;

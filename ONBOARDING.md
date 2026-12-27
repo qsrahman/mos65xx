@@ -524,6 +524,8 @@ P as `PHP` and `BRK` push it, with B and U set.
 
 ### `m6502_tick_jsr`
 
+The steps are `JSR_FETCH_TARGET_LOW`, `JSR_STACK_DUMMY_READ`, `JSR_PUSH_PCH`, `JSR_PUSH_PCL` and `JSR_FETCH_TARGET_HIGH` (1 to 5, local to `control.c`), and the function's comment has the cycle table.
+
 ```text
 $8000: 20   tick 1: fetch
 $8001: 34   tick 2: target low into data, PC → $8002

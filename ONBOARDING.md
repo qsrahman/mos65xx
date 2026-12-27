@@ -492,7 +492,7 @@ Picks the flag and sense from the opcode table: `BPL`/`BMI` test N, `BVC`/`BVS` 
 
 ### `m6502_tick_branch`
 
-Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats. A branch that stays in its page acts on the interrupt sample from its first cycle; one that crosses takes either that sample or the one from cycle 3.
+The steps are `BRANCH_FETCH_OFFSET`, `BRANCH_ADD_OFFSET` and `BRANCH_FIX_PAGE` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. Cycle 2 fetches the offset; a branch not taken completes there. A taken branch keeps the offset in `data` and on cycle 3 reads the byte at PC, discards it, and adds the signed offset. If the target is in the same page, PC takes it and the branch completes. Otherwise only PC's low byte moves, the target waits in `addr`, and cycle 4 reads from that wrong-page address before PC takes the target. If RDY holds cycle 4 of a forward branch, PC takes the target at once, so the repeats read there; a backward branch just repeats. A branch that stays in its page acts on the interrupt sample from its first cycle; one that crosses takes either that sample or the one from cycle 3.
 
 ```text
 Z = 0

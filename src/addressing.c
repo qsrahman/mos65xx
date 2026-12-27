@@ -552,12 +552,27 @@ static bool branch_taken(const m6502_t* cpu) {
     }
 }
 
+/* The steps of a branch. */
+enum {
+    BRANCH_FETCH_OFFSET = 1, /* cycle 2 */
+    BRANCH_ADD_OFFSET = 2,   /* cycle 3: only a taken branch gets here */
+    BRANCH_FIX_PAGE = 3      /* cycle 4: only a taken branch to another page gets here */
+};
+
 /**
  * Tick function for a branch instruction.
  *
  * Cycle 2 fetches the offset and ends a branch not taken. A taken branch spends cycle 3 reading
  * the next instruction byte while it adds the offset. The offset goes into PC's low byte first, so
  * a target in another page takes a fourth cycle: a read from the wrong page while PCH is fixed.
+ *
+ *   Cycle  Step                 What happens
+ *     1                         opcode fetch (tick_fetch, not here)
+ *     2    BRANCH_FETCH_OFFSET  read the offset; a branch not taken ends here
+ *     3    BRANCH_ADD_OFFSET    read at PC and drop the byte; add the signed offset to PC. A
+ *                               target in the same page ends here
+ *     4    BRANCH_FIX_PAGE      read at PC, which now has the right low byte and the old high
+ *                               byte, and drop the byte; PC is then the target
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
@@ -567,7 +582,7 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     uint8_t value;
     uint16_t target;
 
-    if (cpu->step == 3) {
+    if (cpu->step == BRANCH_FIX_PAGE) {
         if (!m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out, &value)) {
             /* Going forward, PC's high byte is fixed even while RDY holds; going back, not. */
             if (cpu->data < 0x80U) {
@@ -583,7 +598,7 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         return M6502_TICK_INSTRUCTION_COMPLETE;
     }
 
-    if (cpu->step == 1) {
+    if (cpu->step == BRANCH_FETCH_OFFSET) {
         if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
             return M6502_TICK_PROGRESS;
         }
@@ -592,7 +607,7 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
             return M6502_TICK_INSTRUCTION_COMPLETE;
         }
         cpu->data = value;
-        cpu->step = 2;
+        cpu->step = BRANCH_ADD_OFFSET;
         return M6502_TICK_PROGRESS;
     }
 
@@ -610,7 +625,7 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     if ((target & 0xFF00U) != (cpu->regs.pc & 0xFF00U)) {
         cpu->addr = target;
         cpu->regs.pc = (uint16_t)((cpu->regs.pc & 0xFF00U) | (target & 0x00FFU));
-        cpu->step = 3;
+        cpu->step = BRANCH_FIX_PAGE;
         return M6502_TICK_PROGRESS;
     }
     cpu->regs.pc = target;

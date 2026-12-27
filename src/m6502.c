@@ -254,7 +254,7 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         if (cpu->irq_due || cpu->nmi_due) {
             cpu->interrupting = true;
             cpu->opcode = OPCODE_BRK;
-            cpu->step = 1;
+            cpu->step = BRK_DUMMY_READ;
             return M6502_TICK_PROGRESS;
         }
         cpu->opcode = opcode;
@@ -295,9 +295,11 @@ static void poll_interrupts(m6502_t* cpu) {
     cpu->nmi_seen = (cpu->held && cpu->nmi_seen) || cpu->nmi_pending;
     /*
      * NMI is not seen in cycles 5 and 6 of BRK, IRQ and NMI, so the handler's first instruction
-     * runs. A held cycle 7 is seen again.
+     * runs. A held cycle 7 is seen again. This runs after the cycle, so step is already that of the
+     * next one: the vector reads are what follows cycles 5 and 6.
      */
-    if (cpu->opcode == OPCODE_BRK && (cpu->step == 5 || (cpu->step == 6 && !cpu->held))) {
+    if (cpu->opcode == OPCODE_BRK &&
+        (cpu->step == BRK_READ_VECTOR_LOW || (cpu->step == BRK_READ_VECTOR_HIGH && !cpu->held))) {
         cpu->nmi_seen = false;
     }
 }

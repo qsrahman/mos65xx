@@ -51,7 +51,7 @@ Stores, shifts, increments and decrements use the same function as the reads of 
 | `src/control.c` | Stack access, jumps, calls, returns and `BRK` |
 | `src/snapshot.c` | Saving, checking and restoring the CPU state |
 | `src/debug.c` | The disassembler and the trace text |
-| `src/internal.h` | What the CPU files share: status-bit and opcode constants, `current_op` and the shared functions; not part of the API |
+| `src/internal.h` | What the CPU files share: status-bit and opcode constants, the `BRK_*` step names and `VECTOR_*` addresses, `current_op` and the shared functions; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `CHANGELOG.md` | What each release changes for a user of the library |
@@ -543,7 +543,7 @@ Forgets a latched NMI.
 
 ### `m6502_tick_brk`
 
-`BRK`, IRQ and NMI share this sequence. `BRK` skips the byte after the opcode and pushes P with B set; an interrupt (`interrupting`) does neither. When P is pushed the vector is chosen: `$FFFA` if an NMI had arrived before that cycle, so it can take over a `BRK` or IRQ, else `$FFFE`. I is set on the first vector read. D is not cleared.
+`BRK`, IRQ and NMI share this sequence, and `internal.h` names its steps: `BRK_DUMMY_READ`, `BRK_PUSH_PCH`, `BRK_PUSH_PCL`, `BRK_PUSH_P`, `BRK_READ_VECTOR_LOW` and `BRK_READ_VECTOR_HIGH`. `cpu->step` holds the cycles already run, so each name is the step at which its cycle runs, one less than the cycle's number; the function's comment has the table. `tick_fetch` starts an interrupt at `BRK_DUMMY_READ`, and `poll_interrupts` matches the two vector-read steps. `VECTOR_NMI` and `VECTOR_IRQ` are the addresses the vector is read from. `BRK` skips the byte after the opcode and pushes P with B set; an interrupt (`interrupting`) does neither. When P is pushed the vector is chosen: `$FFFA` if an NMI had arrived before that cycle, so it can take over a `BRK` or IRQ, else `$FFFE`. I is set on the first vector read. D is not cleared.
 
 A late NMI edge is treated as the chip treats it: a sequence going to `$FFFA` drops edges up to cycle 6, and one going to `$FFFE` keeps a late edge only if the line is still asserted in its first cycle 7.
 

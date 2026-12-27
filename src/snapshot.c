@@ -69,7 +69,7 @@ m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot) {
         step_exists = snapshot->step < info->max_cycles;
     }
     if (!step_exists || snapshot->regs.p != m6502_normalized_status(snapshot->regs.p) ||
-        (snapshot->interrupting && snapshot->opcode != 0x00)) {
+        (snapshot->interrupting && snapshot->opcode != OPCODE_BRK)) {
         return M6502_ERROR_INVALID_SNAPSHOT;
     }
     return M6502_OK;

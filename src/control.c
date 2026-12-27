@@ -304,6 +304,15 @@ static void drop_nmi(m6502_t* cpu) {
  * D is left alone. IRQ and NMI entry are the same sequence without the skip and with B clear. An
  * NMI latched by the time P is pushed takes over any of the three: they then jump through $FFFA.
  *
+ *   Cycle  Step                  What happens
+ *     1                          opcode fetch (m6502_tick's fetch, not here)
+ *     2    BRK_DUMMY_READ        read the byte after BRK; PC moves past it for BRK only
+ *     3    BRK_PUSH_PCH          push the high byte of PC
+ *     4    BRK_PUSH_PCL          push the low byte of PC
+ *     5    BRK_PUSH_P            push P (B set for BRK only); choose the NMI or IRQ vector
+ *     6    BRK_READ_VECTOR_LOW   read the low byte of the handler's address; set I
+ *     7    BRK_READ_VECTOR_HIGH  read the high byte; PC is the handler
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to store cycle information.
  * @return M6502_TICK_PROGRESS, M6502_TICK_INTERRUPT_COMPLETE, or M6502_TICK_INSTRUCTION_COMPLETE.
@@ -312,49 +321,50 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
     uint8_t value;
 
     switch (cpu->step) {
-        case 1:
+        case BRK_DUMMY_READ:
             if (dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
                 if (!cpu->interrupting) {
                     cpu->regs.pc = (uint16_t)(cpu->regs.pc + 1U);
                 }
-                cpu->step = 2;
+                cpu->step = BRK_PUSH_PCH;
             }
             break;
-        case 2:
+        case BRK_PUSH_PCH:
             push(cpu, (uint8_t)(cpu->regs.pc >> 8), cycle_out);
-            cpu->step = 3;
+            cpu->step = BRK_PUSH_PCL;
             break;
-        case 3:
+        case BRK_PUSH_PCL:
             push(cpu, (uint8_t)cpu->regs.pc, cycle_out);
-            cpu->step = 4;
+            cpu->step = BRK_PUSH_P;
             break;
-        case 4:
+        case BRK_PUSH_P:
             push(cpu, cpu->interrupting ? m6502_normalized_status(cpu->regs.p) : pushed_status(cpu),
                  cycle_out);
             /* Only an NMI that had arrived before this cycle is in time. */
-            cpu->addr = cpu->nmi_seen ? UINT16_C(0xFFFA) : UINT16_C(0xFFFE);
+            cpu->addr = cpu->nmi_seen ? VECTOR_NMI : VECTOR_IRQ;
             if (cpu->nmi_seen) {
                 drop_nmi(cpu);
             }
-            cpu->step = 5;
+            cpu->step = BRK_READ_VECTOR_LOW;
             break;
-        case 5:
+        case BRK_READ_VECTOR_LOW:
             if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_VECTOR, cycle_out, &value)) {
                 cpu->data = value;
                 cpu->regs.p |= P_I;
-                cpu->step = 6;
+                cpu->step = BRK_READ_VECTOR_HIGH;
                 /* A sequence going through $FFFA swallows edges up to this cycle. */
-                if (cpu->addr == UINT16_C(0xFFFA)) {
+                if (cpu->addr == VECTOR_NMI) {
                     drop_nmi(cpu);
                 }
             }
             break;
+        case BRK_READ_VECTOR_HIGH:
         default:
             /*
              * An NMI edge too late for the vector counts only if the line is still asserted in the
              * first cycle here.
              */
-            if (cpu->addr == UINT16_C(0xFFFE) && !cpu->held && !cpu->nmi) {
+            if (cpu->addr == VECTOR_IRQ && !cpu->held && !cpu->nmi) {
                 drop_nmi(cpu);
             }
             if (!m6502_read_cycle(cpu, (uint16_t)(cpu->addr + 1U), M6502_ACCESS_VECTOR, cycle_out,

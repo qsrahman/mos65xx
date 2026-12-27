@@ -24,6 +24,24 @@
 #define OPCODE_CLI 0x58U
 #define OPCODE_SEI 0x78U
 
+/*
+ * The cycles of BRK, and of the IRQ and NMI entries, which run the same sequence. cpu->step counts
+ * the cycles of the instruction already run, and 0 means the next one is the opcode fetch, so each
+ * name is the step at which the cycle it names runs. The opcode fetch itself is cycle 1.
+ */
+enum {
+    BRK_DUMMY_READ = 1,       /* cycle 2: read the byte after BRK; BRK skips it, IRQ does not */
+    BRK_PUSH_PCH = 2,         /* cycle 3 */
+    BRK_PUSH_PCL = 3,         /* cycle 4 */
+    BRK_PUSH_P = 4,           /* cycle 5: B is set in the pushed copy for BRK only */
+    BRK_READ_VECTOR_LOW = 5,  /* cycle 6 */
+    BRK_READ_VECTOR_HIGH = 6  /* cycle 7, the last */
+};
+
+/* The vectors: where the low byte of a handler's address is, and the high byte follows. */
+#define VECTOR_NMI UINT16_C(0xFFFA)
+#define VECTOR_IRQ UINT16_C(0xFFFE)
+
 /* The operation of the instruction in progress. */
 static inline m6502_operation_t current_op(const m6502_t* cpu) {
     return m6502_get_opcode_info(cpu->opcode)->op;

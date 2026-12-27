@@ -38,8 +38,23 @@ enum {
     BRK_READ_VECTOR_HIGH = 6  /* cycle 7, the last */
 };
 
+/*
+ * The cycles of reset, by the step at which each runs. Reset has no opcode fetch: its first cycle
+ * is step 0, so a step is one less than the cycle's number, as for BRK, and there are seven.
+ */
+enum {
+    RESET_READ_PC_1 = 0,       /* cycle 1: a dummy read of PC; I is set */
+    RESET_READ_PC_2 = 1,       /* cycle 2: the same again */
+    RESET_READ_STACK_1 = 2,    /* cycles 3 to 5: reads where an interrupt would push; SP drops */
+    RESET_READ_STACK_2 = 3,
+    RESET_READ_STACK_3 = 4,
+    RESET_READ_VECTOR_LOW = 5, /* cycle 6 */
+    RESET_READ_VECTOR_HIGH = 6 /* cycle 7, the last */
+};
+
 /* The vectors: where the low byte of a handler's address is, and the high byte follows. */
 #define VECTOR_NMI UINT16_C(0xFFFA)
+#define VECTOR_RESET UINT16_C(0xFFFC)
 #define VECTOR_IRQ UINT16_C(0xFFFE)
 
 /* The operation of the instruction in progress. */

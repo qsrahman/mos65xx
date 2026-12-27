@@ -169,6 +169,16 @@ void m6502_write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_k
 
 /**
  * Handle the NMOS 6502 RESET sequence.
+ *
+ *   Cycle  Step                    Reads from    Effect
+ *     1    RESET_READ_PC_1         PC            I is set, before the read
+ *     2    RESET_READ_PC_2         PC
+ *     3    RESET_READ_STACK_1      $0100 | SP    SP - 1
+ *     4    RESET_READ_STACK_2      $0100 | SP    SP - 1
+ *     5    RESET_READ_STACK_3      $0100 | SP    SP - 1
+ *     6    RESET_READ_VECTOR_LOW   $FFFC         the low byte is kept
+ *     7    RESET_READ_VECTOR_HIGH  $FFFD         PC is loaded; reset is done
+ *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Optional pointer to receive cycle information.
  * @return The result of the tick, indicating progress or completion.
@@ -181,19 +191,19 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     uint8_t data;
     uint8_t step = cpu->step;
 
-    if (step < 2) {
+    if (step <= RESET_READ_PC_2) {
         addr = cpu->regs.pc;
         access = M6502_ACCESS_DUMMY;
-    } else if (step < 5) {
+    } else if (step <= RESET_READ_STACK_3) {
         addr = (uint16_t)(UINT16_C(0x0100) | cpu->regs.sp);
         access = M6502_ACCESS_STACK;
     } else {
-        addr = step == 5 ? UINT16_C(0xFFFC) : UINT16_C(0xFFFD);
+        addr = step == RESET_READ_VECTOR_LOW ? VECTOR_RESET : (uint16_t)(VECTOR_RESET + 1U);
         access = M6502_ACCESS_VECTOR;
     }
 
     /* I is set by the first reset tick, even one that RDY holds (SPECS 6.4). */
-    if (step == 0) {
+    if (step == RESET_READ_PC_1) {
         cpu->regs.p = m6502_normalized_status((uint8_t)(cpu->regs.p | P_I));
     }
 
@@ -201,12 +211,12 @@ static m6502_tick_result_t tick_reset(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
         return M6502_TICK_PROGRESS;
     }
 
-    if (step >= 2 && step < 5) {
+    if (step >= RESET_READ_STACK_1 && step <= RESET_READ_STACK_3) {
         cpu->regs.sp = (uint8_t)(cpu->regs.sp - UINT8_C(1));
-    } else if (step == 5) {
+    } else if (step == RESET_READ_VECTOR_LOW) {
         /* PC changes only once both vector bytes have arrived. */
         cpu->addr = data;
-    } else if (step == 6) {
+    } else if (step == RESET_READ_VECTOR_HIGH) {
         cpu->regs.pc = (uint16_t)(((uint16_t)data << 8) | cpu->addr);
         cpu->reset_pending = false;
         cpu->step = 0;
@@ -314,7 +324,7 @@ static void poll_interrupts(m6502_t* cpu) {
 static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
                                m6502_tick_result_t* result_out) {
     if (cpu->reset_pending) {
-        if (cpu->step > 6) {
+        if (cpu->step > RESET_READ_VECTOR_HIGH) {
             return M6502_ERROR_INVALID_STATE;
         }
         *result_out = tick_reset(cpu, cycle_out);
@@ -586,7 +596,7 @@ m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted) {
     }
 
     /* NMI is edge-triggered. An edge before reset's seventh cycle is dropped (SPECS 11.2). */
-    if (asserted && !cpu->nmi && !(cpu->reset_pending && cpu->step < 6)) {
+    if (asserted && !cpu->nmi && !(cpu->reset_pending && cpu->step < RESET_READ_VECTOR_HIGH)) {
         cpu->nmi_pending = true;
     }
     cpu->nmi = asserted;

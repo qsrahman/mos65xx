@@ -273,11 +273,11 @@ bool test_accepted_random_snapshots_run_safely(void) {
         snapshot.regs.sp = (uint8_t)next_random(&state);
         snapshot.regs.pc = (uint16_t)next_random(&state);
         snapshot.regs.p = (uint8_t)((next_random(&state) | 0x20U) & ~0x10U);
-        snapshot.addr = (uint16_t)next_random(&state);
-        snapshot.base = (uint16_t)next_random(&state);
+        snapshot.work_addr = (uint16_t)next_random(&state);
+        snapshot.unindexed_addr = (uint16_t)next_random(&state);
         snapshot.opcode = (uint8_t)next_random(&state);
         snapshot.step = (uint8_t)(next_random(&state) % 10U);
-        snapshot.data = (uint8_t)next_random(&state);
+        snapshot.carried_data = (uint8_t)next_random(&state);
         snapshot.jammed = next_random(&state) % 16U == 0U;
         snapshot.index_fixed = next_random(&state) % 2U != 0U;
         snapshot.store_unmasked = next_random(&state) % 2U != 0U;

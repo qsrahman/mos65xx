@@ -17,11 +17,11 @@ m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
     *out = (m6502_snapshot_t){
         .regs = cpu->regs,
         .cycles = cpu->cycles,
-        .addr = cpu->work_addr,
-        .base = cpu->unindexed_addr,
+        .work_addr = cpu->work_addr,
+        .unindexed_addr = cpu->unindexed_addr,
         .opcode = cpu->opcode,
         .step = cpu->step,
-        .data = cpu->carried_data,
+        .carried_data = cpu->carried_data,
         .jammed = cpu->jammed,
         .index_fixed = cpu->index_fixed,
         .store_unmasked = cpu->store_unmasked,
@@ -94,11 +94,11 @@ m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot)
     }
     cpu->regs = snapshot->regs;
     cpu->cycles = snapshot->cycles;
-    cpu->work_addr = snapshot->addr;
-    cpu->unindexed_addr = snapshot->base;
+    cpu->work_addr = snapshot->work_addr;
+    cpu->unindexed_addr = snapshot->unindexed_addr;
     cpu->opcode = snapshot->opcode;
     cpu->step = snapshot->step;
-    cpu->carried_data = snapshot->data;
+    cpu->carried_data = snapshot->carried_data;
     cpu->jammed = snapshot->jammed;
     cpu->index_fixed = snapshot->index_fixed;
     cpu->store_unmasked = snapshot->store_unmasked;

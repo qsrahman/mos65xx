@@ -302,11 +302,11 @@ typedef struct {
 typedef struct {
     m6502_registers_t regs;
     uint64_t cycles;
-    uint16_t addr;
-    uint16_t base;
+    uint16_t work_addr;
+    uint16_t unindexed_addr;
     uint8_t opcode;
     uint8_t step;
-    uint8_t data;
+    uint8_t carried_data;
     bool jammed;
     bool index_fixed;
     bool store_unmasked;

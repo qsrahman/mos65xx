@@ -64,6 +64,30 @@ Two things run after every tick, whichever function ran in it. `apply_so` sets V
 
 To read the same sequence for another instruction, find the routine for its addressing mode in `addressing.c` (or for `JSR`, `RTS`, `RTI`, `JMP`, push, pull and `BRK`, in `control.c`). Its comment has a table of cycles against the `step` names, and `internal.h` has the names for `BRK`, reset, jam and the returns.
 
+## A second example: when an IRQ is taken
+
+An interrupt is not taken at once. Three things hold the state, and `poll_interrupts` moves them at the end of every cycle: `irq` is the level of the line, which the host sets; `irq_seen` is whether the line was asserted with I clear at the end of the latest cycle; and `irq_due` is what `irq_seen` was at the end of the cycle before. `tick_fetch` looks only at `irq_due`, as `poll_interrupts` left it after the previous tick. So the line has to be asserted by the end of an instruction's second-to-last cycle for the next fetch to start the interrupt. NMI works the same way, with `nmi_pending`, `nmi_seen` and `nmi_due`, except that it is an edge and not a level.
+
+Take a run of `NOP`s from `$8000` with I clear, and the IRQ line asserted just before cycle 1 of the first one. Each row shows the state after the tick:
+
+| Tick | Bus access | `irq_seen` | `irq_due` | What happens |
+|---|---|---|---|---|
+| 1 | read `$8000`, opcode fetch | 1 | 0 | `tick_fetch` starts the `NOP`; the line is sampled |
+| 2 | read `$8001`, dummy | 1 | 1 | the `NOP` ends, and `irq_due` now carries the sample |
+| 3 | read `$8001`, opcode fetch | 1 | 1 | `tick_fetch` sees `irq_due`: it drops the opcode, leaves PC on it and runs the `BRK` sequence (`interrupting` is set) |
+| 4 | read `$8001`, dummy | 1 | 1 | `BRK_DUMMY_READ`; PC does not move, since this is not a `BRK` |
+| 5 to 7 | writes at `$01FD`, `$01FC` and `$01FB` of `$80`, `$01` and `$20` | 1 | 1 | the return address `$8001`, then P, with B clear |
+| 8 | read `$FFFE`, vector | 0 | 1 | I is set, so the line is no longer seen |
+| 9 | read `$FFFF`, vector | 0 | 0 | PC is `$9000`, the handler; the next cycle is its first opcode fetch |
+
+The second `NOP`, at `$8001`, never ran, and the return address pushed is `$8001`, so `RTI` runs it.
+
+Move the assertion one cycle later, to just before cycle 2. The sample is taken at the end of cycle 2, but `irq_due` only gets it at the end of cycle 3, and the fetch in tick 3 reads `irq_due` before that, so it still finds 0. The second `NOP` runs, and the interrupt starts at the fetch in tick 5.
+
+`CLI` shows why the I flag matters here. With the line already asserted and I set, `CLI` at `$8000` samples the line at the end of cycle 1 with I still set, so `irq_seen` stays 0. `CLI` clears I in cycle 2, so the sample at the end of cycle 2 sees the line (`irq_seen` 1, `irq_due` still 0). The fetch in tick 3 therefore runs the next instruction, and the interrupt starts at the fetch in tick 5: one instruction runs after `CLI` before the IRQ is taken. `SEI` and `PLP` are late in the same way, and `RTI` is not: it restores I in cycle 4 of 6, so its sample at the end of cycle 5 is already the new one.
+
+`poll_interrupts` has the details this leaves out: what a held (RDY) cycle does to the samples, the special cases for `CLI` and `SEI`, and why NMI is not seen in cycles 5 and 6 of the interrupt sequence.
+
 ## Files
 
 | File | Contents |

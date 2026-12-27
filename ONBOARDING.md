@@ -74,7 +74,7 @@ Take a run of `NOP`s from `$8000` with I clear, and the IRQ line asserted just b
 |---|---|---|---|---|
 | 1 | read `$8000`, opcode fetch | 1 | 0 | `tick_fetch` starts the `NOP`; the line is sampled |
 | 2 | read `$8001`, dummy | 1 | 1 | the `NOP` ends, and `irq_prev_poll` now carries the sample |
-| 3 | read `$8001`, opcode fetch | 1 | 1 | `tick_fetch` sees `irq_prev_poll`: it drops the opcode, leaves PC on it and runs the `BRK` sequence (`interrupting` is set) |
+| 3 | read `$8001`, opcode fetch | 1 | 1 | `tick_fetch` sees `irq_prev_poll`: it drops the opcode, leaves PC on it and runs the `BRK` sequence (`interrupt_entry` is set) |
 | 4 | read `$8001`, dummy | 1 | 1 | `BRK_DUMMY_READ`; PC does not move, since this is not a `BRK` |
 | 5 to 7 | writes at `$01FD`, `$01FC` and `$01FB` of `$80`, `$01` and `$20` | 1 | 1 | the return address `$8001`, then P, with B clear |
 | 8 | read `$FFFE`, vector | 0 | 1 | I is set, so the line is no longer seen |
@@ -274,15 +274,15 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `data` | A byte carried between ticks: a branch offset, or the value being modified |
 | `initialized` | Set by `m6502_init` |
 | `jammed` | The CPU has locked up on a JAM opcode; only reset clears it |
-| `high_fixed` | RDY held the read before an indexed address was fixed, so later reads use the fixed address |
-| `mask_lost` | RDY held the indexed read before a `SHX`, `SHY`, `AHX` or `TAS` write, so its value is stored unmasked; cleared at each opcode fetch |
+| `index_fixed` | RDY held the read before an indexed address was fixed, so later reads use the fixed address |
+| `store_unmasked` | RDY held the indexed read before a `SHX`, `SHY`, `AHX` or `TAS` write, so its value is stored unmasked; cleared at each opcode fetch |
 | `reset_pending` | A reset sequence is scheduled or running |
 | `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
 | `nmi_latched` | An NMI edge has arrived and not been serviced |
-| `held` | RDY held the cycle just run |
-| `so_edge` | SO became asserted and V is not yet set for it |
-| `so_blocked` | `ADC`, `SBC` or `CLV` just wrote V, which can lose the next SO edge |
-| `interrupting` | The BRK sequence in progress is really an IRQ or NMI entry |
+| `rdy_held` | RDY held the cycle just run |
+| `so_edge_pending` | SO became asserted and V is not yet set for it |
+| `so_edge_blocked` | `ADC`, `SBC` or `CLV` just wrote V, which can lose the next SO edge |
+| `interrupt_entry` | The BRK sequence in progress is really an IRQ or NMI entry |
 | `irq_last_poll`, `irq_prev_poll` | IRQ asserted and unmasked at the end of the last cycle, and of the one before |
 | `nmi_last_poll`, `nmi_prev_poll` | The same two samples of `nmi_latched` |
 
@@ -486,7 +486,7 @@ The address `SHX`, `SHY`, `AHX` and `TAS` write to. If indexing crossed a page, 
 
 ### `write_masked`
 
-The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one, and the write goes to `masked_address`. `TAS` loads SP with `A & X` first. If `mask_lost` is set the value is written unmasked; the address is formed from the masked one either way.
+The write of `SHX`, `SHY`, `AHX` and `TAS`. The register is ANDed with the high byte of the unindexed address plus one, and the write goes to `masked_address`. `TAS` loads SP with `A & X` first. If `store_unmasked` is set the value is written unmasked; the address is formed from the masked one either way.
 
 ### `m6502_store_value`, `m6502_execute_modify`, `shift_left`, `shift_right`
 
@@ -519,7 +519,7 @@ $0010: 82   tick 5: write the new value → complete
 
 The end of an indexed sequence, given the unindexed address in `base` and the indexed one in `addr`. The caller passes the step of the read at the unindexed address, and `access_step`, the step after it, is where `tick_access` runs at `addr`. On the first attempt the chip has only added the index to the low byte. A read whose sum did not cross a page is complete there. A read that crossed, and every store or read-modify-write, spends that cycle on a dummy read and then runs `tick_access` at `addr`. The sum wraps from `$FFFF` to `$0000`.
 
-If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `high_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access. Before the write of `SHX`, `SHY`, `AHX` and `TAS` that address is `masked_address`, as on the netlist.
+If RDY holds that dummy read and a page was crossed, the chip fixes the high byte anyway: `index_fixed` is set, later ticks read `addr`, and the dummy read is completed there before the real access. Before the write of `SHX`, `SHY`, `AHX` and `TAS` that address is `masked_address`, as on the netlist.
 
 ### `m6502_tick_absolute_indexed`
 
@@ -701,7 +701,7 @@ NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nm
 
 ### `m6502_set_so_line`
 
-Stores the SO level and notes in `so_edge` when it becomes asserted, which is the pin's falling edge. `apply_so` sets V on the next tick. Releasing the line does nothing.
+Stores the SO level and notes in `so_edge_pending` when it becomes asserted, which is the pin's falling edge. `apply_so` sets V on the next tick. Releasing the line does nothing.
 
 ### `m6502_get_registers`
 
@@ -725,7 +725,7 @@ Returns `jammed`.
 
 ### `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot`
 
-`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupting` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
+`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. Its names for `index_fixed`, `store_unmasked`, `rdy_held`, `so_edge_pending`, `so_edge_blocked` and `interrupt_entry` are the older `high_fixed`, `mask_lost`, `held`, `so_edge`, `so_blocked` and `interrupting`, which `snapshot.c` maps. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupting` (the snapshot's `interrupt_entry`) only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
 
 ### Diagnostics: `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace`
 

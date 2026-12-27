@@ -75,11 +75,11 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
 
     // Registers keep their values and the input lines stay as the host is driving them.
     cpu->jammed = false;
-    cpu->high_fixed = false;
-    cpu->mask_lost = false;
-    cpu->held = false;
-    cpu->so_blocked = false;
-    cpu->interrupting = false;
+    cpu->index_fixed = false;
+    cpu->store_unmasked = false;
+    cpu->rdy_held = false;
+    cpu->so_edge_blocked = false;
+    cpu->interrupt_entry = false;
     cpu->irq_last_poll = false;
     cpu->irq_prev_poll = false;
     cpu->nmi_last_poll = false;
@@ -126,7 +126,7 @@ bool m6502_read_cycle(m6502_t* cpu, uint16_t addr, m6502_access_kind_t access,
                 : UINT8_C(0);
 
     cpu->cycles += UINT64_C(1);
-    cpu->held = !cpu->rdy;
+    cpu->rdy_held = !cpu->rdy;
     if (cycle_out != NULL) {
         *cycle_out = (m6502_cycle_info_t){
             .cycle = cpu->cycles,
@@ -155,7 +155,7 @@ void m6502_write_cycle(m6502_t* cpu, uint16_t addr, uint8_t data, m6502_access_k
     cpu->bus.write(cpu->bus.context, addr, data, access);
 
     cpu->cycles += UINT64_C(1);
-    cpu->held = false;
+    cpu->rdy_held = false;
     if (cycle_out != NULL) {
         *cycle_out = (m6502_cycle_info_t){
             .cycle = cpu->cycles,
@@ -271,13 +271,13 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
     if (m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, cycle_out, &opcode)) {
         /* A due interrupt discards the opcode, leaves PC on it and runs BRK's sequence. */
         if (cpu->irq_prev_poll || cpu->nmi_prev_poll) {
-            cpu->interrupting = true;
+            cpu->interrupt_entry = true;
             cpu->opcode = OPCODE_BRK;
             cpu->step = BRK_DUMMY_READ;
             return M6502_TICK_PROGRESS;
         }
         cpu->opcode = opcode;
-        cpu->mask_lost = false;
+        cpu->store_unmasked = false;
         cpu->regs.pc = (uint16_t)(cpu->regs.pc + UINT16_C(1));
         cpu->step = STEP_AFTER_FETCH;
         if (m6502_get_opcode_info(opcode)->op == M6502_OP_KIL) {
@@ -299,7 +299,7 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 static void poll_interrupts(m6502_t* cpu) {
     bool masked = (cpu->regs.p & P_I) != 0;
 
-    if (!cpu->held) {
+    if (!cpu->rdy_held) {
         cpu->irq_prev_poll = cpu->irq_last_poll;
         cpu->nmi_prev_poll = cpu->nmi_last_poll;
     } else if (cpu->step == STEP_AFTER_FETCH && cpu->opcode == OPCODE_CLI) {
@@ -310,15 +310,15 @@ static void poll_interrupts(m6502_t* cpu) {
         return;
     }
     /* A held cycle can add to what was seen but does not take it back. */
-    cpu->irq_last_poll = (cpu->held && cpu->irq_last_poll) || (cpu->irq && !masked);
-    cpu->nmi_last_poll = (cpu->held && cpu->nmi_last_poll) || cpu->nmi_latched;
+    cpu->irq_last_poll = (cpu->rdy_held && cpu->irq_last_poll) || (cpu->irq && !masked);
+    cpu->nmi_last_poll = (cpu->rdy_held && cpu->nmi_last_poll) || cpu->nmi_latched;
     /*
      * NMI is not seen in cycles 5 and 6 of BRK, IRQ and NMI, so the handler's first instruction
      * runs. A held cycle 7 is seen again. This runs after the cycle, so step is already that of the
      * next one: the vector reads are what follows cycles 5 and 6.
      */
     if (cpu->opcode == OPCODE_BRK &&
-        (cpu->step == BRK_READ_VECTOR_LOW || (cpu->step == BRK_READ_VECTOR_HIGH && !cpu->held))) {
+        (cpu->step == BRK_READ_VECTOR_LOW || (cpu->step == BRK_READ_VECTOR_HIGH && !cpu->rdy_held))) {
         cpu->nmi_last_poll = false;
     }
 }
@@ -430,19 +430,19 @@ static m6502_error_t run_cycle(m6502_t* cpu, m6502_cycle_info_t* cycle_out,
  */
 static void apply_so(m6502_t* cpu) {
     const m6502_operation_t op = current_op(cpu);
-    const bool done = !cpu->held && cpu->step == STEP_OPCODE_FETCH;
+    const bool done = !cpu->rdy_held && cpu->step == STEP_OPCODE_FETCH;
     const bool arithmetic =
         done &&
         (op == M6502_OP_ADC || op == M6502_OP_SBC || op == M6502_OP_CLV || op == M6502_OP_RRA ||
          op == M6502_OP_ISC || op == M6502_OP_USBC || op == M6502_OP_ARR);
     const bool wrote = arithmetic || (done && (op == M6502_OP_BIT || op == M6502_OP_PLP)) ||
-                       (!cpu->held && cpu->step == RETURN_PULL_SECOND && op == M6502_OP_RTI);
+                       (!cpu->rdy_held && cpu->step == RETURN_PULL_SECOND && op == M6502_OP_RTI);
 
-    if (cpu->so_edge && !wrote && !cpu->so_blocked) {
+    if (cpu->so_edge_pending && !wrote && !cpu->so_edge_blocked) {
         cpu->regs.p |= P_V;
     }
-    cpu->so_edge = false;
-    cpu->so_blocked = arithmetic || (cpu->so_blocked && cpu->held && op == M6502_OP_CLV);
+    cpu->so_edge_pending = false;
+    cpu->so_edge_blocked = arithmetic || (cpu->so_edge_blocked && cpu->rdy_held && op == M6502_OP_CLV);
 }
 
 /**
@@ -640,7 +640,7 @@ m6502_error_t m6502_set_so_line(m6502_t* cpu, bool asserted) {
     }
     /* Asserted is the low level of the pin, so becoming asserted is its falling edge. */
     if (asserted && !cpu->so) {
-        cpu->so_edge = true;
+        cpu->so_edge_pending = true;
     }
     cpu->so = asserted;
     return M6502_OK;

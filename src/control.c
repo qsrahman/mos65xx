@@ -400,7 +400,7 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
     switch (cpu->step) {
         case BRK_DUMMY_READ:
             if (dummy_read(cpu, cpu->regs.pc, M6502_ACCESS_DUMMY, cycle_out)) {
-                if (!cpu->interrupting) {
+                if (!cpu->interrupt_entry) {
                     cpu->regs.pc = (uint16_t)(cpu->regs.pc + 1U);
                 }
                 cpu->step = BRK_PUSH_PCH;
@@ -415,7 +415,7 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
             cpu->step = BRK_PUSH_P;
             break;
         case BRK_PUSH_P:
-            push(cpu, cpu->interrupting ? m6502_normalized_status(cpu->regs.p) : pushed_status(cpu),
+            push(cpu, cpu->interrupt_entry ? m6502_normalized_status(cpu->regs.p) : pushed_status(cpu),
                  cycle_out);
             /* Only an NMI that had arrived before this cycle is in time. */
             cpu->addr = cpu->nmi_last_poll ? VECTOR_NMI : VECTOR_IRQ;
@@ -441,7 +441,7 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
              * An NMI edge too late for the vector counts only if the line is still asserted in the
              * first cycle here.
              */
-            if (cpu->addr == VECTOR_IRQ && !cpu->held && !cpu->nmi) {
+            if (cpu->addr == VECTOR_IRQ && !cpu->rdy_held && !cpu->nmi) {
                 drop_nmi(cpu);
             }
             if (!m6502_read_cycle(cpu, (uint16_t)(cpu->addr + 1U), M6502_ACCESS_VECTOR, cycle_out,
@@ -450,8 +450,8 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
             }
             cpu->regs.pc = (uint16_t)(((uint16_t)value << 8) | cpu->data);
             cpu->step = STEP_OPCODE_FETCH;
-            if (cpu->interrupting) {
-                cpu->interrupting = false;
+            if (cpu->interrupt_entry) {
+                cpu->interrupt_entry = false;
                 return M6502_TICK_INTERRUPT_COMPLETE;
             }
             return M6502_TICK_INSTRUCTION_COMPLETE;

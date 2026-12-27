@@ -39,9 +39,9 @@ static void write_masked(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
 
     cpu->addr = masked_address(cpu);
     /* RDY held the read before: the addition has settled by now, and the value goes out whole. */
-    m6502_write_cycle(cpu, cpu->addr, cpu->mask_lost ? value : masked, M6502_ACCESS_DATA,
+    m6502_write_cycle(cpu, cpu->addr, cpu->store_unmasked ? value : masked, M6502_ACCESS_DATA,
                       cycle_out);
-    cpu->mask_lost = false;
+    cpu->store_unmasked = false;
 }
 
 /**
@@ -87,7 +87,7 @@ static m6502_tick_result_t tick_access(m6502_t* cpu, m6502_cycle_info_t* cycle_o
         const m6502_operation_t op = current_op(cpu);
 
         if (op == M6502_OP_RRA || op == M6502_OP_ISC) {
-            cpu->so_edge = false;
+            cpu->so_edge_pending = false;
         }
         cpu->step = final_write_step;
         return M6502_TICK_PROGRESS;
@@ -288,7 +288,7 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
     if (cpu->step != provisional_step) {
         return tick_access(cpu, cycle_out, access_step);
     }
-    if (!cpu->high_fixed && provisional == cpu->addr &&
+    if (!cpu->index_fixed && provisional == cpu->addr &&
         m6502_operation_class(cpu->opcode) == OPERATION_READ) {
         return tick_access(cpu, cycle_out, provisional_step);
     }
@@ -301,13 +301,13 @@ static m6502_tick_result_t tick_indexed_access(m6502_t* cpu, m6502_cycle_info_t*
                               m6502_get_opcode_info(cpu->opcode)->unstable;
     const uint16_t fixed = masked_write ? masked_address(cpu) : cpu->addr;
 
-    if (m6502_read_cycle(cpu, cpu->high_fixed ? fixed : provisional, M6502_ACCESS_DUMMY, cycle_out,
+    if (m6502_read_cycle(cpu, cpu->index_fixed ? fixed : provisional, M6502_ACCESS_DUMMY, cycle_out,
                    &discarded)) {
         cpu->step = access_step;
-        cpu->high_fixed = false;
+        cpu->index_fixed = false;
     } else {
-        cpu->high_fixed = provisional != cpu->addr;
-        cpu->mask_lost = true;
+        cpu->index_fixed = provisional != cpu->addr;
+        cpu->store_unmasked = true;
     }
     return M6502_TICK_PROGRESS;
 }

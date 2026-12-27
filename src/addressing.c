@@ -132,10 +132,24 @@ m6502_tick_result_t m6502_tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle
     return M6502_TICK_INSTRUCTION_COMPLETE;
 }
 
+/* The steps of a zero-page instruction; as for BRK, a step is one less than its cycle's number. */
+enum {
+    ZEROPAGE_FETCH_ADDRESS = 1, /* cycle 2 */
+    ZEROPAGE_ACCESS = 2         /* cycle 3, the first of tick_access's cycles */
+};
+
 /**
  * Execute an instruction with zero-page addressing mode.
  *
  * Cycle 2 fetches the address; the high byte of a zero-page address is 0.
+ *
+ *   Cycle  Step                    What happens
+ *     1                            opcode fetch (tick_fetch, not here)
+ *     2    ZEROPAGE_FETCH_ADDRESS  read the address byte into addr
+ *     3    ZEROPAGE_ACCESS         a read or a store at addr, which ends a read or a store; a
+ *                                  read-modify-write reads the value
+ *     4                            read-modify-write only: write the old value back
+ *     5                            read-modify-write only: write the new value
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
@@ -144,12 +158,12 @@ m6502_tick_result_t m6502_tick_immediate(m6502_t* cpu, m6502_cycle_info_t* cycle
 m6502_tick_result_t m6502_tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step != 1) {
-        return tick_access(cpu, cycle_out, 2);
+    if (cpu->step != ZEROPAGE_FETCH_ADDRESS) {
+        return tick_access(cpu, cycle_out, ZEROPAGE_ACCESS);
     }
     if (m6502_fetch_operand(cpu, cycle_out, &value)) {
         cpu->addr = value;
-        cpu->step = 2;
+        cpu->step = ZEROPAGE_ACCESS;
     }
     return M6502_TICK_PROGRESS;
 }

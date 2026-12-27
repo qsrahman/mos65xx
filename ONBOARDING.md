@@ -356,7 +356,7 @@ $8001: 80   tick 2: operand read, X = $80, N set, PC → $8002 → complete
 
 ### `m6502_tick_zeropage`
 
-Cycles 2 and 3 of a zero-page read. `step` 1 fetches the address byte into `addr`; `step` 2 is `tick_access`. `addr` holds only the low byte, so the read is always in page zero.
+Cycles 2 and 3 of a zero-page read. `step` 1 (`ZEROPAGE_FETCH_ADDRESS`, an enum local to `addressing.c`) fetches the address byte into `addr`; `step` 2 (`ZEROPAGE_ACCESS`) is `tick_access`. The function's comment has the cycle table, with the read-modify-write cycles. `addr` holds only the low byte, so the read is always in page zero.
 
 ```text
 $8000: A5   tick 1: fetch, PC → $8001

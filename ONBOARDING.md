@@ -366,7 +366,7 @@ $0010: 80   tick 3: data read, A = $80, N set → complete
 
 ### `m6502_tick_zeropage_indexed`
 
-Cycles 2 to 4 of a zero page,X or zero page,Y read. `step` 1 fetches the base address into `addr`. `step` 2 reads that unindexed address as a dummy read and then adds X or Y, chosen by the opcode table's addressing mode, dropping any carry. `step` 3 is `tick_access`.
+Cycles 2 to 4 of a zero page,X or zero page,Y read. The steps are `ZEROPAGE_INDEXED_FETCH_BASE`, `ZEROPAGE_INDEXED_DUMMY_READ` and `ZEROPAGE_INDEXED_ACCESS` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. `step` 1 fetches the base address into `addr`. `step` 2 reads that unindexed address as a dummy read and then adds X or Y, chosen by the opcode table's addressing mode, dropping any carry. `step` 3 is `tick_access`.
 
 ```text
 X = $22

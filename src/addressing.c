@@ -168,11 +168,28 @@ m6502_tick_result_t m6502_tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_
     return M6502_TICK_PROGRESS;
 }
 
+/* The steps of a zero-page,X or ,Y instruction. */
+enum {
+    ZEROPAGE_INDEXED_FETCH_BASE = 1, /* cycle 2 */
+    ZEROPAGE_INDEXED_DUMMY_READ = 2, /* cycle 3 */
+    ZEROPAGE_INDEXED_ACCESS = 3      /* cycle 4, the first of tick_access's cycles */
+};
+
 /**
  * Execute an instruction with zero-page indexed addressing mode.
  *
  * Cycle 2 fetches the base address. Cycle 3 reads and discards the byte at that unindexed address
  * while the index is added. The result wraps within page zero and is accessed from cycle 4.
+ *
+ *   Cycle  Step                         What happens
+ *     1                                 opcode fetch (tick_fetch, not here)
+ *     2    ZEROPAGE_INDEXED_FETCH_BASE  read the base address byte into addr
+ *     3    ZEROPAGE_INDEXED_DUMMY_READ  read at the base address and drop the byte; add X or Y,
+ *                                       wrapping within page zero
+ *     4    ZEROPAGE_INDEXED_ACCESS      a read or a store at addr, which ends a read or a store; a
+ *                                       read-modify-write reads the value
+ *     5                                 read-modify-write only: write the old value back
+ *     6                                 read-modify-write only: write the new value
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
@@ -181,13 +198,13 @@ m6502_tick_result_t m6502_tick_zeropage(m6502_t* cpu, m6502_cycle_info_t* cycle_
 m6502_tick_result_t m6502_tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step >= 3) {
-        return tick_access(cpu, cycle_out, 3);
+    if (cpu->step >= ZEROPAGE_INDEXED_ACCESS) {
+        return tick_access(cpu, cycle_out, ZEROPAGE_INDEXED_ACCESS);
     }
-    if (cpu->step == 1) {
+    if (cpu->step == ZEROPAGE_INDEXED_FETCH_BASE) {
         if (m6502_fetch_operand(cpu, cycle_out, &value)) {
             cpu->addr = value;
-            cpu->step = 2;
+            cpu->step = ZEROPAGE_INDEXED_DUMMY_READ;
         }
     } else if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
         const uint8_t index =
@@ -195,7 +212,7 @@ m6502_tick_result_t m6502_tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t
                                                                                      : cpu->regs.y;
 
         cpu->addr = (uint8_t)(cpu->addr + index);
-        cpu->step = 3;
+        cpu->step = ZEROPAGE_INDEXED_ACCESS;
     }
     return M6502_TICK_PROGRESS;
 }

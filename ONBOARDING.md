@@ -66,15 +66,15 @@ To read the same sequence for another instruction, find the routine for its addr
 
 ## A second example: when an IRQ is taken
 
-An interrupt is not taken at once. Three things hold the state, and `poll_interrupts` moves them at the end of every cycle: `irq` is the level of the line, which the host sets; `irq_seen` is whether the line was asserted with I clear at the end of the latest cycle; and `irq_due` is what `irq_seen` was at the end of the cycle before. `tick_fetch` looks only at `irq_due`, as `poll_interrupts` left it after the previous tick. So the line has to be asserted by the end of an instruction's second-to-last cycle for the next fetch to start the interrupt. NMI works the same way, with `nmi_pending`, `nmi_seen` and `nmi_due`, except that it is an edge and not a level.
+An interrupt is not taken at once. Three things hold the state, and `poll_interrupts` moves them at the end of every cycle: `irq` is the level of the line, which the host sets; `irq_last_poll` is whether the line was asserted with I clear at the end of the latest cycle; and `irq_prev_poll` is what `irq_last_poll` was at the end of the cycle before. `tick_fetch` looks only at `irq_prev_poll`, as `poll_interrupts` left it after the previous tick. So the line has to be asserted by the end of an instruction's second-to-last cycle for the next fetch to start the interrupt. NMI works the same way, with `nmi_latched`, `nmi_last_poll` and `nmi_prev_poll`, except that it is an edge and not a level.
 
 Take a run of `NOP`s from `$8000` with I clear, and the IRQ line asserted just before cycle 1 of the first one. Each row shows the state after the tick:
 
-| Tick | Bus access | `irq_seen` | `irq_due` | What happens |
+| Tick | Bus access | `irq_last_poll` | `irq_prev_poll` | What happens |
 |---|---|---|---|---|
 | 1 | read `$8000`, opcode fetch | 1 | 0 | `tick_fetch` starts the `NOP`; the line is sampled |
-| 2 | read `$8001`, dummy | 1 | 1 | the `NOP` ends, and `irq_due` now carries the sample |
-| 3 | read `$8001`, opcode fetch | 1 | 1 | `tick_fetch` sees `irq_due`: it drops the opcode, leaves PC on it and runs the `BRK` sequence (`interrupting` is set) |
+| 2 | read `$8001`, dummy | 1 | 1 | the `NOP` ends, and `irq_prev_poll` now carries the sample |
+| 3 | read `$8001`, opcode fetch | 1 | 1 | `tick_fetch` sees `irq_prev_poll`: it drops the opcode, leaves PC on it and runs the `BRK` sequence (`interrupting` is set) |
 | 4 | read `$8001`, dummy | 1 | 1 | `BRK_DUMMY_READ`; PC does not move, since this is not a `BRK` |
 | 5 to 7 | writes at `$01FD`, `$01FC` and `$01FB` of `$80`, `$01` and `$20` | 1 | 1 | the return address `$8001`, then P, with B clear |
 | 8 | read `$FFFE`, vector | 0 | 1 | I is set, so the line is no longer seen |
@@ -82,9 +82,9 @@ Take a run of `NOP`s from `$8000` with I clear, and the IRQ line asserted just b
 
 The second `NOP`, at `$8001`, never ran, and the return address pushed is `$8001`, so `RTI` runs it.
 
-Move the assertion one cycle later, to just before cycle 2. The sample is taken at the end of cycle 2, but `irq_due` only gets it at the end of cycle 3, and the fetch in tick 3 reads `irq_due` before that, so it still finds 0. The second `NOP` runs, and the interrupt starts at the fetch in tick 5.
+Move the assertion one cycle later, to just before cycle 2. The sample is taken at the end of cycle 2, but `irq_prev_poll` only gets it at the end of cycle 3, and the fetch in tick 3 reads `irq_prev_poll` before that, so it still finds 0. The second `NOP` runs, and the interrupt starts at the fetch in tick 5.
 
-`CLI` shows why the I flag matters here. With the line already asserted and I set, `CLI` at `$8000` samples the line at the end of cycle 1 with I still set, so `irq_seen` stays 0. `CLI` clears I in cycle 2, so the sample at the end of cycle 2 sees the line (`irq_seen` 1, `irq_due` still 0). The fetch in tick 3 therefore runs the next instruction, and the interrupt starts at the fetch in tick 5: one instruction runs after `CLI` before the IRQ is taken. `SEI` and `PLP` are late in the same way, and `RTI` is not: it restores I in cycle 4 of 6, so its sample at the end of cycle 5 is already the new one.
+`CLI` shows why the I flag matters here. With the line already asserted and I set, `CLI` at `$8000` samples the line at the end of cycle 1 with I still set, so `irq_last_poll` stays 0. `CLI` clears I in cycle 2, so the sample at the end of cycle 2 sees the line (`irq_last_poll` 1, `irq_prev_poll` still 0). The fetch in tick 3 therefore runs the next instruction, and the interrupt starts at the fetch in tick 5: one instruction runs after `CLI` before the IRQ is taken. `SEI` and `PLP` are late in the same way, and `RTI` is not: it restores I in cycle 4 of 6, so its sample at the end of cycle 5 is already the new one.
 
 `poll_interrupts` has the details this leaves out: what a held (RDY) cycle does to the samples, the special cases for `CLI` and `SEI`, and why NMI is not seen in cycles 5 and 6 of the interrupt sequence.
 
@@ -127,7 +127,7 @@ The hardware behaviours that are easy to break by accident, with the function th
 | An SO edge sets V after the cycle, and an instruction that writes V wins over it | `apply_so` | `test_so_sets_v` |
 | A CPU without decimal mode (the 2A03) adds in binary even with D set | `decimal_mode` | `test_decimal_disabled` |
 
-One behaviour has no test that fails when it breaks, in the own tests or in the three external comparisons: **the NMI half of that second poll in `m6502_tick_branch`** (`nmi_seen` taking `nmi_due`). Removing it changes nothing in any of the cycle windows tried against the netlist, for IRQ or for NMI. NMI is an edge that stays pending until it is taken, so the half may be redundant; it has not been shown either way.
+One behaviour has no test that fails when it breaks, in the own tests or in the three external comparisons: **the NMI half of that second poll in `m6502_tick_branch`** (`nmi_last_poll` taking `nmi_prev_poll`). Removing it changes nothing in any of the cycle windows tried against the netlist, for IRQ or for NMI. NMI is an edge that stays pending until it is taken, so the half may be redundant; it has not been shown either way.
 
 ## Files
 
@@ -278,13 +278,13 @@ The whole CPU. You allocate it; the library keeps no global state, so two CPUs n
 | `mask_lost` | RDY held the indexed read before a `SHX`, `SHY`, `AHX` or `TAS` write, so its value is stored unmasked; cleared at each opcode fetch |
 | `reset_pending` | A reset sequence is scheduled or running |
 | `irq`, `nmi`, `rdy`, `so` | Current levels of the input lines |
-| `nmi_pending` | An NMI edge has arrived and not been serviced |
+| `nmi_latched` | An NMI edge has arrived and not been serviced |
 | `held` | RDY held the cycle just run |
 | `so_edge` | SO became asserted and V is not yet set for it |
 | `so_blocked` | `ADC`, `SBC` or `CLV` just wrote V, which can lose the next SO edge |
 | `interrupting` | The BRK sequence in progress is really an IRQ or NMI entry |
-| `irq_seen`, `irq_due` | IRQ asserted and unmasked at the end of the last cycle, and of the one before |
-| `nmi_seen`, `nmi_due` | The same two samples of `nmi_pending` |
+| `irq_last_poll`, `irq_prev_poll` | IRQ asserted and unmasked at the end of the last cycle, and of the one before |
+| `nmi_last_poll`, `nmi_prev_poll` | The same two samples of `nmi_latched` |
 
 ## The C++ wrapper (`cpp/m6502.hpp`)
 
@@ -642,7 +642,7 @@ A late NMI edge is treated as the chip treats it: a sequence going to `$FFFA` dr
 
 ### `poll_interrupts`
 
-Runs after every cycle outside reset. It moves `irq_seen` and `nmi_seen` to the `_due` pair and takes new samples; `tick_fetch` starts an interrupt instead of an instruction when a `_due` flag is set. That makes the second-to-last cycle of an instruction the deciding one:
+Runs after every cycle outside reset. It moves `irq_last_poll` and `nmi_last_poll` to the `_due` pair and takes new samples; `tick_fetch` starts an interrupt instead of an instruction when a `_due` flag is set. That makes the second-to-last cycle of an instruction the deciding one:
 
 ```text
 NOP      IRQ asserted in cycle 1 → cycle 3 starts the interrupt
@@ -693,7 +693,7 @@ Stores the IRQ level (`true` = asserted); `poll_interrupts` reads it. Like the o
 
 ### `m6502_set_nmi_line`
 
-NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nmi_pending`; holding the line does nothing more. An edge is dropped while reset has not yet reached its seventh cycle (`reset_pending` and `step < 6`); from the seventh cycle on it is latched. The level is always stored.
+NMI reacts to an **edge**, not a level. Going from inactive to asserted sets `nmi_latched`; holding the line does nothing more. An edge is dropped while reset has not yet reached its seventh cycle (`reset_pending` and `step < 6`); from the seventh cycle on it is latched. The level is always stored.
 
 ### `m6502_set_rdy_line`
 
@@ -725,7 +725,7 @@ Returns `jammed`.
 
 ### `m6502_get_snapshot`, `m6502_set_snapshot`, `m6502_check_snapshot`
 
-`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupting` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
+`m6502_snapshot_t` mirrors the fields of `m6502_t` below, leaving out `bus`, `config` and `initialized`. It keeps the older names for the interrupt state (`irq_seen`, `irq_due`, `nmi_seen`, `nmi_due`, `nmi_pending`), because hosts such as qnes store them by name; `snapshot.c` maps them to `irq_last_poll`, `irq_prev_poll`, `nmi_last_poll`, `nmi_prev_poll` and `nmi_latched`. `m6502_get_snapshot` copies them out and `m6502_set_snapshot` copies them back after `m6502_check_snapshot` accepts them. The check says only what could crash or confuse the sequencer: a `step` the opcode does not have (below its `max_cycles`; 0 to 6 in reset; 1 to 5 in a jam, which needs a JAM opcode), status with U set and B clear, no jam during reset, and `interrupting` only with the BRK opcode. Everything else, addresses, data and the flags, is free. A refused snapshot changes nothing.
 
 ### Diagnostics: `copy_text`, `m6502_disassemble`, `m6502_get_trace`, `m6502_format_trace`
 

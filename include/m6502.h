@@ -268,14 +268,14 @@ typedef struct {
     bool so_edge;       // The SO line became asserted and V is not yet set for it.
     bool so_blocked;    // ADC, SBC or CLV just wrote V, which can lose the next SO edge.
     bool interrupting;  // The BRK sequence in progress is an IRQ or NMI entry.
-    bool irq_seen;      // IRQ was asserted and unmasked at the end of the last cycle,
-    bool irq_due;       // and at the end of the one before: the next fetch acts on this.
-    bool nmi_seen;      // The same two samples of nmi_pending.
-    bool nmi_due;
+    bool irq_last_poll;  // IRQ was asserted and unmasked at the end of the last cycle,
+    bool irq_prev_poll;  // and at the end of the one before: the next fetch acts on this.
+    bool nmi_last_poll;  // The same two polls of nmi_latched.
+    bool nmi_prev_poll;
     bool reset_pending;  // True if a reset is pending.
     bool irq;            // True if an IRQ is asserted.
     bool nmi;            // True if an NMI is asserted.
-    bool nmi_pending;    // True if an NMI is pending.
+    bool nmi_latched;    // True if an NMI edge has arrived and not been taken.
     bool rdy;            // True if the CPU is ready.
     bool so;             // True if the SO line is asserted.
 } m6502_t;

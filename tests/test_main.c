@@ -41,7 +41,7 @@ bool test_initialization_and_getters(void) {
     CHECK(first.addr == 0 && first.base == 0 && first.opcode == 0 && first.step == 0);
     CHECK(first.data == 0 && first.initialized);
     CHECK(first.cycles == 0 && !first.jammed && first.rdy);
-    CHECK(!first.reset_pending && !first.irq && !first.nmi && !first.nmi_pending && !first.so);
+    CHECK(!first.reset_pending && !first.irq && !first.nmi && !first.nmi_latched && !first.so);
     CHECK(m6502_get_registers(&first, &registers) == M6502_OK);
     CHECK(registers.a == 0 && registers.x == 0 && registers.y == 0);
     CHECK(registers.sp == 0 && registers.pc == 0 && registers.p == UINT8_C(0x24));
@@ -60,15 +60,15 @@ bool test_initialization_and_getters(void) {
     CHECK(m6502_set_nmi_line(&first, true) == M6502_OK);
     CHECK(m6502_set_rdy_line(&first, false) == M6502_OK);
     CHECK(m6502_set_so_line(&first, true) == M6502_OK);
-    CHECK(first.irq && first.nmi && first.nmi_pending && !first.rdy && first.so);
-    CHECK(!second.irq && !second.nmi && !second.nmi_pending && second.rdy && !second.so);
+    CHECK(first.irq && first.nmi && first.nmi_latched && !first.rdy && first.so);
+    CHECK(!second.irq && !second.nmi && !second.nmi_latched && second.rdy && !second.so);
 
-    first.nmi_pending = false;
+    first.nmi_latched = false;
     CHECK(m6502_set_nmi_line(&first, true) == M6502_OK);
-    CHECK(!first.nmi_pending);
+    CHECK(!first.nmi_latched);
     CHECK(m6502_set_nmi_line(&first, false) == M6502_OK);
     CHECK(m6502_set_nmi_line(&first, true) == M6502_OK);
-    CHECK(first.nmi_pending);
+    CHECK(first.nmi_latched);
     return true;
 }
 
@@ -188,9 +188,9 @@ bool test_reset_sequence(void) {
     cpu.regs.pc = UINT16_C(0x3456);
     cpu.regs.p = UINT8_C(0xEB);
     cpu.jammed = true;
-    cpu.nmi_pending = true;
+    cpu.nmi_latched = true;
     CHECK(m6502_reset(&cpu) == M6502_OK);
-    CHECK(cpu.reset_pending && !cpu.jammed && !cpu.nmi_pending);
+    CHECK(cpu.reset_pending && !cpu.jammed && !cpu.nmi_latched);
     CHECK(cpu.cycles == 0 && spy.cycles == 0 && spy.trace_count == 0);
 
     for (i = 0; i < 7; ++i) {

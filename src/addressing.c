@@ -602,8 +602,8 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
             return M6502_TICK_PROGRESS;
         }
         /* Crossing a page polls again, and either poll is enough. */
-        cpu->irq_seen = cpu->irq_seen || cpu->irq_due;
-        cpu->nmi_seen = cpu->nmi_seen || cpu->nmi_due;
+        cpu->irq_last_poll = cpu->irq_last_poll || cpu->irq_prev_poll;
+        cpu->nmi_last_poll = cpu->nmi_last_poll || cpu->nmi_prev_poll;
         cpu->regs.pc = cpu->addr;
         cpu->step = STEP_OPCODE_FETCH;
         return M6502_TICK_INSTRUCTION_COMPLETE;
@@ -629,8 +629,8 @@ m6502_tick_result_t m6502_tick_branch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
      * A taken branch that stays in its page acts on the sample from its first cycle, ignoring what
      * arrived during the operand fetch.
      */
-    cpu->irq_seen = cpu->irq_due;
-    cpu->nmi_seen = cpu->nmi_due;
+    cpu->irq_last_poll = cpu->irq_prev_poll;
+    cpu->nmi_last_poll = cpu->nmi_prev_poll;
     /* The offset is signed and counts from the instruction after the branch. */
     target = (uint16_t)(cpu->regs.pc + cpu->data - (cpu->data >= 0x80U ? 0x100 : 0));
     if ((target & 0xFF00U) != (cpu->regs.pc & 0xFF00U)) {

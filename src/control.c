@@ -370,8 +370,8 @@ m6502_tick_result_t m6502_tick_return(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 }
 
 static void drop_nmi(m6502_t* cpu) {
-    cpu->nmi_pending = false;
-    cpu->nmi_seen = false;
+    cpu->nmi_latched = false;
+    cpu->nmi_last_poll = false;
 }
 
 /**
@@ -418,8 +418,8 @@ m6502_tick_result_t m6502_tick_brk(m6502_t* cpu, m6502_cycle_info_t* cycle_out) 
             push(cpu, cpu->interrupting ? m6502_normalized_status(cpu->regs.p) : pushed_status(cpu),
                  cycle_out);
             /* Only an NMI that had arrived before this cycle is in time. */
-            cpu->addr = cpu->nmi_seen ? VECTOR_NMI : VECTOR_IRQ;
-            if (cpu->nmi_seen) {
+            cpu->addr = cpu->nmi_last_poll ? VECTOR_NMI : VECTOR_IRQ;
+            if (cpu->nmi_last_poll) {
                 drop_nmi(cpu);
             }
             cpu->step = BRK_READ_VECTOR_LOW;

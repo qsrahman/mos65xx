@@ -29,14 +29,14 @@ m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
         .so_edge = cpu->so_edge,
         .so_blocked = cpu->so_blocked,
         .interrupting = cpu->interrupting,
-        .irq_seen = cpu->irq_seen,
-        .irq_due = cpu->irq_due,
-        .nmi_seen = cpu->nmi_seen,
-        .nmi_due = cpu->nmi_due,
+        .irq_seen = cpu->irq_last_poll,
+        .irq_due = cpu->irq_prev_poll,
+        .nmi_seen = cpu->nmi_last_poll,
+        .nmi_due = cpu->nmi_prev_poll,
         .reset_pending = cpu->reset_pending,
         .irq = cpu->irq,
         .nmi = cpu->nmi,
-        .nmi_pending = cpu->nmi_pending,
+        .nmi_pending = cpu->nmi_latched,
         .rdy = cpu->rdy,
         .so = cpu->so,
     };
@@ -106,14 +106,14 @@ m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot)
     cpu->so_edge = snapshot->so_edge;
     cpu->so_blocked = snapshot->so_blocked;
     cpu->interrupting = snapshot->interrupting;
-    cpu->irq_seen = snapshot->irq_seen;
-    cpu->irq_due = snapshot->irq_due;
-    cpu->nmi_seen = snapshot->nmi_seen;
-    cpu->nmi_due = snapshot->nmi_due;
+    cpu->irq_last_poll = snapshot->irq_seen;
+    cpu->irq_prev_poll = snapshot->irq_due;
+    cpu->nmi_last_poll = snapshot->nmi_seen;
+    cpu->nmi_prev_poll = snapshot->nmi_due;
     cpu->reset_pending = snapshot->reset_pending;
     cpu->irq = snapshot->irq;
     cpu->nmi = snapshot->nmi;
-    cpu->nmi_pending = snapshot->nmi_pending;
+    cpu->nmi_latched = snapshot->nmi_pending;
     cpu->rdy = snapshot->rdy;
     cpu->so = snapshot->so;
     return M6502_OK;

@@ -80,12 +80,12 @@ m6502_error_t m6502_reset(m6502_t* cpu) {
     cpu->held = false;
     cpu->so_blocked = false;
     cpu->interrupting = false;
-    cpu->irq_seen = false;
-    cpu->irq_due = false;
-    cpu->nmi_seen = false;
-    cpu->nmi_due = false;
+    cpu->irq_last_poll = false;
+    cpu->irq_prev_poll = false;
+    cpu->nmi_last_poll = false;
+    cpu->nmi_prev_poll = false;
     cpu->reset_pending = true;
-    cpu->nmi_pending = false;
+    cpu->nmi_latched = false;
     cpu->addr = 0;
     cpu->base = 0;
     cpu->opcode = 0;
@@ -270,7 +270,7 @@ static m6502_tick_result_t tick_fetch(m6502_t* cpu, m6502_cycle_info_t* cycle_ou
 
     if (m6502_read_cycle(cpu, cpu->regs.pc, M6502_ACCESS_OPCODE_FETCH, cycle_out, &opcode)) {
         /* A due interrupt discards the opcode, leaves PC on it and runs BRK's sequence. */
-        if (cpu->irq_due || cpu->nmi_due) {
+        if (cpu->irq_prev_poll || cpu->nmi_prev_poll) {
             cpu->interrupting = true;
             cpu->opcode = OPCODE_BRK;
             cpu->step = BRK_DUMMY_READ;
@@ -300,18 +300,18 @@ static void poll_interrupts(m6502_t* cpu) {
     bool masked = (cpu->regs.p & P_I) != 0;
 
     if (!cpu->held) {
-        cpu->irq_due = cpu->irq_seen;
-        cpu->nmi_due = cpu->nmi_seen;
+        cpu->irq_prev_poll = cpu->irq_last_poll;
+        cpu->nmi_prev_poll = cpu->nmi_last_poll;
     } else if (cpu->step == STEP_AFTER_FETCH && cpu->opcode == OPCODE_CLI) {
         /* CLI and SEI have nothing to wait for in cycle 2, so I changes while they are held. */
         masked = false;
     } else if (cpu->step == STEP_AFTER_FETCH && cpu->opcode == OPCODE_SEI) {
-        cpu->nmi_seen = cpu->nmi_pending;
+        cpu->nmi_last_poll = cpu->nmi_latched;
         return;
     }
     /* A held cycle can add to what was seen but does not take it back. */
-    cpu->irq_seen = (cpu->held && cpu->irq_seen) || (cpu->irq && !masked);
-    cpu->nmi_seen = (cpu->held && cpu->nmi_seen) || cpu->nmi_pending;
+    cpu->irq_last_poll = (cpu->held && cpu->irq_last_poll) || (cpu->irq && !masked);
+    cpu->nmi_last_poll = (cpu->held && cpu->nmi_last_poll) || cpu->nmi_latched;
     /*
      * NMI is not seen in cycles 5 and 6 of BRK, IRQ and NMI, so the handler's first instruction
      * runs. A held cycle 7 is seen again. This runs after the cycle, so step is already that of the
@@ -319,7 +319,7 @@ static void poll_interrupts(m6502_t* cpu) {
      */
     if (cpu->opcode == OPCODE_BRK &&
         (cpu->step == BRK_READ_VECTOR_LOW || (cpu->step == BRK_READ_VECTOR_HIGH && !cpu->held))) {
-        cpu->nmi_seen = false;
+        cpu->nmi_last_poll = false;
     }
 }
 
@@ -606,7 +606,7 @@ m6502_error_t m6502_set_nmi_line(m6502_t* cpu, bool asserted) {
 
     /* NMI is edge-triggered. An edge before reset's seventh cycle is dropped (SPECS 11.2). */
     if (asserted && !cpu->nmi && !(cpu->reset_pending && cpu->step < RESET_READ_VECTOR_HIGH)) {
-        cpu->nmi_pending = true;
+        cpu->nmi_latched = true;
     }
     cpu->nmi = asserted;
     return M6502_OK;

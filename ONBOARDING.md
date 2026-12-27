@@ -447,7 +447,7 @@ $1312: 80   tick 5: data read, A = $80, N set → complete
 
 ### `m6502_tick_indexed_indirect`
 
-Cycles 2 to 6 of a `(zero-page,X)` read. `step` 1 fetches the zero-page address, `step` 2 dummy-reads it and adds X, `step` 3 and 4 read the pointer's low and high bytes, and `step` 5 is `tick_access`. Every pointer address wraps within page zero.
+Cycles 2 to 6 of a `(zero-page,X)` read. The steps are `INDEXED_INDIRECT_FETCH_POINTER`, `_DUMMY_READ`, `_READ_ADDRESS_LOW`, `_READ_ADDRESS_HIGH` and `_ACCESS` (1 to 5, local to `addressing.c`), and the function's comment has the cycle table. `step` 1 fetches the zero-page address, `step` 2 dummy-reads it and adds X, `step` 3 and 4 read the pointer's low and high bytes, and `step` 5 is `tick_access`. Every pointer address wraps within page zero.
 
 ```text
 X = $22

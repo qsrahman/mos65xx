@@ -365,11 +365,33 @@ m6502_tick_result_t m6502_tick_absolute_indexed(m6502_t* cpu, m6502_cycle_info_t
     return tick_indexed_access(cpu, cycle_out, ABSOLUTE_INDEXED_READ);
 }
 
+/* The steps of a (zp,X) instruction. */
+enum {
+    INDEXED_INDIRECT_FETCH_POINTER = 1,     /* cycle 2 */
+    INDEXED_INDIRECT_DUMMY_READ = 2,        /* cycle 3 */
+    INDEXED_INDIRECT_READ_ADDRESS_LOW = 3,  /* cycle 4 */
+    INDEXED_INDIRECT_READ_ADDRESS_HIGH = 4, /* cycle 5 */
+    INDEXED_INDIRECT_ACCESS = 5             /* cycle 6, the first of tick_access's cycles */
+};
+
 /**
  * Execute an instruction with indexed indirect addressing mode.
  *
  * (zp,X): cycle 3 discards a read of the unindexed pointer while X is added. Cycles 4 and 5 read
  * the pointer, both bytes from page zero. The access starts on cycle 6.
+ *
+ *   Cycle  Step                                 What happens
+ *     1                                         opcode fetch (tick_fetch, not here)
+ *     2    INDEXED_INDIRECT_FETCH_POINTER       read the zero-page pointer address into addr
+ *     3    INDEXED_INDIRECT_DUMMY_READ          read at that address and drop the byte; add X,
+ *                                               wrapping within page zero
+ *     4    INDEXED_INDIRECT_READ_ADDRESS_LOW    read the low byte of the target address at addr
+ *     5    INDEXED_INDIRECT_READ_ADDRESS_HIGH   read the high byte at addr + 1, wrapping within
+ *                                               page zero; addr is now the target
+ *     6    INDEXED_INDIRECT_ACCESS              a read or a store at addr, which ends a read or a
+ *                                               store; a read-modify-write reads the value
+ *     7                                         read-modify-write only: write the old value back
+ *     8                                         read-modify-write only: write the new value
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
@@ -379,33 +401,33 @@ m6502_tick_result_t m6502_tick_indexed_indirect(m6502_t* cpu, m6502_cycle_info_t
     uint8_t value;
 
     switch (cpu->step) {
-        case 1:
+        case INDEXED_INDIRECT_FETCH_POINTER:
             if (m6502_fetch_operand(cpu, cycle_out, &value)) {
                 cpu->addr = value;
-                cpu->step = 2;
+                cpu->step = INDEXED_INDIRECT_DUMMY_READ;
             }
             break;
-        case 2:
+        case INDEXED_INDIRECT_DUMMY_READ:
             if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DUMMY, cycle_out, &value)) {
                 cpu->addr = (uint8_t)(cpu->addr + cpu->regs.x);
-                cpu->step = 3;
+                cpu->step = INDEXED_INDIRECT_READ_ADDRESS_LOW;
             }
             break;
-        case 3:
+        case INDEXED_INDIRECT_READ_ADDRESS_LOW:
             if (m6502_read_cycle(cpu, cpu->addr, M6502_ACCESS_DATA, cycle_out, &value)) {
                 cpu->base = value;
-                cpu->step = 4;
+                cpu->step = INDEXED_INDIRECT_READ_ADDRESS_HIGH;
             }
             break;
-        case 4:
+        case INDEXED_INDIRECT_READ_ADDRESS_HIGH:
             if (m6502_read_cycle(cpu, (uint8_t)(cpu->addr + 1U), M6502_ACCESS_DATA, cycle_out,
                                  &value)) {
                 cpu->addr = (uint16_t)(cpu->base | ((uint16_t)value << 8));
-                cpu->step = 5;
+                cpu->step = INDEXED_INDIRECT_ACCESS;
             }
             break;
         default:
-            return tick_access(cpu, cycle_out, 5);
+            return tick_access(cpu, cycle_out, INDEXED_INDIRECT_ACCESS);
     }
     return M6502_TICK_PROGRESS;
 }

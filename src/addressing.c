@@ -217,10 +217,26 @@ m6502_tick_result_t m6502_tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t
     return M6502_TICK_PROGRESS;
 }
 
+/* The steps of an absolute instruction. */
+enum {
+    ABSOLUTE_FETCH_LOW = 1,  /* cycle 2 */
+    ABSOLUTE_FETCH_HIGH = 2, /* cycle 3 */
+    ABSOLUTE_ACCESS = 3      /* cycle 4, the first of tick_access's cycles */
+};
+
 /**
  * Execute an instruction with absolute addressing mode.
  *
  * Cycles 2 and 3 fetch the address, low byte first.
+ *
+ *   Cycle  Step                 What happens
+ *     1                         opcode fetch (tick_fetch, not here)
+ *     2    ABSOLUTE_FETCH_LOW   read the low address byte into addr
+ *     3    ABSOLUTE_FETCH_HIGH  read the high address byte and add it to addr
+ *     4    ABSOLUTE_ACCESS      a read or a store at addr, which ends a read or a store; a
+ *                               read-modify-write reads the value
+ *     5                         read-modify-write only: write the old value back
+ *     6                         read-modify-write only: write the new value
  *
  * @param cpu Pointer to the CPU state.
  * @param cycle_out Pointer to the cycle information structure.
@@ -229,12 +245,18 @@ m6502_tick_result_t m6502_tick_zeropage_indexed(m6502_t* cpu, m6502_cycle_info_t
 m6502_tick_result_t m6502_tick_absolute(m6502_t* cpu, m6502_cycle_info_t* cycle_out) {
     uint8_t value;
 
-    if (cpu->step >= 3) {
-        return tick_access(cpu, cycle_out, 3);
+    if (cpu->step >= ABSOLUTE_ACCESS) {
+        return tick_access(cpu, cycle_out, ABSOLUTE_ACCESS);
     }
-    if (m6502_fetch_operand(cpu, cycle_out, &value)) {
-        cpu->addr = cpu->step == 1 ? value : (uint16_t)(cpu->addr | ((uint16_t)value << 8));
-        cpu->step = (uint8_t)(cpu->step + 1U);
+    if (!m6502_fetch_operand(cpu, cycle_out, &value)) {
+        return M6502_TICK_PROGRESS;
+    }
+    if (cpu->step == ABSOLUTE_FETCH_LOW) {
+        cpu->addr = value;
+        cpu->step = ABSOLUTE_FETCH_HIGH;
+    } else {
+        cpu->addr = (uint16_t)(cpu->addr | ((uint16_t)value << 8));
+        cpu->step = ABSOLUTE_ACCESS;
     }
     return M6502_TICK_PROGRESS;
 }

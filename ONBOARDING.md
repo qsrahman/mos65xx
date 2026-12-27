@@ -378,7 +378,7 @@ $0012: 80   tick 4: data read, A = $80, N set → complete
 
 ### `m6502_tick_absolute`
 
-Cycles 2 to 4 of an absolute read. `step` 1 fetches the low address byte into `addr`, `step` 2 adds the high byte, and `step` 3 is `tick_access`.
+Cycles 2 to 4 of an absolute read. The steps are `ABSOLUTE_FETCH_LOW`, `ABSOLUTE_FETCH_HIGH` and `ABSOLUTE_ACCESS` (1 to 3, local to `addressing.c`), and the function's comment has the cycle table. `step` 1 fetches the low address byte into `addr`, `step` 2 adds the high byte, and `step` 3 is `tick_access`.
 
 ```text
 $8000: AD   tick 1: fetch, PC → $8001

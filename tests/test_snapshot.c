@@ -213,7 +213,7 @@ bool test_snapshot_rejects_impossible_states(void) {
     CHECK(m6502_check_snapshot(&bad) == M6502_ERROR_INVALID_SNAPSHOT);
     bad = good;
     bad.reset_pending = false;
-    bad.interrupting = true;
+    bad.interrupt_entry = true;
     bad.opcode = 0xEA;
     CHECK(m6502_check_snapshot(&bad) == M6502_ERROR_INVALID_SNAPSHOT);
 
@@ -279,12 +279,12 @@ bool test_accepted_random_snapshots_run_safely(void) {
         snapshot.step = (uint8_t)(next_random(&state) % 10U);
         snapshot.data = (uint8_t)next_random(&state);
         snapshot.jammed = next_random(&state) % 16U == 0U;
-        snapshot.high_fixed = next_random(&state) % 2U != 0U;
-        snapshot.mask_lost = next_random(&state) % 2U != 0U;
-        snapshot.held = next_random(&state) % 2U != 0U;
-        snapshot.so_edge = next_random(&state) % 2U != 0U;
-        snapshot.so_blocked = next_random(&state) % 2U != 0U;
-        snapshot.interrupting = next_random(&state) % 8U == 0U;
+        snapshot.index_fixed = next_random(&state) % 2U != 0U;
+        snapshot.store_unmasked = next_random(&state) % 2U != 0U;
+        snapshot.rdy_held = next_random(&state) % 2U != 0U;
+        snapshot.so_edge_pending = next_random(&state) % 2U != 0U;
+        snapshot.so_edge_blocked = next_random(&state) % 2U != 0U;
+        snapshot.interrupt_entry = next_random(&state) % 8U == 0U;
         snapshot.irq_last_poll = next_random(&state) % 2U != 0U;
         snapshot.irq_prev_poll = next_random(&state) % 2U != 0U;
         snapshot.nmi_last_poll = next_random(&state) % 2U != 0U;

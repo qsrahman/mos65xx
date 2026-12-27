@@ -308,12 +308,12 @@ typedef struct {
     uint8_t step;
     uint8_t data;
     bool jammed;
-    bool high_fixed;
-    bool mask_lost;
-    bool held;
-    bool so_edge;
-    bool so_blocked;
-    bool interrupting;
+    bool index_fixed;
+    bool store_unmasked;
+    bool rdy_held;
+    bool so_edge_pending;
+    bool so_edge_blocked;
+    bool interrupt_entry;
     bool irq_last_poll;
     bool irq_prev_poll;
     bool nmi_last_poll;

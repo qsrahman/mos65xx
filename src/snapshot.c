@@ -23,12 +23,12 @@ m6502_error_t m6502_get_snapshot(const m6502_t* cpu, m6502_snapshot_t* out) {
         .step = cpu->step,
         .data = cpu->data,
         .jammed = cpu->jammed,
-        .high_fixed = cpu->index_fixed,
-        .mask_lost = cpu->store_unmasked,
-        .held = cpu->rdy_held,
-        .so_edge = cpu->so_edge_pending,
-        .so_blocked = cpu->so_edge_blocked,
-        .interrupting = cpu->interrupt_entry,
+        .index_fixed = cpu->index_fixed,
+        .store_unmasked = cpu->store_unmasked,
+        .rdy_held = cpu->rdy_held,
+        .so_edge_pending = cpu->so_edge_pending,
+        .so_edge_blocked = cpu->so_edge_blocked,
+        .interrupt_entry = cpu->interrupt_entry,
         .irq_last_poll = cpu->irq_last_poll,
         .irq_prev_poll = cpu->irq_prev_poll,
         .nmi_last_poll = cpu->nmi_last_poll,
@@ -70,7 +70,7 @@ m6502_error_t m6502_check_snapshot(const m6502_snapshot_t* snapshot) {
         step_exists = snapshot->step < info->max_cycles;
     }
     if (!step_exists || snapshot->regs.p != m6502_normalized_status(snapshot->regs.p) ||
-        (snapshot->interrupting && snapshot->opcode != OPCODE_BRK)) {
+        (snapshot->interrupt_entry && snapshot->opcode != OPCODE_BRK)) {
         return M6502_ERROR_INVALID_SNAPSHOT;
     }
     return M6502_OK;
@@ -100,12 +100,12 @@ m6502_error_t m6502_set_snapshot(m6502_t* cpu, const m6502_snapshot_t* snapshot)
     cpu->step = snapshot->step;
     cpu->data = snapshot->data;
     cpu->jammed = snapshot->jammed;
-    cpu->index_fixed = snapshot->high_fixed;
-    cpu->store_unmasked = snapshot->mask_lost;
-    cpu->rdy_held = snapshot->held;
-    cpu->so_edge_pending = snapshot->so_edge;
-    cpu->so_edge_blocked = snapshot->so_blocked;
-    cpu->interrupt_entry = snapshot->interrupting;
+    cpu->index_fixed = snapshot->index_fixed;
+    cpu->store_unmasked = snapshot->store_unmasked;
+    cpu->rdy_held = snapshot->rdy_held;
+    cpu->so_edge_pending = snapshot->so_edge_pending;
+    cpu->so_edge_blocked = snapshot->so_edge_blocked;
+    cpu->interrupt_entry = snapshot->interrupt_entry;
     cpu->irq_last_poll = snapshot->irq_last_poll;
     cpu->irq_prev_poll = snapshot->irq_prev_poll;
     cpu->nmi_last_poll = snapshot->nmi_last_poll;

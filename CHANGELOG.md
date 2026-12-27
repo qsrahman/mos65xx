@@ -13,6 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 
 - The interrupt-state fields of `m6502_t` and `m6502_snapshot_t` have clearer names: `irq_seen`, `irq_due`, `nmi_seen`, `nmi_due` and `nmi_pending` are now `irq_last_poll`, `irq_prev_poll`, `nmi_last_poll`, `nmi_prev_poll` and `nmi_latched`. Behavior and the order of the snapshot's fields are unchanged; code that names these fields must be updated.
+- `m6502_t` and `m6502_snapshot_t` also rename `high_fixed`, `mask_lost`, `held`, `so_edge`, `so_blocked` and `interrupting` to `index_fixed`, `store_unmasked`, `rdy_held`, `so_edge_pending`, `so_edge_blocked` and `interrupt_entry`. `m6502_cycle_info_t::held` keeps its name.
 - The C64 helper's header now separates what the C64-Wiki and C64 OS pages document (an input reads its pin, the banking lines and the cassette sense line have pull-ups, a write to ROM reaches the RAM beneath) from what it chooses (what an output bit reads back, the reset values, `$00` and bits 6 and 7).
 
 ## [1.2.0] - 2026-12-26

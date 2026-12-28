@@ -102,7 +102,7 @@ if(PROJECT_IS_TOP_LEVEL)
     if(MSVC)
         add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
     endif()
-    foreach(example flat_memory devices c64_banking nes_map dma)
+    foreach(example flat_memory devices c64_banking nes_map dma page_bus)
         add_executable(m6502_example_${example} examples/${example}.c)
         set_target_properties(m6502_example_${example} PROPERTIES
             C_STANDARD 17

@@ -7,11 +7,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Added
 
 - `m6502_benchmark`, which times `m6502_run`, `m6502_tick` and `m6502_step_instruction` in millions of cycles per second. It is not a CTest test.
+- `examples/page_bus.h` and `page_bus.c`: a ready-made bus as a copy-and-use helper outside the library, mapping pages of RAM (with mirrors), ROM, devices and open bus, with a CTest-run demo.
 - `examples/nes_map.h` and `nes_map.c`: the NES CPU address map and the 2A03 config as a copy-and-use helper outside the library, with a CTest-run demo.
 - `examples/dma.c`: a DMA engine that stalls the CPU through RDY, with and without `quiet_held_reads`, run by CTest.
 
 ### Changed
 
+- `examples/nes_map.h` maps the NES address space onto `page_bus.h` with `nes_map` instead of decoding addresses with `nes_decode` and `nes_region_t`, which are removed; copy `page_bus.h` with it. `nes_cpu_config` is unchanged.
 - The interrupt-state fields of `m6502_t` and `m6502_snapshot_t` have clearer names: `irq_seen`, `irq_due`, `nmi_seen`, `nmi_due` and `nmi_pending` are now `irq_last_poll`, `irq_prev_poll`, `nmi_last_poll`, `nmi_prev_poll` and `nmi_latched`. Behavior and the order of the snapshot's fields are unchanged; code that names these fields must be updated.
 - `m6502_t` and `m6502_snapshot_t` also rename `high_fixed`, `mask_lost`, `held`, `so_edge`, `so_blocked` and `interrupting` to `index_fixed`, `store_unmasked`, `rdy_held`, `so_edge_pending`, `so_edge_blocked` and `interrupt_entry`. `m6502_cycle_info_t::held` keeps its name.
 - `m6502_t` and `m6502_snapshot_t` rename `addr`, `base` and `data` to `work_addr`, `unindexed_addr` and `carried_data`. `m6502_cycle_info_t::addr` and `data` keep their names.

@@ -145,9 +145,11 @@ One behaviour has no test that fails when it breaks, in the own tests or in the 
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `CHANGELOG.md` | What each release changes for a user of the library |
 | `cmake/mos65xxConfig.cmake.in` | The template of the `find_package(mos65xx)` config file that `CMakeLists.txt` installs |
-| `examples/nes_map.h` | A copy-and-use helper for an NES host: the CPU address map and the 2A03 config |
-| `examples/nes_map.c` | A host that uses it, with RAM, PPU register and PRG ROM decoding |
+| `examples/nes_map.h` | A copy-and-use helper for an NES host on `page_bus.h`: the CPU address map and the 2A03 config |
+| `examples/nes_map.c` | A host that uses it, with mirrored RAM, a PPU device and PRG ROM |
 | `examples/benchmark.c` | Times `m6502_run`, `m6502_tick` and `m6502_step_instruction` in cycles per second on a mixed program; not a CTest test |
+| `examples/page_bus.h` | A copy-and-use bus for a host: a table of 256 pages mapped to RAM, ROM, devices or nothing, with open-bus reads and a side-effect-free peek |
+| `examples/page_bus.c` | A host that uses it, with mirrored RAM, a device, ROM and an unmapped region |
 | `examples/dma.c` | A host whose DMA engine stalls the CPU through RDY, run with and without `quiet_held_reads` |
 | `examples/c64_banking.h` | A copy-and-use helper for a C64 host: the 6510 port at `$00` and `$01` and the memory map its bits select |
 | `examples/c64_banking.c` | A host that uses it, with stand-in ROMs and an I/O area |
@@ -953,11 +955,15 @@ Outside the library, which models the NMOS 6502 only. `m6510_port_t` holds the d
 
 ### `examples/nes_map.h` and `nes_map.c`: the NES address map
 
-Outside the library. `nes_decode` turns an address into a region (`NES_RAM`, `NES_PPU`, `NES_APU_IO`, `NES_DISABLED`, `NES_CARTRIDGE`, `NES_PRG_RAM`, `NES_PRG_ROM`) and an index: the RAM index is the address masked to 2 KB, the PPU one the register 0 to 7. `nes_cpu_config` returns a config with `decimal_disabled` set. `read_bus` and `write_bus` in the example decode every access with it; the program stores through `$0800`, reads `$1800` and `$3456`, then adds `$19` and `$01` with D set, and `main` checks the RAM mirror, the PPU register and the binary sum `$1A`. What the header documents, and what it leaves out (OAM and DMC DMA, the mapper, the 2A07), is in its comment.
+Outside the library, on top of `page_bus.h`. `nes_map` maps 2 KB of RAM over `$0000`-`$1FFF` (so it mirrors four times), a PPU device over `$2000`-`$3FFF` and the PRG ROM over `$8000`-`$FFFF`, and returns false if any mapping fails. The APU and I/O registers, the cartridge space and PRG RAM are left unmapped, because the page table cannot split `$4000`-`$401F` from `$4020` on; the header's comment says how a host fills them in. `nes_cpu_config` returns a config with `decimal_disabled` set. In the example, `ppu_t` records which register an access reached, from the offset from `$2000` masked to 3 bits; the program stores through `$0800`, reads `$1800` and `$3456`, then adds `$19` and `$01` with D set, and `main` checks the RAM mirror, the PPU register and the binary sum `$1A`. What the header documents, and what it leaves out (OAM and DMC DMA, the mapper, the 2A07), is in its comment.
 
 ### `examples/benchmark.c`: how fast the CPU runs
 
 `program` loops through zero-page, absolute-indexed and indirect-indexed accesses, a read-modify-write, the stack, a `JSR` and a branch. `run_mode` runs it for at least a budget of cycles in one of four ways (`MODE_RUN`, `MODE_TICK`, `MODE_TICK_INFO`, `MODE_STEP`) and times it with `timespec_get`. `modes_agree` first runs 1,000,003 cycles, a stop inside an instruction, through `m6502_run` and through `m6502_tick` and fails unless the registers and a hash of memory match and the program has run. `main` prints millions of cycles per second and nanoseconds per cycle for each mode. It is not registered with CTest, because a timing result is not a pass or fail.
+
+### `examples/page_bus.h` and `page_bus.c`: a ready-made bus
+
+Outside the library. `page_bus_t` is a table of 256 `page_bus_page_t` entries plus `latch`, the last byte on the data bus. An entry has a `read` pointer, a `write` pointer, or a `device` with the `base` its offsets count from; `page_bus_map_ram`, `page_bus_map_rom` (both through `page_bus_map_memory`), `page_bus_map_device` and `page_bus_unmap` fill entries over a range of pages, return false for a bad range or size and change nothing then. Memory repeats when the region is longer than its block, which is how 2 KB of RAM mirrors. `page_bus_read` and `page_bus_write` are the CPU callbacks: memory is a pointer access, a device is called with its offset, a read of nothing returns `latch`, and every access sets `latch` to the byte on the bus. `page_bus_peek` returns memory, the device's `peek` if it has one, or `latch`, and changes nothing. `page_bus_cpu_bus` packs the three into an `m6502_bus_t`. In the example, `device_t` counts its reads and `device_peek` does not, `program` writes through a RAM mirror, to ROM and to the device and reads nothing at `$4000`, and `main` checks each result, that `$4000` reads back its high byte (the last byte fetched), and that a peek changes no counter and not the latch.
 
 ### `examples/dma.c`: stalling the CPU through RDY
 

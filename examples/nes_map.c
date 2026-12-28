@@ -1,7 +1,8 @@
 /*
- * An NES-style memory map on the public API, using nes_map.h: 2 KB of RAM mirrored four times,
- * PPU registers mirrored every 8 bytes, 32 KB of PRG ROM, and a CPU with no decimal mode. The
- * program stores through two mirrors, reads a PPU register mirror, and adds in "decimal mode".
+ * An NES-style memory map on the public API, using nes_map.h and page_bus.h: 2 KB of RAM mirrored
+ * four times, PPU registers mirrored every 8 bytes, 32 KB of PRG ROM, and a CPU with no decimal
+ * mode. The program stores through two mirrors, reads a PPU register mirror, and adds in
+ * "decimal mode".
  */
 #include "nes_map.h"
 
@@ -14,11 +15,9 @@
 #define HALT UINT16_C(0x8019) /* the JMP that jumps to itself */
 
 typedef struct {
-    uint8_t ram[0x0800];
-    uint8_t prg_rom[0x8000];
-    uint8_t last_ppu_register; /* the register the last PPU access reached */
-    unsigned ppu_accesses;
-} machine_t;
+    uint8_t last_register; /* the register the last PPU access reached */
+    unsigned accesses;
+} ppu_t;
 
 static const uint8_t program[] = {
     0xA9, 0x37,       /* 8000  LDA #$37     */
@@ -36,45 +35,39 @@ static const uint8_t program[] = {
     0x4C, 0x19, 0x80  /* 8019  JMP $8019    */
 };
 
-static uint8_t read_bus(void* context, uint16_t address, m6502_access_kind_t kind) {
-    machine_t* machine = context;
-    uint16_t index;
+/* A stand-in PPU: it remembers which register an access reached. The offset counts from $2000. */
+static uint8_t ppu_read(void* context, uint16_t offset, m6502_access_kind_t kind) {
+    ppu_t* ppu = context;
 
     (void)kind;
-    switch (nes_decode(address, &index)) {
-        case NES_RAM:
-            return machine->ram[index];
-        case NES_PPU:
-            machine->last_ppu_register = (uint8_t)index;
-            ++machine->ppu_accesses;
-            return 0;
-        case NES_PRG_ROM:
-            return machine->prg_rom[index];
-        default:
-            return 0; /* no device here: this host has no registers, cartridge RAM or mapper */
-    }
+    ppu->last_register = (uint8_t)(offset & 7U);
+    ++ppu->accesses;
+    return 0;
 }
 
-static void write_bus(void* context, uint16_t address, uint8_t value, m6502_access_kind_t kind) {
-    machine_t* machine = context;
-    uint16_t index;
-
+static void ppu_write(void* context, uint16_t offset, uint8_t value, m6502_access_kind_t kind) {
+    (void)context;
+    (void)offset;
+    (void)value;
     (void)kind;
-    if (nes_decode(address, &index) == NES_RAM) {
-        machine->ram[index] = value;
-    }
 }
 
 int main(void) {
-    static machine_t machine;
-    const m6502_bus_t bus = {.context = &machine, .read = read_bus, .write = write_bus};
+    static uint8_t ram[0x0800];
+    static uint8_t prg_rom[0x8000];
+    static page_bus_t page_bus;
+    ppu_t ppu = {0};
+    const page_bus_device_t ppu_map = {.context = &ppu, .read = ppu_read, .write = ppu_write};
+    const m6502_bus_t bus = page_bus_cpu_bus(&page_bus);
     const m6502_config_t config = nes_cpu_config();
     m6502_t cpu;
 
-    memcpy(machine.prg_rom, program, sizeof program);
-    machine.prg_rom[0x7FFC] = (uint8_t)(PRG_START & 0xFFU); /* the reset vector at $FFFC */
-    machine.prg_rom[0x7FFD] = (uint8_t)(PRG_START >> 8);
-    if (m6502_init(&cpu, &bus, &config) != M6502_OK || m6502_reset(&cpu) != M6502_OK) {
+    memcpy(prg_rom, program, sizeof program);
+    prg_rom[0x7FFC] = (uint8_t)(PRG_START & 0xFFU); /* the reset vector at $FFFC */
+    prg_rom[0x7FFD] = (uint8_t)(PRG_START >> 8);
+    page_bus_init(&page_bus);
+    if (!nes_map(&page_bus, ram, &ppu_map, prg_rom, sizeof prg_rom) ||
+        m6502_init(&cpu, &bus, &config) != M6502_OK || m6502_reset(&cpu) != M6502_OK) {
         fputs("cannot start the CPU\n", stderr);
         return EXIT_FAILURE;
     }
@@ -94,11 +87,11 @@ int main(void) {
     printf("Read back through $1800 after writing $0800: $%02X\n"
            "PPU register reached by $3456: %u\n"
            "$19 + $01 with D set: $%02X\n",
-           (unsigned)machine.ram[0x0010], (unsigned)machine.last_ppu_register,
-           (unsigned)machine.ram[0x0011]);
-    if (machine.ram[0x0000] != 0x37 || machine.ram[0x0010] != 0x37 ||
-        machine.last_ppu_register != 6 || machine.ppu_accesses != 1 ||
-        machine.ram[0x0011] != 0x1A) {
+           (unsigned)ram[0x0010], (unsigned)ppu.last_register,
+           (unsigned)ram[0x0011]);
+    if (ram[0x0000] != 0x37 || ram[0x0010] != 0x37 ||
+        ppu.last_register != 6 || ppu.accesses != 1 ||
+        ram[0x0011] != 0x1A) {
         fputs("wrong result\n", stderr);
         return EXIT_FAILURE;
     }

@@ -88,7 +88,9 @@ From C++17, [cpp/m6502.hpp](cpp/m6502.hpp) is an optional header-only wrapper, r
 
 [examples/c64_banking.h](examples/c64_banking.h) is a copy-and-use helper for a C64 host: the 6510's on-chip I/O port at `$00` and `$01`, and the C64 memory map that its LORAM, HIRAM and CHAREN bits select. [examples/c64_banking.c](examples/c64_banking.c) uses it with a stand-in BASIC ROM and I/O area. The library itself models the NMOS 6502 only, so none of this is in it; the header lists which of its behaviors the C64-Wiki and C64 OS pages document and which are choices made here (what an output bit of `$01` reads back, the reset values, which the two sources give differently, and `$00` and bits 6 and 7).
 
-[examples/nes_map.h](examples/nes_map.h) is the same kind of helper for an NES host: the CPU address map, with the 2 KB of RAM and the PPU registers mirrored, and the 2A03's missing decimal mode as an `m6502_config_t`. [examples/nes_map.c](examples/nes_map.c) uses it and shows decimal mode having no effect.
+[examples/nes_map.h](examples/nes_map.h) is the same kind of helper for an NES host, built on `page_bus.h`: `nes_map` sets up the CPU address map, with the 2 KB of RAM and the PPU registers mirrored, and the 2A03's missing decimal mode as an `m6502_config_t`. [examples/nes_map.c](examples/nes_map.c) uses it and shows decimal mode having no effect.
+
+[examples/page_bus.h](examples/page_bus.h) is a ready-made bus to copy instead of writing your own callbacks: it maps 256-byte pages of RAM (mirrored if you like), ROM, devices and nothing into the 64 KB space, answers an unmapped read with the data bus's last byte, and gives `peek` that never touches a device. `page_bus_cpu_bus` returns the `m6502_bus_t` for `m6502_init`. [examples/page_bus.c](examples/page_bus.c) uses it with mirrored RAM, a device, ROM and an unmapped region. The library still owns no memory.
 
 [examples/dma.c](examples/dma.c) shows a DMA engine taking the bus: the host pulls RDY low, the CPU stops at its next read, the engine copies 256 bytes, and the host lets go. It runs with and without `quiet_held_reads` to show what the CPU's held reads do to a bus that another device owns.
 
@@ -121,6 +123,7 @@ CTest also runs the examples. Run them yourself to see each instruction and its 
 ./build/m6502_example_c64_banking
 ./build/m6502_example_nes_map
 ./build/m6502_example_dma
+./build/m6502_example_page_bus
 ```
 
 `m6502_benchmark` reports millions of CPU cycles per second for `m6502_run`, `m6502_tick` and `m6502_step_instruction` on a mixed program; run it from a Release build, and only compare numbers from one machine:

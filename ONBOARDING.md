@@ -140,7 +140,7 @@ One behaviour has no test that fails when it breaks, in the own tests or in the 
 | `src/control.c` | Stack access, jumps, calls, returns and `BRK` |
 | `src/snapshot.c` | Saving, checking and restoring the CPU state |
 | `src/debug.c` | The disassembler and the trace text |
-| `src/internal.h` | What the CPU files share: status-bit and opcode constants, the `STEP_*` names of the two steps every instruction has, the `BRK_*`, `RESET_*`, `JAM_*` and `RETURN_*` step names and `VECTOR_*` addresses, `current_op` and the shared functions; not part of the API |
+| `src/internal.h` | What the CPU files share: status-bit constants, `OPCODE_BRK`, the `STEP_*` names of the two steps every instruction has, the `BRK_*`, `RESET_*`, `JAM_*` and `RETURN_*` step names and the NMI and IRQ vector addresses, `current_op` and the shared functions; not part of the API |
 | `src/opcodes.c` | The 256-entry table describing every opcode byte |
 | `cpp/m6502.hpp` | Optional C++17 wrapper: `mos65xx::Cpu<Bus>`; header only |
 | `CHANGELOG.md` | What each release changes for a user of the library |
@@ -352,7 +352,7 @@ One cycle of the seven-cycle reset.
 | 0 | `RESET_READ_PC_1` | PC | dummy | I set (before the read) |
 | 1 | `RESET_READ_PC_2` | PC | dummy | none |
 | 2–4 | `RESET_READ_STACK_1` to `_3` | `$0100 \| SP` | stack | SP − 1 |
-| 5 | `RESET_READ_VECTOR_LOW` | `$FFFC` (`VECTOR_RESET`) | vector | low byte saved in `work_addr` |
+| 5 | `RESET_READ_VECTOR_LOW` | `$FFFC` (`VECTOR_RESET`, local to `m6502.c`) | vector | low byte saved in `work_addr` |
 | 6 | `RESET_READ_VECTOR_HIGH` | `$FFFD` | vector | PC loaded, reset finished |
 
 Reset has no opcode fetch, so unlike `BRK` its first cycle is step 0. The function's comment has the same table by cycle number.

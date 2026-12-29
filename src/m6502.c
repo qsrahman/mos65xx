@@ -6,6 +6,13 @@
 
 #include "internal.h"
 
+/* CLI and SEI, whose I change poll_interrupts treats specially while RDY holds them. */
+#define OPCODE_CLI 0x58U
+#define OPCODE_SEI 0x78U
+
+/* The reset vector; the low byte is here and the high byte follows. */
+#define VECTOR_RESET UINT16_C(0xFFFC)
+
 /**
  * Initialize the 6502 CPU state.
  * @param cpu Pointer to the CPU state to initialize.

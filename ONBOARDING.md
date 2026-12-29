@@ -451,7 +451,7 @@ Cycles 2 and 3 of a zero-page read. `step` 1 (`ZEROPAGE_FETCH_ADDRESS`, an enum 
 
 ```text
 $8000: A5   tick 1: fetch, PC → $8001
-$8001: 10   tick 2: operand read, addr = $0010, PC → $8002
+$8001: 10   tick 2: operand read, work_addr = $0010, PC → $8002
 $0010: 80   tick 3: data read, A = $80, N set → complete
 ```
 
@@ -462,8 +462,8 @@ Cycles 2 to 4 of a zero page,X or zero page,Y read. The steps are `ZEROPAGE_INDE
 ```text
 X = $22
 $8000: B5   tick 1: fetch, PC → $8001
-$8001: F0   tick 2: operand read, addr = $00F0, PC → $8002
-$00F0: ..   tick 3: dummy read, addr = $0012 ($F0 + $22 wraps)
+$8001: F0   tick 2: operand read, work_addr = $00F0, PC → $8002
+$00F0: ..   tick 3: dummy read, work_addr = $0012 ($F0 + $22 wraps)
 $0012: 80   tick 4: data read, A = $80, N set → complete
 ```
 
@@ -473,8 +473,8 @@ Cycles 2 to 4 of an absolute read. The steps are `ABSOLUTE_FETCH_LOW`, `ABSOLUTE
 
 ```text
 $8000: AD   tick 1: fetch, PC → $8001
-$8001: 34   tick 2: operand read, addr = $0034, PC → $8002
-$8002: 12   tick 3: operand read, addr = $1234, PC → $8003
+$8001: 34   tick 2: operand read, work_addr = $0034, PC → $8002
+$8002: 12   tick 3: operand read, work_addr = $1234, PC → $8003
 $1234: 80   tick 4: data read, A = $80, N set → complete
 ```
 
@@ -511,7 +511,7 @@ The cycles at the effective address in `work_addr`; the caller says which `step`
 ```text
 ASL $10, value $41
 $8000: 06   tick 1: fetch
-$8001: 10   tick 2: operand read, addr = $0010
+$8001: 10   tick 2: operand read, work_addr = $0010
 $0010: 41   tick 3: data read
 $0010: 41   tick 4: write the old value, C clear, N set
 $0010: 82   tick 5: write the new value → complete
@@ -530,8 +530,8 @@ Cycles 2 to 4 or 5 of an absolute,X or absolute,Y read. The steps are `ABSOLUTE_
 ```text
 X = $22
 $8000: BD   tick 1: fetch, PC → $8001
-$8001: F0   tick 2: operand read, base = $00F0
-$8002: 12   tick 3: operand read, base = $12F0, addr = $1312, PC → $8003
+$8001: F0   tick 2: operand read, unindexed_addr = $00F0
+$8002: 12   tick 3: operand read, unindexed_addr = $12F0, work_addr = $1312, PC → $8003
 $1212: ..   tick 4: dummy read, the carry is still missing
 $1312: 80   tick 5: data read, A = $80, N set → complete
 ```
@@ -543,10 +543,10 @@ Cycles 2 to 6 of a `(zero-page,X)` read. The steps are `INDEXED_INDIRECT_FETCH_P
 ```text
 X = $22
 $8000: A1   tick 1: fetch
-$8001: F0   tick 2: operand read, addr = $00F0
-$00F0: ..   tick 3: dummy read, addr = $0012
+$8001: F0   tick 2: operand read, work_addr = $00F0
+$00F0: ..   tick 3: dummy read, work_addr = $0012
 $0012: 34   tick 4: pointer low
-$0013: 12   tick 5: pointer high, addr = $1234
+$0013: 12   tick 5: pointer high, work_addr = $1234
 $1234: 80   tick 6: data read → complete
 ```
 
@@ -557,9 +557,9 @@ Cycles 2 to 5 or 6 of a `(zero-page),Y` read. The steps are `INDIRECT_INDEXED_FE
 ```text
 Y = $33
 $8000: B1   tick 1: fetch
-$8001: 10   tick 2: operand read, addr = $0010
+$8001: 10   tick 2: operand read, work_addr = $0010
 $0010: F0   tick 3: pointer low
-$0011: 12   tick 4: pointer high, base = $12F0, addr = $1323
+$0011: 12   tick 4: pointer high, unindexed_addr = $12F0, work_addr = $1323
 $1223: ..   tick 5: dummy read, the carry is still missing
 $1323: 80   tick 6: data read → complete
 ```
@@ -638,7 +638,7 @@ Forgets a latched NMI.
 
 ### `m6502_tick_brk`
 
-`BRK`, IRQ and NMI share this sequence, and `internal.h` names its steps: `BRK_DUMMY_READ`, `BRK_PUSH_PCH`, `BRK_PUSH_PCL`, `BRK_PUSH_P`, `BRK_READ_VECTOR_LOW` and `BRK_READ_VECTOR_HIGH`. `cpu->step` holds the cycles already run, so each name is the step at which its cycle runs, one less than the cycle's number; the function's comment has the table. `tick_fetch` starts an interrupt at `BRK_DUMMY_READ`, and `poll_interrupts` matches the two vector-read steps. `VECTOR_NMI` and `VECTOR_IRQ` are the addresses the vector is read from. `BRK` skips the byte after the opcode and pushes P with B set; an interrupt (`interrupting`) does neither. When P is pushed the vector is chosen: `$FFFA` if an NMI had arrived before that cycle, so it can take over a `BRK` or IRQ, else `$FFFE`. I is set on the first vector read. D is not cleared.
+`BRK`, IRQ and NMI share this sequence, and `internal.h` names its steps: `BRK_DUMMY_READ`, `BRK_PUSH_PCH`, `BRK_PUSH_PCL`, `BRK_PUSH_P`, `BRK_READ_VECTOR_LOW` and `BRK_READ_VECTOR_HIGH`. `cpu->step` holds the cycles already run, so each name is the step at which its cycle runs, one less than the cycle's number; the function's comment has the table. `tick_fetch` starts an interrupt at `BRK_DUMMY_READ`, and `poll_interrupts` matches the two vector-read steps. `VECTOR_NMI` and `VECTOR_IRQ` are the addresses the vector is read from. `BRK` skips the byte after the opcode and pushes P with B set; an interrupt (`interrupt_entry`) does neither. When P is pushed the vector is chosen: `$FFFA` if an NMI had arrived before that cycle, so it can take over a `BRK` or IRQ, else `$FFFE`. I is set on the first vector read. D is not cleared.
 
 A late NMI edge is treated as the chip treats it: a sequence going to `$FFFA` drops edges up to cycle 6, and one going to `$FFFE` keeps a late edge only if the line is still asserted in its first cycle 7.
 
@@ -822,7 +822,6 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_wrapper_errors_leave_outputs` | Errors from both wrappers |
 | `immediate_start`, `check_immediate` | Helpers: starting registers, and one immediate instruction with its full trace |
 | `test_immediate_loads` | Trace, registers, N, Z and PC for `LDA`, `LDX` and `LDY` with four values |
-| `test_rdy_holds_the_operand_fetch` | RDY on the second cycle of an immediate load (`LDA`) |
 | `check_read` | Helper: one memory read with its full trace, including any dummy read of an indexed mode |
 | `check_memory_read` | Helper: `check_read` for zero page and absolute |
 | `test_memory_loads` | `LDA`, `LDX` and `LDY` from three zero-page and three absolute addresses |
@@ -833,7 +832,6 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `check_branch` | Helper: one branch with its full trace |
 | `test_branch_conditions` | All eight branches, taken and not taken |
 | `test_branch_offsets` | Signed offsets, both page ends and PC wrap |
-| `test_rdy_holds_the_branch_reads` | RDY on cycles 2 to 4 of a page-crossing branch |
 | `test_branch_page_crossing` | Forward and backward crossings, `$FFFF` wrap both ways |
 | `expect_cycle` | Helper: append one expected bus cycle |
 | `check_write` | Helper: one store or memory read-modify-write with its full trace |
@@ -873,8 +871,6 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_so_edge_only_and_no_extra_cycle` | Only the falling edge sets V, and it costs no cycle |
 | `test_interrupt_results_and_reset` | SYNC, step outcome, and reset dropping NMI |
 | `access_t`, `check_accesses`, `test_control_sequences_together` | Reset, stack, control flow, NMI, BRK and IRQ back to back with every bus access checked, then a reset in the middle of `JSR` |
-| `test_rdy_holds_the_zeropage_reads` | RDY on the second and third cycles of zero-page `LDA` |
-| `test_rdy_holds_the_absolute_reads` | RDY on cycles 2 to 4 of absolute `LDA` |
 | `test_indexed_loads` | `LDA`, `LDX` and `LDY` indexed, with and without a wrap or page crossing |
 | `check_indirect_read` | Helper: one `(zero-page,X)` or `(zero-page),Y` read with its full trace |
 | `test_indexed_reads_at_page_boundaries` | All 29 documented indexed reads, the four of `LAX` and the twelve indexed `NOP`s on both sides of their page or zero-page boundary |
@@ -882,7 +878,6 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_indirect_lda` | `LDA` in both indirect modes, with pointer wrap and page crossing |
 | `check_absolute_indexed` | Helper: the absolute,X and absolute,Y forms of one operation |
 | `check_rdy_on_indexed_lda` | Helper: hold each cycle of an indexed `LDA` once |
-| `test_rdy_holds_the_indexed_reads` | RDY on zero page,X, page-crossing absolute,X and both indirect forms of `LDA` |
 | `test_snapshot_round_trip` | A snapshot taken at every cycle of random programs, restored into a second CPU, which then runs identically |
 | `test_snapshot_rejects_impossible_states` | `m6502_check_snapshot` and `m6502_set_snapshot` refuse each state the CPU cannot be in, leaving the CPU unchanged; a jammed CPU is accepted at steps 1 and 5 and refused at 0 and 6 |
 | `test_accepted_random_snapshots_run_safely` | Random snapshots that pass the check run under the sanitizers without a fault |

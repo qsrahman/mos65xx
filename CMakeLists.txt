@@ -33,6 +33,18 @@ if(M6502_STRICT_WARNINGS)
     endif()
 endif()
 
+# A C17 program that links the library, built with the library's warning flags.
+function(m6502_add_program name)
+    add_executable(${name} ${ARGN})
+    set_target_properties(${name} PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_compile_options(${name} PRIVATE ${M6502_WARNING_FLAGS})
+    target_link_libraries(${name} PRIVATE m6502)
+endfunction()
+
 # Static unless BUILD_SHARED_LIBS is ON.
 add_library(m6502
     src/m6502.c src/execute.c src/addressing.c src/control.c src/snapshot.c src/debug.c src/opcodes.c)
@@ -103,42 +115,21 @@ if(PROJECT_IS_TOP_LEVEL)
         add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
     endif()
     foreach(example flat_memory devices c64_banking nes_map dma page_bus)
-        add_executable(m6502_example_${example} examples/${example}.c)
-        set_target_properties(m6502_example_${example} PROPERTIES
-            C_STANDARD 17
-            C_STANDARD_REQUIRED ON
-            C_EXTENSIONS OFF
-        )
-        target_compile_options(m6502_example_${example} PRIVATE ${M6502_WARNING_FLAGS})
-        target_link_libraries(m6502_example_${example} PRIVATE m6502)
+        m6502_add_program(m6502_example_${example} examples/${example}.c)
         if(BUILD_TESTING)
             add_test(NAME m6502_example_${example} COMMAND m6502_example_${example})
         endif()
     endforeach()
 
     # Timing, not a test, so CTest does not run it.
-    add_executable(m6502_benchmark examples/benchmark.c)
-    set_target_properties(m6502_benchmark PROPERTIES
-        C_STANDARD 17
-        C_STANDARD_REQUIRED ON
-        C_EXTENSIONS OFF
-    )
-    target_compile_options(m6502_benchmark PRIVATE ${M6502_WARNING_FLAGS})
-    target_link_libraries(m6502_benchmark PRIVATE m6502)
+    m6502_add_program(m6502_benchmark examples/benchmark.c)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
-    add_executable(m6502_tests
+    m6502_add_program(m6502_tests
         tests/test_main.c tests/test_reads.c tests/test_writes.c tests/test_arithmetic.c
         tests/test_stack.c tests/test_interrupts.c tests/test_common.c
         tests/test_cpu.c tests/test_snapshot.c tests/test_bus.c)
-    set_target_properties(m6502_tests PROPERTIES
-        C_STANDARD 17
-        C_STANDARD_REQUIRED ON
-        C_EXTENSIONS OFF
-    )
-    target_compile_options(m6502_tests PRIVATE ${M6502_WARNING_FLAGS})
-    target_link_libraries(m6502_tests PRIVATE m6502)
     add_test(NAME m6502_tests COMMAND m6502_tests)
 
     # cpp/m6502.hpp is header-only and optional: it is tested only where a C++ compiler exists.
@@ -158,30 +149,16 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     endif()
 
     # Always built, so it cannot rot; registered as a test only when the external data is given.
-    add_executable(m6502_singlestep tests/test_singlestep.c)
-    set_target_properties(m6502_singlestep PROPERTIES
-        C_STANDARD 17
-        C_STANDARD_REQUIRED ON
-        C_EXTENSIONS OFF
-    )
-    target_compile_options(m6502_singlestep PRIVATE ${M6502_WARNING_FLAGS})
+    m6502_add_program(m6502_singlestep tests/test_singlestep.c)
     target_compile_definitions(m6502_singlestep PRIVATE $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>)
-    target_link_libraries(m6502_singlestep PRIVATE m6502)
     if(M6502_SINGLESTEP_DIR)
         add_test(NAME m6502_singlestep
             COMMAND m6502_singlestep "${M6502_SINGLESTEP_DIR}")
     endif()
 
     # Klaus Dormann's tests are GPL-3.0 and stay outside the repository.
-    add_executable(m6502_klaus tests/test_klaus.c)
-    set_target_properties(m6502_klaus PROPERTIES
-        C_STANDARD 17
-        C_STANDARD_REQUIRED ON
-        C_EXTENSIONS OFF
-    )
-    target_compile_options(m6502_klaus PRIVATE ${M6502_WARNING_FLAGS})
+    m6502_add_program(m6502_klaus tests/test_klaus.c)
     target_compile_definitions(m6502_klaus PRIVATE $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>)
-    target_link_libraries(m6502_klaus PRIVATE m6502)
     if(M6502_KLAUS_DIR)
         find_program(M6502_CA65 ca65 REQUIRED)
         find_program(M6502_LD65 ld65 REQUIRED)
@@ -214,15 +191,8 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     endif()
 
     # Tom Seddon's tests are GPL-3.0 and stay outside the repository.
-    add_executable(m6502_seddon tests/test_seddon.c)
-    set_target_properties(m6502_seddon PROPERTIES
-        C_STANDARD 17
-        C_STANDARD_REQUIRED ON
-        C_EXTENSIONS OFF
-    )
-    target_compile_options(m6502_seddon PRIVATE ${M6502_WARNING_FLAGS})
+    m6502_add_program(m6502_seddon tests/test_seddon.c)
     target_compile_definitions(m6502_seddon PRIVATE $<$<BOOL:${MSVC}>:_CRT_SECURE_NO_WARNINGS>)
-    target_link_libraries(m6502_seddon PRIVATE m6502)
     if(M6502_SEDDON_DIR)
         add_test(NAME m6502_seddon
             COMMAND m6502_seddon "${M6502_SEDDON_DIR}/6502-tests-generic.20221022T231937.dat")
@@ -235,14 +205,8 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
             tests/perfect6502_chip.c tests/perfect6502_sim.c)
         target_include_directories(perfect6502 PRIVATE "${M6502_PERFECT6502_DIR}")
         target_compile_options(perfect6502 PRIVATE $<IF:$<BOOL:${MSVC}>,/w,-w;-fno-common>)
-        add_executable(m6502_perfect6502 tests/test_perfect6502.c)
-        set_target_properties(m6502_perfect6502 PROPERTIES
-            C_STANDARD 17
-            C_STANDARD_REQUIRED ON
-            C_EXTENSIONS OFF
-        )
-        target_compile_options(m6502_perfect6502 PRIVATE ${M6502_WARNING_FLAGS})
-        target_link_libraries(m6502_perfect6502 PRIVATE perfect6502 m6502)
+        m6502_add_program(m6502_perfect6502 tests/test_perfect6502.c)
+        target_link_libraries(m6502_perfect6502 PRIVATE perfect6502)
         add_test(NAME m6502_perfect6502 COMMAND m6502_perfect6502)
     endif()
 endif()

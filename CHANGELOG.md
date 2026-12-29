@@ -4,6 +4,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-29
+
 ### Added
 
 - `m6502_benchmark`, which times `m6502_run`, `m6502_tick` and `m6502_step_instruction` in millions of cycles per second. It is not a CTest test.
@@ -55,7 +57,8 @@ The first release: a cycle-accurate, dependency-free C17 library for the origina
 - `cpp/m6502.hpp`, an optional header-only C++17 wrapper.
 - A flat-memory example, and an offline test suite with opt-in comparisons against SingleStepTests, Klaus Dormann's tests, Tom Seddon's tests, the fake6502 images and the perfect6502 netlist.
 
-[Unreleased]: https://github.com/qsrahman/mos65xx/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/qsrahman/mos65xx/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/qsrahman/mos65xx/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/qsrahman/mos65xx/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/qsrahman/mos65xx/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/qsrahman/mos65xx/releases/tag/v1.0.0

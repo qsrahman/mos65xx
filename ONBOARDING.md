@@ -878,6 +878,7 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_indirect_lda` | `LDA` in both indirect modes, with pointer wrap and page crossing |
 | `check_absolute_indexed` | Helper: the absolute,X and absolute,Y forms of one operation |
 | `check_rdy_on_indexed_lda` | Helper: hold each cycle of an indexed `LDA` once |
+| `test_snapshot_keeps_every_field`, `snapshots_equal`, `snapshot_survives` | Every member of `m6502_snapshot_t` set to a non-default value (three snapshots, as reset and a jam exclude each other) comes back unchanged from `m6502_set_snapshot` then `m6502_get_snapshot`; a `_Static_assert` on the struct's size fails when a field is added without covering it here |
 | `test_snapshot_round_trip` | A snapshot taken at every cycle of random programs, restored into a second CPU, which then runs identically |
 | `test_snapshot_rejects_impossible_states` | `m6502_check_snapshot` and `m6502_set_snapshot` refuse each state the CPU cannot be in, leaving the CPU unchanged; a jammed CPU is accepted at steps 1 and 5 and refused at 0 and 6 |
 | `test_accepted_random_snapshots_run_safely` | Random snapshots that pass the check run under the sanitizers without a fault |

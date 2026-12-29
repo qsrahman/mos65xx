@@ -1,5 +1,6 @@
 /* Snapshots and quiet held reads. */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -158,6 +159,93 @@ static bool test_snapshot_round_trip(void) {
 static bool registers_equal(const m6502_registers_t* a, const m6502_registers_t* b) {
     return a->a == b->a && a->x == b->x && a->y == b->y && a->sp == b->sp && a->p == b->p &&
            a->pc == b->pc;
+}
+
+/*
+ * The snapshot has no padding after its first member, so any new field changes these numbers. When
+ * this fails, add the field to snapshots_equal and to test_snapshot_keeps_every_field, then update
+ * the numbers.
+ */
+_Static_assert(sizeof(m6502_snapshot_t) == 40 && offsetof(m6502_snapshot_t, so) == 39,
+               "m6502_snapshot_t changed: cover the new field in the snapshot tests");
+
+static bool snapshots_equal(const m6502_snapshot_t* a, const m6502_snapshot_t* b) {
+    return registers_equal(&a->regs, &b->regs) && a->cycles == b->cycles &&
+           a->work_addr == b->work_addr && a->unindexed_addr == b->unindexed_addr &&
+           a->opcode == b->opcode && a->step == b->step && a->carried_data == b->carried_data &&
+           a->jammed == b->jammed && a->index_fixed == b->index_fixed &&
+           a->store_unmasked == b->store_unmasked && a->rdy_held == b->rdy_held &&
+           a->so_edge_pending == b->so_edge_pending && a->so_edge_blocked == b->so_edge_blocked &&
+           a->interrupt_entry == b->interrupt_entry && a->irq_last_poll == b->irq_last_poll &&
+           a->irq_prev_poll == b->irq_prev_poll && a->nmi_last_poll == b->nmi_last_poll &&
+           a->nmi_prev_poll == b->nmi_prev_poll && a->reset_pending == b->reset_pending &&
+           a->irq == b->irq && a->nmi == b->nmi && a->nmi_latched == b->nmi_latched &&
+           a->rdy == b->rdy && a->so == b->so;
+}
+
+/* What set then get returns for one snapshot: false if the CPU did not accept or keep it. */
+static bool snapshot_survives(const m6502_snapshot_t* snapshot) {
+    static m6502_test_bus_t spy;
+    static m6502_test_bus_event_t trace[1];
+    m6502_bus_t bus = m6502_test_bus_callbacks(&spy);
+    m6502_t cpu;
+    m6502_snapshot_t back;
+
+    CHECK(m6502_test_bus_init(&spy, trace, 1));
+    CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+    CHECK(m6502_set_snapshot(&cpu, snapshot) == M6502_OK);
+    CHECK(m6502_get_snapshot(&cpu, &back) == M6502_OK);
+    CHECK(snapshots_equal(snapshot, &back));
+    return true;
+}
+
+/*
+ * Every member gets a value that differs from the zero of a fresh CPU, and from its neighbors
+ * where the type allows, so a field that set or get leaves out or mixes up shows. reset_pending
+ * and jammed cannot both be set, nor jammed with an interrupt entry, so there are three snapshots.
+ */
+static bool test_snapshot_keeps_every_field(void) {
+    m6502_snapshot_t running = {
+        .regs = { .a = 0x11, .x = 0x22, .y = 0x33, .sp = 0x44, .pc = 0x5566, .p = 0xE5 },
+        .cycles = UINT64_C(0x0102030405060708),
+        .work_addr = 0x7788,
+        .unindexed_addr = 0x99AA,
+        .opcode = 0x00 /* BRK */,
+        .step = 3,
+        .carried_data = 0xBB,
+        .index_fixed = true,
+        .store_unmasked = true,
+        .rdy_held = true,
+        .so_edge_pending = true,
+        .so_edge_blocked = true,
+        .interrupt_entry = true,
+        .irq_last_poll = true,
+        .irq_prev_poll = true,
+        .nmi_last_poll = true,
+        .nmi_prev_poll = true,
+        .irq = true,
+        .nmi = true,
+        .nmi_latched = true,
+        .rdy = true,
+        .so = true,
+    };
+    m6502_snapshot_t resetting = running;
+    m6502_snapshot_t jammed = running;
+
+    CHECK(snapshot_survives(&running));
+
+    resetting.reset_pending = true;
+    resetting.interrupt_entry = false;
+    resetting.opcode = 0x4C;
+    resetting.step = 5;
+    CHECK(snapshot_survives(&resetting));
+
+    jammed.jammed = true;
+    jammed.interrupt_entry = false;
+    jammed.opcode = 0x02; /* a KIL */
+    jammed.step = 4;
+    CHECK(snapshot_survives(&jammed));
+    return true;
 }
 
 static bool test_snapshot_rejects_impossible_states(void) {
@@ -398,6 +486,7 @@ static bool test_quiet_held_cpu_still_writes(void) {
 
 bool run_snapshot_tests(void) {
     static const test_fn tests[] = {
+        test_snapshot_keeps_every_field,
         test_snapshot_round_trip,
         test_snapshot_rejects_impossible_states,
         test_accepted_random_snapshots_run_safely,

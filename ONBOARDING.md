@@ -196,7 +196,7 @@ What every API call returns. It says whether the **call** worked, not what the C
 | `M6502_ERROR_NULL_ARGUMENT` | A required pointer was null |
 | `M6502_ERROR_INVALID_BUS` | `read` or `write` callback missing |
 | `M6502_ERROR_NOT_INITIALIZED` | `m6502_init` has not been run on this struct |
-| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; only a corrupted `step` causes this |
+| `M6502_ERROR_INVALID_STATE` | The CPU cannot continue; only a corrupted `step` causes this, in reset or in an instruction |
 | `M6502_ERROR_NO_PEEK` | The call needs the bus's `peek` callback and it is null |
 | `M6502_ERROR_BUFFER_TOO_SMALL` | The text does not fit the caller's buffer |
 | `M6502_ERROR_INVALID_SNAPSHOT` | The snapshot holds a state the CPU cannot be in |
@@ -657,7 +657,7 @@ While RDY holds a cycle nothing shifts, and samples are only added. `m6502_tick_
 
 ### `run_cycle`
 
-The body of a tick: reset, fetch, or the step of the current opcode. `m6502_tick` checks its arguments, calls it and then polls.
+The body of a tick: reset, fetch, or the step of the current opcode. `m6502_tick` checks its arguments, calls it and then polls. Before it runs an instruction's cycle it checks that `step` is below the opcode's `max_cycles`, the same test `m6502_check_snapshot` applies, and returns `M6502_ERROR_INVALID_STATE` otherwise, with no bus access and no cycle counted; the same goes for a reset step past its seventh cycle. The sequences' `default:` cases are therefore their last cycle only.
 
 ### `apply_so`
 

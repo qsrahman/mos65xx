@@ -18,6 +18,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `m6502_t` and `m6502_snapshot_t` also rename `high_fixed`, `mask_lost`, `held`, `so_edge`, `so_blocked` and `interrupting` to `index_fixed`, `store_unmasked`, `rdy_held`, `so_edge_pending`, `so_edge_blocked` and `interrupt_entry`. `m6502_cycle_info_t::held` keeps its name.
 - `m6502_t` and `m6502_snapshot_t` rename `addr`, `base` and `data` to `work_addr`, `unindexed_addr` and `carried_data`. `m6502_cycle_info_t::addr` and `data` keep their names.
 - The C64 helper's header now separates what the C64-Wiki and C64 OS pages document (an input reads its pin, the banking lines and the cassette sense line have pull-ups, a write to ROM reaches the RAM beneath) from what it chooses (what an output bit reads back, the reset values, `$00` and bits 6 and 7).
+- `m6502_tick` (and so `m6502_run` and `m6502_step_instruction`) returns `M6502_ERROR_INVALID_STATE` for a `step` that the instruction in progress does not have, as it already did in reset, instead of running it as the instruction's last cycle. No bus access is made and no cycle is counted. A CPU driven only through the API never gets there; only code that writes `m6502_t`'s private fields can.
 
 ## [1.2.0] - 2026-12-26
 

@@ -611,13 +611,42 @@ static bool test_wrapper_errors_leave_outputs(void) {
     CHECK(m6502_run(&empty, 0, &cycles) == M6502_ERROR_NOT_INITIALIZED);
     CHECK(cpu.cycles == 0);
 
-    /* A corrupted step is the one failure inside a tick; the wrappers pass it through. */
+    /* A corrupted step is the one failure inside a tick (in reset, or in an instruction); the
+     * wrappers pass it through. */
     cpu.reset_pending = true;
     cpu.step = 7;
     CHECK(m6502_step_instruction(&cpu, &step) == M6502_ERROR_INVALID_STATE);
     CHECK(m6502_run(&cpu, 1, &cycles) == M6502_ERROR_INVALID_STATE);
     CHECK(step.cycles == 91 && step.outcome == M6502_STEP_JAMMED && cycles == 91);
     CHECK(cpu.cycles == 0);
+
+    /* So is a step the opcode does not have, whatever opcode it is; no bus access is made. */
+    {
+        static const struct {
+            uint8_t opcode;
+            uint8_t step;
+        } corrupt[] = {
+            { 0xEA, 2 },   /* NOP has cycles 1 and 2 only: steps 0 and 1 */
+            { 0xAD, 4 },   /* LDA absolute */
+            { 0x20, 6 },   /* JSR */
+            { 0x00, 7 },   /* BRK */
+            { 0x10, 4 },   /* a branch */
+            { 0x02, 1 },   /* a KIL that did not jam the CPU */
+            { 0xEA, 255 }, /* far outside */
+        };
+        size_t i;
+
+        for (i = 0; i < COUNT(corrupt); ++i) {
+            m6502_tick_result_t result = M6502_TICK_JAMMED;
+
+            CHECK(m6502_init(&cpu, &bus, NULL) == M6502_OK);
+            cpu.opcode = corrupt[i].opcode;
+            cpu.step = corrupt[i].step;
+            CHECK(m6502_tick(&cpu, NULL, &result) == M6502_ERROR_INVALID_STATE);
+            CHECK(result == M6502_TICK_JAMMED && cpu.cycles == 0 && spy.cycles == 0);
+            CHECK(m6502_run(&cpu, 1, &cycles) == M6502_ERROR_INVALID_STATE && cycles == 91);
+        }
+    }
     return true;
 }
 

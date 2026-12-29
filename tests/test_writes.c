@@ -151,7 +151,7 @@ static bool check_write(uint8_t opcode, unsigned side, uint8_t old, uint8_t writ
     return true;
 }
 
-bool test_stores(void) {
+static bool test_stores(void) {
     /* Each register differs, and P has N and Z set so that a store touching flags shows. */
     const m6502_registers_t start = immediate_start(UINT8_C(0xE7));
     unsigned count = 0;
@@ -195,7 +195,7 @@ static const struct {
     { M6502_OP_DEC, 0x01, 0x00, 0xA4, 0x26 }, { M6502_OP_DEC, 0x00, 0xFF, 0x27, 0xA5 },
 };
 
-bool test_memory_modify(void) {
+static bool test_memory_modify(void) {
     unsigned count = 0;
     unsigned opcode;
     unsigned side;
@@ -228,7 +228,7 @@ bool test_memory_modify(void) {
 
 /* The combined read-modify-write operations in all seven modes, on both sides of a page: the new
  * byte is stored and then used with A. */
-bool test_modify_and_combine(void) {
+static bool test_modify_and_combine(void) {
     static const struct {
         m6502_operation_t op;
         uint8_t old, a, p_before, stored, a_after, p_after;
@@ -280,7 +280,7 @@ bool test_modify_and_combine(void) {
 }
 
 /* The combined immediate opcodes and the SBC alias, then the unindexed forms of LAX. */
-bool test_combined_register_opcodes(void) {
+static bool test_combined_register_opcodes(void) {
     static const struct {
         uint8_t opcode, operand, a, x, p_before, a_after, x_after, p_after;
     } cases[] = {
@@ -333,7 +333,7 @@ bool test_combined_register_opcodes(void) {
  * The unofficial NOPs that do not index: each makes the reads of its addressing mode and changes
  * nothing. The indexed ones are with the other indexed reads.
  */
-bool test_unofficial_nops(void) {
+static bool test_unofficial_nops(void) {
     const m6502_registers_t start = immediate_start(0xE7);
     unsigned count = 0;
     unsigned opcode;
@@ -377,7 +377,7 @@ bool test_unofficial_nops(void) {
 }
 
 /* XAA and LXA under several magic values, and LAS on both sides of a page. */
-bool test_unstable_reads(void) {
+static bool test_unstable_reads(void) {
     static const uint8_t magics[] = { 0xEE, 0x00, 0xFF, 0x11 };
     static const struct {
         uint8_t a, x, operand;
@@ -507,7 +507,7 @@ static bool check_masked(uint8_t opcode, uint16_t base, uint8_t index, uint8_t a
 }
 
 /* RDY held on the read before the write: the value goes out whole, and the address is as before. */
-bool test_masked_stores_after_an_rdy_stall(void) {
+static bool test_masked_stores_after_an_rdy_stall(void) {
     CHECK(check_masked_run(0x9E, 0x1210, 0x05, 0x00, 0xF5, 0x05, 0x1215, 0xF5, true)); /* SHX */
     CHECK(check_masked_run(0x9C, 0x1210, 0x05, 0x00, 0x05, 0x37, 0x1215, 0x37, true)); /* SHY */
     CHECK(check_masked_run(0x9F, 0x1210, 0x05, 0x57, 0xF5, 0x05, 0x1215, 0x55, true)); /* AHX */
@@ -519,7 +519,7 @@ bool test_masked_stores_after_an_rdy_stall(void) {
     return true;
 }
 
-bool test_masked_stores(void) {
+static bool test_masked_stores(void) {
     /* Inside a page: the value is the register AND the base's high byte plus one. */
     CHECK(check_masked(0x9E, 0x1210, 0x05, 0x00, 0xF5, 0x05, 0x1215, 0x11)); /* SHX abs,Y */
     CHECK(check_masked(0x9C, 0x1210, 0x05, 0x00, 0x05, 0x37, 0x1215, 0x13)); /* SHY abs,X */
@@ -538,7 +538,7 @@ bool test_masked_stores(void) {
 }
 
 /* The twelve JAM bytes: the locked reads, what cannot end them, and reset, which can. */
-bool test_jam(void) {
+static bool test_jam(void) {
     static const uint16_t reads[] = { 0x8001, 0xFFFF, 0xFFFE, 0xFFFE, 0xFFFF, 0xFFFF, 0xFFFF };
     unsigned count = 0;
     unsigned opcode;
@@ -614,7 +614,7 @@ bool test_jam(void) {
  * reset can cut an interrupt entry short, and it resets into a BRK, which must not be taken for the
  * rest of that entry. Case 2 has RDY holding the last cycle before reset.
  */
-bool test_reset_at_every_cycle(void) {
+static bool test_reset_at_every_cycle(void) {
     unsigned opcode, mode, cut, i;
 
     for (opcode = 0; opcode <= 0xFF; ++opcode) {
@@ -677,7 +677,7 @@ bool test_reset_at_every_cycle(void) {
     return true;
 }
 
-bool test_accumulator_modify(void) {
+static bool test_accumulator_modify(void) {
     size_t i;
 
     for (i = 0; i < sizeof modify_cases / sizeof modify_cases[0]; ++i) {
@@ -715,7 +715,7 @@ bool test_accumulator_modify(void) {
     return true;
 }
 
-bool test_implied_instructions(void) {
+static bool test_implied_instructions(void) {
     /*
      * Registers before and after. N and Z start opposite to the result where an instruction sets
      * them, and the flag instructions start with every other flag set.
@@ -778,4 +778,23 @@ bool test_implied_instructions(void) {
         CHECK(cpu.regs.p == cases[i].p_after && cpu.regs.pc == UINT16_C(0x8001));
     }
     return true;
+}
+
+bool run_writes_tests(void) {
+    static const test_fn tests[] = {
+        test_implied_instructions,
+        test_stores,
+        test_memory_modify,
+        test_modify_and_combine,
+        test_combined_register_opcodes,
+        test_unofficial_nops,
+        test_unstable_reads,
+        test_masked_stores,
+        test_masked_stores_after_an_rdy_stall,
+        test_jam,
+        test_reset_at_every_cycle,
+        test_accumulator_modify,
+    };
+
+    return run_tests(tests, COUNT(tests));
 }

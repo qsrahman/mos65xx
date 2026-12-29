@@ -4,6 +4,7 @@
 #include <m6502.h>
 
 #include "test_bus.h"
+#include "test_common.h"
 
 /*
  * A second transcription of the NMOS opcode matrix, in grid form (row = high nibble, column = low
@@ -128,7 +129,7 @@ static bool entry_matches(const m6502_opcode_info_t* info, const char* token) {
            info->undocumented == undocumented && info->unstable == unstable;
 }
 
-bool test_opcode_table(void) {
+static bool test_opcode_table(void) {
     int documented = 0;
     int undocumented = 0;
     int unstable = 0;
@@ -194,7 +195,7 @@ static bool disassembles(m6502_test_bus_t* spy, const m6502_t* cpu, uint16_t add
     return true;
 }
 
-bool test_disassembly(void) {
+static bool test_disassembly(void) {
     static const struct {
         uint16_t address;
         uint8_t bytes[3];
@@ -270,7 +271,7 @@ bool test_disassembly(void) {
     return strcmp(text, "untouched") == 0 && length == 9 && spy.cycles == 0;
 }
 
-bool test_trace_formatting(void) {
+static bool test_trace_formatting(void) {
     static m6502_test_bus_t spy;
     static m6502_test_bus_event_t events[2];
     m6502_bus_t bus;
@@ -311,4 +312,14 @@ bool test_trace_formatting(void) {
     return m6502_format_trace(&record, text, sizeof text) == M6502_OK &&
            m6502_format_trace(NULL, text, sizeof text) == M6502_ERROR_NULL_ARGUMENT &&
            m6502_get_trace(&cpu, NULL, &record) == M6502_ERROR_NULL_ARGUMENT;
+}
+
+bool run_cpu_tests(void) {
+    static const test_fn tests[] = {
+        test_opcode_table,
+        test_disassembly,
+        test_trace_formatting,
+    };
+
+    return run_tests(tests, COUNT(tests));
 }

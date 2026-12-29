@@ -6,7 +6,7 @@
 #include "test_bus.h"
 #include "test_common.h"
 
-bool test_binary_arithmetic(void) {
+static bool test_binary_arithmetic(void) {
     /*
      * ADC and SBC with D clear. Before each case N, V, Z are opposite to the result; I stays set
      * and D clear to show that they are left alone.
@@ -52,7 +52,7 @@ bool test_binary_arithmetic(void) {
     return true;
 }
 
-bool test_decimal_arithmetic(void) {
+static bool test_decimal_arithmetic(void) {
     /* D is set throughout. These are NMOS results, whose flags often disagree with A. */
     const struct {
         uint8_t opcode, a, operand, result, p_before, p_after;
@@ -114,7 +114,7 @@ static int signed_high(unsigned value) {
  * results of the NMOS part with D clear, for every A, operand and carry. D itself is still a flag,
  * and a zero-initialized config keeps decimal mode.
  */
-bool test_decimal_disabled(void) {
+static bool test_decimal_disabled(void) {
     static m6502_test_bus_t spy;
     const m6502_config_t no_decimal = { .unstable_magic = 0xEE, .decimal_disabled = true };
     const m6502_config_t zeroed = { 0 };
@@ -159,7 +159,7 @@ bool test_decimal_disabled(void) {
  * Appendix A (http://www.6502.org/tutorials/decimal_mode.html). Ported from emu-c64. Z of ADC and
  * all of SBC's flags must equal those of the same operation in binary mode.
  */
-bool test_decimal_arithmetic_exhaustively(void) {
+static bool test_decimal_arithmetic_exhaustively(void) {
     static m6502_test_bus_t spy;
     m6502_bus_t bus;
     m6502_t cpu;
@@ -216,4 +216,15 @@ bool test_decimal_arithmetic_exhaustively(void) {
         CHECK((cpu.regs.p & 0xC3U) == (binary_sbc & 0xC3U));
     }
     return true;
+}
+
+bool run_arithmetic_tests(void) {
+    static const test_fn tests[] = {
+        test_binary_arithmetic,
+        test_decimal_arithmetic,
+        test_decimal_arithmetic_exhaustively,
+        test_decimal_disabled,
+    };
+
+    return run_tests(tests, COUNT(tests));
 }

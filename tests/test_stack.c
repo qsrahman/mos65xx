@@ -52,7 +52,7 @@ static bool check_sequence(const poke_t* pokes, size_t poke_count, m6502_registe
     return true;
 }
 
-bool test_stack_push(void) {
+static bool test_stack_push(void) {
     /* PHA from SP $00, which wraps to $FF. PHP shows B set in the pushed byte only. */
     const poke_t pha[] = { { 0x8000, 0x48 } };
     const poke_t php[] = { { 0x8000, 0x08 } };
@@ -76,7 +76,7 @@ bool test_stack_push(void) {
     return true;
 }
 
-bool test_stack_pull(void) {
+static bool test_stack_pull(void) {
     /* The pulled byte, and A and P after PLA. PLA from SP $FF wraps to $0100. */
     const struct {
         uint8_t opcode, sp, byte, p_before, a_after, p_after;
@@ -112,7 +112,7 @@ bool test_stack_pull(void) {
     return true;
 }
 
-bool test_jumps(void) {
+static bool test_jumps(void) {
     const poke_t absolute[] = { { 0x8000, 0x4C }, { 0x8001, 0x34 }, { 0x8002, 0x12 } };
     const m6502_test_bus_event_t absolute_bus[] = { R(0x8000, 0x4C, OPCODE_FETCH),
                                                     R(0x8001, 0x34, OPERAND_FETCH),
@@ -144,7 +144,7 @@ bool test_jumps(void) {
     return true;
 }
 
-bool test_subroutines(void) {
+static bool test_subroutines(void) {
     /* JSR $1234 with SP $00: the pushes wrap, and the address pushed is that of its last byte. */
     const poke_t jsr[] = { { 0x8000, 0x20 }, { 0x8001, 0x34 }, { 0x8002, 0x12 } };
     const m6502_test_bus_event_t jsr_bus[] = { R(0x8000, 0x20, OPCODE_FETCH),
@@ -175,7 +175,7 @@ bool test_subroutines(void) {
     return true;
 }
 
-bool test_brk_and_rti(void) {
+static bool test_brk_and_rti(void) {
     const poke_t brk[] = { { 0x8000, 0x00 }, { 0x8001, 0xEA }, { 0xFFFE, 0x00 }, { 0xFFFF, 0x90 } };
     /* D stays set; the pushed P has B set and still has I clear. */
     const m6502_test_bus_event_t brk_bus[] = { R(0x8000, 0x00, OPCODE_FETCH),
@@ -257,7 +257,7 @@ static bool run_held(rdy_run_t* run, uint8_t opcode, bool forward, uint8_t p, si
  * byte of the address, whose repeats use the fixed address. RDY low in a write cycle changes
  * nothing.
  */
-bool test_rdy_on_every_read_cycle(void) {
+static bool test_rdy_on_every_read_cycle(void) {
     static rdy_run_t plain;
     static rdy_run_t held;
     const uint8_t statuses[] = { 0x24, 0xEF };
@@ -367,7 +367,7 @@ static bool check_accesses(const m6502_test_bus_t* spy, size_t from, const acces
  * Reset, stack, control flow and interrupts back to back in one program, one instruction or entry per
  * step, so that each sequence starts in the state the one before it left.
  */
-bool test_control_sequences_together(void) {
+static bool test_control_sequences_together(void) {
     static const uint8_t program[] = {
         0xA2, 0xFF,       /* $8000 LDX #$FF */
         0x9A,             /* TXS */
@@ -560,3 +560,17 @@ bool test_control_sequences_together(void) {
 }
 
 #undef ANY_READ
+
+bool run_stack_tests(void) {
+    static const test_fn tests[] = {
+        test_stack_push,
+        test_stack_pull,
+        test_jumps,
+        test_subroutines,
+        test_brk_and_rti,
+        test_rdy_on_every_read_cycle,
+        test_control_sequences_together,
+    };
+
+    return run_tests(tests, COUNT(tests));
+}

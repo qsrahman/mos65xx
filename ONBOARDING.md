@@ -156,13 +156,13 @@ One behaviour has no test that fails when it breaks, in the own tests or in the 
 | `examples/devices.c` | A second host: a timer that raises IRQ, a periodic NMI and a console register, with the program and handlers in machine code |
 | `examples/flat_memory.c` | A small host: 64 KB of RAM and a cycle counter around the CPU |
 | `tests/install_consumer/` | A tiny C and C++ project that CI builds against an installed copy with `find_package(mos65xx)`; not part of the default build |
-| `tests/test_main.c` | Start-up, getter, reset, RDY and stepping tests, and the test program's `main` |
+| `tests/test_main.c` | Start-up, getter, reset, RDY and stepping tests, and the test program's `main`, which calls each file's `run_*_tests` |
 | `tests/test_reads.c` | Loads, logic, compares, `BIT` and branches |
 | `tests/test_writes.c` | Stores, read-modify-write, unofficial opcodes, masked stores, JAM and implied instructions |
 | `tests/test_arithmetic.c` | `ADC` and `SBC`, binary and decimal, and `decimal_disabled` |
 | `tests/test_stack.c` | Pushes, pulls, jumps, calls, `BRK` and `RTI`, and RDY across them |
 | `tests/test_interrupts.c` | IRQ, NMI, SO and reset, and RDY with them |
-| `tests/test_common.c`, `.h` | `CHECK`, the list of tests `main` runs, and the check helpers more than one file uses |
+| `tests/test_common.c`, `.h` | `CHECK`, `run_tests` and the `run_*_tests` declarations, and the check helpers more than one file uses |
 | `tests/test_bus.c`, `.h` | A fake 64 KB bus that records every access |
 | `tests/test_snapshot.c` | Snapshots taken at every cycle of random programs and restored into a second CPU, rejected snapshots, random accepted ones run under the sanitizers, and `quiet_held_reads` |
 | `tests/test_cpp.cpp` | The C++ wrapper's tests, with their own `main`; built only where a C++ compiler exists |
@@ -784,7 +784,7 @@ Writing the table twice catches typing mistakes: both copies would need the same
 
 ### `tests/test_cpp.cpp`: the C++ wrapper
 
-Each test defines a bus, wraps it in `Cpu` and checks that the C library's behavior comes through unchanged. A test returns `false` through `CHECK`, and `main` runs them in a table.
+Each test defines a bus, wraps it in `Cpu` and checks that the C library's behavior comes through unchanged. A test returns `false` through `CHECK`.
 
 | Name | What it checks |
 |---|---|
@@ -800,7 +800,7 @@ Each test defines a bus, wraps it in `Cpu` and checks that the C library's behav
 
 ### `tests/test_*.c`: behavior and bus traces
 
-The tests below are split by subject across `test_main.c`, `test_reads.c`, `test_writes.c`, `test_arithmetic.c`, `test_stack.c` and `test_interrupts.c`; the file table above says what each holds, and `test_common.h` declares them all. `main` in `test_main.c` runs them in a table. The helpers `same_trace`, `immediate_start` and the `check_*` read functions live in `test_common.c` because several files use them.
+The tests below are split by subject across `test_main.c`, `test_reads.c`, `test_writes.c`, `test_arithmetic.c`, `test_stack.c` and `test_interrupts.c`; the file table above says what each holds, and `test_snapshot.c` and `test_cpu.c` hold the rest. Each file keeps its tests `static` and lists them in its own `run_<subject>_tests`, which `run_tests` in `test_common.c` runs in order and stops at the first failure; `main` in `test_main.c` calls them all. The helpers `same_trace`, `immediate_start` and the `check_*` read functions live in `test_common.c` because several files use them.
 
 | Name | What it checks |
 |---|---|
@@ -883,7 +883,9 @@ The tests below are split by subject across `test_main.c`, `test_reads.c`, `test
 | `test_accepted_random_snapshots_run_safely` | Random snapshots that pass the check run under the sanitizers without a fault |
 | `test_quiet_held_reads` | The same NOP program with `quiet_held_reads` off and on: held cycles report `held`, the quiet CPU makes no `read` call and reports data 0 in them, and the program runs the same |
 | `test_quiet_held_cpu_still_writes` | A quiet CPU still makes a write while RDY is low |
-| `main` | Runs every test; exit status 1 on the first failure |
+| `run_*_tests` | One per test file: the file's tests in a table, run by `run_tests` |
+| `run_tests` | Helper in `test_common.c`: run a table of tests, stop at the first failure |
+| `main` | Calls every `run_*_tests`; exit status 1 on the first failure |
 
 ### `tests/test_singlestep.c`: the dataset runner
 

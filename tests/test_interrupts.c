@@ -8,7 +8,7 @@
 
 /* An NMI edge before reset's seventh cycle is dropped; one in the seventh is taken after the first
  * instruction. Both match the perfect6502 netlist. */
-bool test_nmi_edge_during_reset(void) {
+static bool test_nmi_edge_during_reset(void) {
     unsigned first;
 
     for (first = 0; first <= 8; ++first) {
@@ -117,7 +117,7 @@ static m6502_registers_t at_8000(uint8_t p) {
         CHECK(check_lines(code, sizeof code, start, lines, expected, COUNT(expected), pushed)); \
     } while (false)
 
-bool test_irq_entry_and_polling(void) {
+static bool test_irq_entry_and_polling(void) {
     const uint8_t nop[] = { 0xEA };
     const uint8_t cli[] = { 0x58 };
     const uint8_t sei[] = { 0x78 };
@@ -148,7 +148,7 @@ bool test_irq_entry_and_polling(void) {
     return true;
 }
 
-bool test_nmi_entry(void) {
+static bool test_nmi_entry(void) {
     const uint8_t nop[] = { 0xEA };
     lines_t lines = { .nmi = { 1, 1 } };
 
@@ -165,7 +165,7 @@ bool test_nmi_entry(void) {
     return true;
 }
 
-bool test_branch_polling(void) {
+static bool test_branch_polling(void) {
     const uint8_t bne[] = { 0xD0, 0x00 };
     const uint8_t across[] = { 0xD0, 0x10 };
     m6502_registers_t start = at_8000(0x20);
@@ -193,7 +193,7 @@ bool test_branch_polling(void) {
     return true;
 }
 
-bool test_nmi_during_an_interrupt_sequence(void) {
+static bool test_nmi_during_an_interrupt_sequence(void) {
     const uint8_t brk[] = { 0x00 };
     lines_t lines = { .nmi = { 4, 4 } };
     uint8_t p = 0;
@@ -218,7 +218,7 @@ bool test_nmi_during_an_interrupt_sequence(void) {
     return true;
 }
 
-bool test_interrupts_with_rdy(void) {
+static bool test_interrupts_with_rdy(void) {
     const uint8_t cli[] = { 0x58 };
     const uint8_t lda[] = { 0xA5, 0x10 };
     /* CLI changes I while RDY holds its second cycle, so it is not late here. */
@@ -263,7 +263,7 @@ static bool v_after_so(const uint8_t* code, size_t length, uint8_t start_p, unsi
     return true;
 }
 
-bool test_so_sets_v(void) {
+static bool test_so_sets_v(void) {
     /* first is the earliest cycle whose edge leaves V set; each instruction starts in cycle 1. */
     const struct {
         uint8_t code[3];
@@ -303,7 +303,7 @@ bool test_so_sets_v(void) {
     return true;
 }
 
-bool test_so_edge_only_and_no_extra_cycle(void) {
+static bool test_so_edge_only_and_no_extra_cycle(void) {
     static m6502_test_bus_t spy;
     static m6502_test_bus_event_t trace[8];
     m6502_bus_t bus;
@@ -328,7 +328,7 @@ bool test_so_edge_only_and_no_extra_cycle(void) {
     return true;
 }
 
-bool test_interrupt_results_and_reset(void) {
+static bool test_interrupt_results_and_reset(void) {
     static m6502_test_bus_t spy;
     m6502_bus_t bus;
     m6502_t cpu;
@@ -361,4 +361,20 @@ bool test_interrupt_results_and_reset(void) {
         CHECK(step.outcome == M6502_STEP_INSTRUCTION_COMPLETE);
     }
     return true;
+}
+
+bool run_interrupts_tests(void) {
+    static const test_fn tests[] = {
+        test_irq_entry_and_polling,
+        test_nmi_entry,
+        test_branch_polling,
+        test_nmi_during_an_interrupt_sequence,
+        test_interrupts_with_rdy,
+        test_so_sets_v,
+        test_so_edge_only_and_no_extra_cycle,
+        test_interrupt_results_and_reset,
+        test_nmi_edge_during_reset,
+    };
+
+    return run_tests(tests, COUNT(tests));
 }

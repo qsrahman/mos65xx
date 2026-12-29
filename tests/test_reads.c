@@ -6,7 +6,7 @@
 #include "test_bus.h"
 #include "test_common.h"
 
-bool test_immediate_loads(void) {
+static bool test_immediate_loads(void) {
     /* Each value starts from the opposite N and Z so that both are seen to change. */
     const struct {
         uint8_t value, p_before, p_after;
@@ -35,7 +35,7 @@ bool test_immediate_loads(void) {
     return true;
 }
 
-bool test_memory_loads(void) {
+static bool test_memory_loads(void) {
     /* N and Z start opposite to the result. The absolute bytes differ, to catch a swap. */
     const struct {
         uint16_t addr;
@@ -72,7 +72,7 @@ bool test_memory_loads(void) {
     return true;
 }
 
-bool test_indexed_loads(void) {
+static bool test_indexed_loads(void) {
     /* immediate_start has X = $22 and Y = $33. Each form runs with and without a wrap or cross. */
     const struct {
         uint8_t opcode;
@@ -141,7 +141,7 @@ bool test_indexed_loads(void) {
  * Audit of every documented indexed read, taken from the opcode table: each runs on both sides of
  * its boundary, with its full trace (so no dummy read is missing or extra) and its result.
  */
-bool test_indexed_reads_at_page_boundaries(void) {
+static bool test_indexed_reads_at_page_boundaries(void) {
     /* What each operation leaves after reading $C3 from A=$55 X=$22 Y=$33 P=$24. */
     const struct {
         m6502_operation_t op;
@@ -216,7 +216,7 @@ bool test_indexed_reads_at_page_boundaries(void) {
     return true;
 }
 
-bool test_indirect_lda(void) {
+static bool test_indirect_lda(void) {
     /* immediate_start has X = $22 and Y = $33. */
     const struct {
         uint8_t opcode, operand;
@@ -254,7 +254,7 @@ bool test_indirect_lda(void) {
     return true;
 }
 
-bool test_logic(void) {
+static bool test_logic(void) {
     /* As for the loads, N and Z start opposite to what the result must leave. */
     const struct {
         uint8_t opcode, a, operand, result, p_before, p_after;
@@ -297,7 +297,7 @@ bool test_logic(void) {
     return true;
 }
 
-bool test_compares(void) {
+static bool test_compares(void) {
     /* C, N and Z start opposite to the result; D and V stay set to show they play no part. */
     const struct {
         uint8_t reg, operand, p_before, p_after;
@@ -348,7 +348,7 @@ bool test_compares(void) {
     return true;
 }
 
-bool test_bit(void) {
+static bool test_bit(void) {
     /* N, V and Z start opposite to the result; C and D stay set to show they play no part. */
     const struct {
         uint8_t a, value, p_before, p_after;
@@ -379,7 +379,7 @@ bool test_bit(void) {
  * Every documented load, store, logic, bit-test, compare, shift, increment and decrement encoding
  * must run, in the table's minimum cycles with no page crossing and its maximum with one.
  */
-bool test_documented_memory_operations_are_complete(void) {
+static bool test_documented_memory_operations_are_complete(void) {
     /*
      * With zero memory and X = Y = 0 no index can cross a page. With $FF memory and X = Y = $FF
      * every absolute and pointer base ends in $FF, so every indexed address crosses.
@@ -491,7 +491,7 @@ static bool check_branch(uint8_t opcode, uint8_t p, uint16_t pc, uint8_t offset,
     return true;
 }
 
-bool test_branch_conditions(void) {
+static bool test_branch_conditions(void) {
     /* Each branch with its flag, and whether it is taken when that flag is set. */
     const struct {
         uint8_t opcode, flag;
@@ -517,7 +517,7 @@ bool test_branch_conditions(void) {
     return true;
 }
 
-bool test_branch_offsets(void) {
+static bool test_branch_offsets(void) {
     /* BNE with Z clear. Targets reach both ends of the page holding the next instruction. */
     const struct {
         uint16_t pc;
@@ -540,7 +540,7 @@ bool test_branch_offsets(void) {
     return true;
 }
 
-bool test_branch_page_crossing(void) {
+static bool test_branch_page_crossing(void) {
     /* BNE with Z clear. The page is judged from the next instruction, not from the branch. */
     const struct {
         uint16_t pc;
@@ -564,4 +564,23 @@ bool test_branch_page_crossing(void) {
     CHECK(check_branch(UINT8_C(0xD0), UINT8_C(0x24), UINT16_C(0x80FE), UINT8_C(0x10), true,
                        UINT16_C(0x8110)));
     return true;
+}
+
+bool run_reads_tests(void) {
+    static const test_fn tests[] = {
+        test_immediate_loads,
+        test_memory_loads,
+        test_logic,
+        test_compares,
+        test_branch_conditions,
+        test_branch_offsets,
+        test_branch_page_crossing,
+        test_documented_memory_operations_are_complete,
+        test_bit,
+        test_indexed_loads,
+        test_indirect_lda,
+        test_indexed_reads_at_page_boundaries,
+    };
+
+    return run_tests(tests, COUNT(tests));
 }

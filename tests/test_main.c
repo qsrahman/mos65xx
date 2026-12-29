@@ -20,7 +20,7 @@ static void test_write(void* context, uint16_t address, uint8_t value, m6502_acc
     (void)kind;
 }
 
-bool test_initialization_and_getters(void) {
+static bool test_initialization_and_getters(void) {
     m6502_bus_t bus = { .read = test_read, .write = test_write };
     m6502_t first;
     m6502_t second;
@@ -72,7 +72,7 @@ bool test_initialization_and_getters(void) {
     return true;
 }
 
-bool test_invalid_initialization_and_outputs(void) {
+static bool test_invalid_initialization_and_outputs(void) {
     m6502_bus_t bus = { .read = test_read, .write = test_write };
     m6502_bus_t missing_read = bus;
     m6502_bus_t missing_write = bus;
@@ -122,7 +122,7 @@ bool test_invalid_initialization_and_outputs(void) {
     return true;
 }
 
-bool test_bus_spy_records_accesses(void) {
+static bool test_bus_spy_records_accesses(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[2];
     m6502_bus_t bus;
@@ -155,7 +155,7 @@ bool test_bus_spy_records_accesses(void) {
     return true;
 }
 
-bool test_reset_sequence(void) {
+static bool test_reset_sequence(void) {
     const uint16_t reset_addrs[] = { UINT16_C(0x3456), UINT16_C(0x3456), UINT16_C(0x0100),
                                      UINT16_C(0x01FF), UINT16_C(0x01FE), UINT16_C(0xFFFC),
                                      UINT16_C(0xFFFD) };
@@ -222,7 +222,7 @@ bool test_reset_sequence(void) {
     return true;
 }
 
-bool test_rdy_holds_reads(void) {
+static bool test_rdy_holds_reads(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[24];
     m6502_bus_t bus;
@@ -271,7 +271,7 @@ bool test_rdy_holds_reads(void) {
     return true;
 }
 
-bool test_fetch_starts_an_instruction(void) {
+static bool test_fetch_starts_an_instruction(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[16];
     m6502_bus_t bus;
@@ -303,7 +303,7 @@ bool test_fetch_starts_an_instruction(void) {
     return true;
 }
 
-bool test_nop_completes_in_two_cycles(void) {
+static bool test_nop_completes_in_two_cycles(void) {
     /* The first NOP sits at $FFFF so that its second cycle wraps to $0000. */
     const uint16_t addrs[] = { UINT16_C(0xFFFF), UINT16_C(0x0000), UINT16_C(0x0000),
                                UINT16_C(0x0001) };
@@ -355,7 +355,7 @@ bool test_nop_completes_in_two_cycles(void) {
  * Registers can be set where an instruction ends, and only there: the next instruction then runs
  * from the new values, P comes back normalized, and a refusal changes nothing.
  */
-bool test_set_registers(void) {
+static bool test_set_registers(void) {
     static m6502_test_bus_t spy;
     m6502_bus_t bus;
     m6502_t cpu;
@@ -404,7 +404,7 @@ bool test_set_registers(void) {
     return true;
 }
 
-bool test_rdy_holds_the_nop_dummy_read(void) {
+static bool test_rdy_holds_the_nop_dummy_read(void) {
     m6502_test_bus_t spy;
     m6502_test_bus_event_t trace[4];
     m6502_bus_t bus;
@@ -469,7 +469,7 @@ static bool stop_at_call(void* context, const m6502_cycle_info_t* cycle,
     return probe->calls == probe->stop_at;
 }
 
-bool test_run_until_ends_after_the_stopping_cycle(void) {
+static bool test_run_until_ends_after_the_stopping_cycle(void) {
     static m6502_test_bus_t spy;
     static m6502_test_bus_t ticked_spy;
     m6502_test_bus_event_t trace[16];
@@ -523,7 +523,7 @@ bool test_run_until_ends_after_the_stopping_cycle(void) {
     return true;
 }
 
-bool test_run_consumes_exactly_the_budget(void) {
+static bool test_run_consumes_exactly_the_budget(void) {
     static m6502_test_bus_t ticked_spy;
     static m6502_test_bus_t run_spy;
     m6502_test_bus_event_t ticked_trace[16];
@@ -556,7 +556,7 @@ bool test_run_consumes_exactly_the_budget(void) {
     return true;
 }
 
-bool test_step_stops_at_boundaries(void) {
+static bool test_step_stops_at_boundaries(void) {
     static m6502_test_bus_t ticked_spy;
     static m6502_test_bus_t step_spy;
     m6502_test_bus_event_t ticked_trace[12];
@@ -592,7 +592,7 @@ bool test_step_stops_at_boundaries(void) {
     return true;
 }
 
-bool test_wrapper_errors_leave_outputs(void) {
+static bool test_wrapper_errors_leave_outputs(void) {
     static m6502_test_bus_t spy;
     m6502_bus_t bus;
     m6502_t cpu;
@@ -621,81 +621,30 @@ bool test_wrapper_errors_leave_outputs(void) {
     return true;
 }
 
-static bool (*const tests[])(void) = {
-    test_initialization_and_getters,
-    test_invalid_initialization_and_outputs,
-    test_bus_spy_records_accesses,
-    test_reset_sequence,
-    test_rdy_holds_reads,
-    test_opcode_table,
-    test_disassembly,
-    test_trace_formatting,
-    test_fetch_starts_an_instruction,
-    test_nop_completes_in_two_cycles,
-    test_rdy_holds_the_nop_dummy_read,
-    test_run_consumes_exactly_the_budget,
-    test_run_until_ends_after_the_stopping_cycle,
-    test_step_stops_at_boundaries,
-    test_wrapper_errors_leave_outputs,
-    test_immediate_loads,
-    test_memory_loads,
-    test_logic,
-    test_compares,
-    test_stack_push,
-    test_stack_pull,
-    test_jumps,
-    test_subroutines,
-    test_brk_and_rti,
-    test_rdy_on_every_read_cycle,
-    test_irq_entry_and_polling,
-    test_nmi_entry,
-    test_branch_polling,
-    test_nmi_during_an_interrupt_sequence,
-    test_interrupts_with_rdy,
-    test_so_sets_v,
-    test_control_sequences_together,
-    test_so_edge_only_and_no_extra_cycle,
-    test_interrupt_results_and_reset,
-    test_binary_arithmetic,
-    test_decimal_arithmetic,
-    test_decimal_arithmetic_exhaustively,
-    test_decimal_disabled,
-    test_set_registers,
-    test_implied_instructions,
-    test_stores,
-    test_memory_modify,
-    test_modify_and_combine,
-    test_combined_register_opcodes,
-    test_unofficial_nops,
-    test_unstable_reads,
-    test_masked_stores,
-    test_masked_stores_after_an_rdy_stall,
-    test_nmi_edge_during_reset,
-    test_snapshot_round_trip,
-    test_snapshot_rejects_impossible_states,
-    test_accepted_random_snapshots_run_safely,
-    test_quiet_held_reads,
-    test_quiet_held_cpu_still_writes,
-    test_jam,
-    test_reset_at_every_cycle,
-    test_accumulator_modify,
-    test_branch_conditions,
-    test_branch_offsets,
-    test_branch_page_crossing,
-    test_documented_memory_operations_are_complete,
-    test_bit,
-    test_indexed_loads,
-    test_indirect_lda,
-    test_indexed_reads_at_page_boundaries,
-};
+bool run_main_tests(void) {
+    static const test_fn tests[] = {
+        test_initialization_and_getters,
+        test_invalid_initialization_and_outputs,
+        test_bus_spy_records_accesses,
+        test_reset_sequence,
+        test_rdy_holds_reads,
+        test_fetch_starts_an_instruction,
+        test_nop_completes_in_two_cycles,
+        test_rdy_holds_the_nop_dummy_read,
+        test_run_consumes_exactly_the_budget,
+        test_run_until_ends_after_the_stopping_cycle,
+        test_step_stops_at_boundaries,
+        test_wrapper_errors_leave_outputs,
+        test_set_registers,
+    };
+
+    return run_tests(tests, COUNT(tests));
+}
 
 int main(void) {
-    size_t i;
-
-    for (i = 0; i < sizeof tests / sizeof tests[0]; ++i) {
-        if (!tests[i]()) {
-            return 1;
-        }
-    }
-    return 0;
+    return run_main_tests() && run_cpu_tests() && run_reads_tests() && run_writes_tests() &&
+                   run_arithmetic_tests() && run_stack_tests() && run_interrupts_tests() &&
+                   run_snapshot_tests()
+               ? 0
+               : 1;
 }

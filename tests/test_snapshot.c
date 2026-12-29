@@ -6,14 +6,7 @@
 #include <m6502.h>
 
 #include "test_bus.h"
-
-#define CHECK(expression)                                                    \
-    do {                                                                     \
-        if (!(expression)) {                                                 \
-            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expression); \
-            return false;                                                    \
-        }                                                                    \
-    } while (0)
+#include "test_common.h"
 
 #define RUN_AFTER 40U /* cycles compared after each snapshot */
 #define LAST_SNAPSHOT 500U
@@ -97,7 +90,7 @@ static void fill_memory(m6502_test_bus_t* spy, uint32_t seed) {
  * first does. It is taken after the cycle's inputs are driven and before its tick, so the line
  * levels and a pending SO edge are in it. Odd seeds start with I clear, so IRQs are taken, and IRQ_LOOP_SEED never resets until cycle 307.
  */
-bool test_snapshot_round_trip(void) {
+static bool test_snapshot_round_trip(void) {
     static m6502_test_bus_t live_bus;
     static m6502_test_bus_t copy_bus;
     static m6502_test_bus_event_t live_trace[1];
@@ -167,7 +160,7 @@ static bool registers_equal(const m6502_registers_t* a, const m6502_registers_t*
            a->pc == b->pc;
 }
 
-bool test_snapshot_rejects_impossible_states(void) {
+static bool test_snapshot_rejects_impossible_states(void) {
     static m6502_test_bus_t spy;
     static m6502_test_bus_event_t trace[1];
     m6502_bus_t bus;
@@ -250,7 +243,7 @@ bool test_snapshot_rejects_impossible_states(void) {
  * Snapshots filled with random values and accepted run for a while without an error, whatever they
  * hold: the point of the check is that an accepted state is safe, which the sanitizers watch.
  */
-bool test_accepted_random_snapshots_run_safely(void) {
+static bool test_accepted_random_snapshots_run_safely(void) {
     static m6502_test_bus_t spy;
     static m6502_test_bus_event_t trace[1];
     uint32_t state = 12345;
@@ -333,7 +326,7 @@ static void counting_write(void* context, uint16_t address, uint8_t value,
 }
 
 /* RDY low on the real chip repeats a read; a quiet CPU makes no access in those cycles. */
-bool test_quiet_held_reads(void) {
+static bool test_quiet_held_reads(void) {
     unsigned quiet;
 
     for (quiet = 0; quiet <= 1; ++quiet) {
@@ -372,7 +365,7 @@ bool test_quiet_held_reads(void) {
 }
 
 /* A write is never stalled, so a quiet CPU still makes it. */
-bool test_quiet_held_cpu_still_writes(void) {
+static bool test_quiet_held_cpu_still_writes(void) {
     static m6502_test_bus_t spy;
     static m6502_test_bus_event_t trace[16];
     const m6502_config_t config = { .unstable_magic = M6502_DEFAULT_UNSTABLE_MAGIC,
@@ -401,4 +394,16 @@ bool test_quiet_held_cpu_still_writes(void) {
     }
     CHECK(spy.memory[0x10] == 0x42);
     return true;
+}
+
+bool run_snapshot_tests(void) {
+    static const test_fn tests[] = {
+        test_snapshot_round_trip,
+        test_snapshot_rejects_impossible_states,
+        test_accepted_random_snapshots_run_safely,
+        test_quiet_held_reads,
+        test_quiet_held_cpu_still_writes,
+    };
+
+    return run_tests(tests, COUNT(tests));
 }

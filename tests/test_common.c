@@ -245,3 +245,14 @@ bool check_indirect_read(uint8_t opcode, uint8_t operand, uint16_t pointer, uint
     CHECK(cpu.regs.pc == UINT16_C(0x8002));
     return true;
 }
+
+bool run_tests(const test_fn* tests, size_t count) {
+    size_t i;
+
+    for (i = 0; i < count; ++i) {
+        if (!tests[i]()) {
+            return false;
+        }
+    }
+    return true;
+}
